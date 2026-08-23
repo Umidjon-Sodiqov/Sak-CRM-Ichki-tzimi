@@ -1,10 +1,12 @@
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import { Building2, LayoutDashboard, FileText, CreditCard, FolderOpen, LogOut, User } from 'lucide-react'
 import { useClientAuth } from '../../contexts/ClientAuthContext'
+import { useCompany } from '../../contexts/CompanyContext'
 import clsx from 'clsx'
 
 export default function ClientPortalLayout() {
   const { clientUser, logout } = useClientAuth()
+  const { company } = useCompany()
   const navigate = useNavigate()
 
   const handleLogout = () => {
@@ -29,7 +31,9 @@ export default function ClientPortalLayout() {
               <div className="w-8 h-8 bg-primary-600 rounded-lg flex items-center justify-center">
                 <Building2 size={16} className="text-white" />
               </div>
-              <span className="font-black text-neutral-900 text-sm">SAK PRIME TRAVEL</span>
+              <span className="font-black text-neutral-900 text-sm">
+                {company.company_name || 'SAK PRIME TRAVEL'}
+              </span>
             </div>
 
             <div className="flex items-center gap-3">

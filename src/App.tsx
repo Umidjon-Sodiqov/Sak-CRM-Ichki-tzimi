@@ -1,7 +1,9 @@
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { useEffect } from 'react'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { ClientAuthProvider, useClientAuth } from './contexts/ClientAuthContext'
 import { SecurityProvider, useSecurity } from './contexts/SecurityContext'
+import { CompanyProvider } from './contexts/CompanyContext'
 import { I18nProvider } from './i18n'
 import Layout from './components/layout/Layout'
 import AuthPage from './pages/AuthPage'
@@ -40,10 +42,10 @@ function FullPageSpinner({ label }: { label?: string }) {
 }
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth()
+  const { user, profile, loading } = useAuth()
   const { deviceStatus } = useSecurity()
 
-  if (loading) return <FullPageSpinner label="Yuklanmoqda..." />
+  if (loading || (user && !profile)) return <FullPageSpinner label="Yuklanmoqda..." />
   if (!user) return <Navigate to="/auth" replace />
   if (deviceStatus === 'checking') return <FullPageSpinner label="Qurilma tekshirilmoqda..." />
   if (deviceStatus === 'pending') return <DevicePendingPage />
@@ -60,13 +62,35 @@ function ClientPortalRoute({ children }: { children: React.ReactNode }) {
 }
 
 function AppRoutes() {
-  const { user, profile } = useAuth()
+  const { user, profile, loading } = useAuth()
+  const location = useLocation()
+
+  // Remember active location across refreshes
+  useEffect(() => {
+    if (location.pathname && location.pathname !== '/auth') {
+      sessionStorage.setItem('crm_last_route', location.pathname + location.search)
+    }
+  }, [location.pathname, location.search])
+
+  if (loading || (user && !profile)) {
+    return <FullPageSpinner label="Tizim yuklanmoqda..." />
+  }
+
   const isAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
   const isCashier = profile?.role === 'cashier'
 
   return (
     <Routes>
-      <Route path="/auth" element={user ? <Navigate to={isCashier ? "/cashier" : "/"} replace /> : <AuthPage />} />
+      <Route
+        path="/auth"
+        element={
+          user ? (
+            <Navigate to={sessionStorage.getItem('crm_last_route') || (isCashier ? "/cashier" : "/")} replace />
+          ) : (
+            <AuthPage />
+          )
+        }
+      />
 
       <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
         <Route index element={isCashier ? <Navigate to="/cashier" replace /> : <Dashboard />} />
@@ -79,13 +103,9 @@ function AppRoutes() {
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
-        {isAdmin && (
-          <>
-            <Route path="users" element={<UsersPage />} />
-            <Route path="audit-logs" element={<AuditLogsPage />} />
-            <Route path="security" element={<SecurityDashboard />} />
-          </>
-        )}
+        <Route path="users" element={isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
+        <Route path="audit-logs" element={isAdmin ? <AuditLogsPage /> : <Navigate to="/" replace />} />
+        <Route path="security" element={isAdmin ? <SecurityDashboard /> : <Navigate to="/" replace />} />
       </Route>
 
       {/* Client Portal */}
@@ -106,11 +126,13 @@ export default function App() {
   return (
     <I18nProvider>
       <AuthProvider>
-        <SecurityProvider>
-          <ClientAuthProvider>
-            <AppRoutes />
-          </ClientAuthProvider>
-        </SecurityProvider>
+        <CompanyProvider>
+          <SecurityProvider>
+            <ClientAuthProvider>
+              <AppRoutes />
+            </ClientAuthProvider>
+          </SecurityProvider>
+        </CompanyProvider>
       </AuthProvider>
     </I18nProvider>
   )

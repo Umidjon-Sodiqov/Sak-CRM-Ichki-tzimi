@@ -2,11 +2,13 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Building2, Phone, CreditCard, Lock, Loader2, Eye, EyeOff } from 'lucide-react'
 import { useClientAuth } from '../../contexts/ClientAuthContext'
+import { useCompany } from '../../contexts/CompanyContext'
 import toast from 'react-hot-toast'
 
 export default function ClientLoginPage() {
   const navigate = useNavigate()
   const { login } = useClientAuth()
+  const { company } = useCompany()
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
@@ -44,8 +46,12 @@ export default function ClientLoginPage() {
             <div className="w-14 h-14 bg-white rounded-xl flex items-center justify-center mx-auto mb-4">
               <Building2 size={28} className="text-primary-600" />
             </div>
-            <h1 className="text-xl font-black text-white">SAK PRIME TRAVEL</h1>
-            <p className="text-primary-100 text-xs mt-1">Mijozlar Shaxsiy Portali</p>
+            <h1 className="text-xl font-black text-white">
+              {company.company_name || 'SAK PRIME TRAVEL'}
+            </h1>
+            <p className="text-primary-100 text-xs mt-1">
+              {company.company_slogan ? `${company.company_slogan} — Mijozlar Portali` : 'Mijozlar Shaxsiy Portali'}
+            </p>
           </div>
 
           {/* Form */}

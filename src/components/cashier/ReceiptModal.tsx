@@ -2,6 +2,7 @@ import React, { useRef } from 'react'
 import { Printer, CheckCircle, Copy, X, Receipt, ShieldCheck, Plane } from 'lucide-react'
 import { format } from 'date-fns'
 import toast from 'react-hot-toast'
+import { useCompany } from '../../contexts/CompanyContext'
 import type { Client, Payment } from '../../types'
 
 interface ReceiptModalProps {
@@ -26,8 +27,14 @@ export default function ReceiptModal({
   receiptNumber,
 }: ReceiptModalProps) {
   const receiptRef = useRef<HTMLDivElement>(null)
+  const { company } = useCompany()
 
   if (!open) return null
+
+  const compName = company?.company_name || 'SAK PRIME TRAVEL'
+  const compSlogan = company?.company_slogan || 'Turizm & Sayohat Agentligi'
+  const compPhone = company?.company_phone || '+998 71 200 00 00'
+  const compAddress = company?.company_address || "Toshkent shahri"
 
   const finalAmount = amount ?? payment?.amount ?? client?.service_cost ?? client?.amount ?? 0
   const finalMethod = paymentMethod ?? (payment?.payment_type === 'card' ? 'Plastik karta' : payment?.payment_type === 'transfer' ? "O'tkazma" : 'Naqd pul')
@@ -64,7 +71,7 @@ export default function ReceiptModal({
       <!DOCTYPE html>
       <html>
         <head>
-          <title>SAK PRIME TRAVEL - To'lov Cheki</title>
+          <title>${compName} - To'lov Cheki</title>
           <meta charset="utf-8" />
           <style>
             @page {
@@ -142,8 +149,8 @@ export default function ReceiptModal({
         <body>
           <div class="receipt-box">
             <div class="text-center">
-              <h1 class="brand-title">SAK PRIME TRAVEL</h1>
-              <div class="brand-sub">Turizm & Sayohat Agentligi</div>
+              <h1 class="brand-title">${compName}</h1>
+              <div class="brand-sub">${compSlogan}</div>
               <div class="receipt-kind">KASSA TO'LOV CHEKI (FISKAL)</div>
               <div class="meta-row">№ ${generatedReceiptNo} • ${format(finalDate, 'dd.MM.yyyy HH:mm')}</div>
             </div>
@@ -190,8 +197,9 @@ export default function ReceiptModal({
             <div class="dashed-divider"></div>
 
             <div class="footer-note">
-              <p class="font-bold" style="color: #334155;">SAK PRIME TRAVEL xizmatlaridan foydalanganingiz uchun tashakkur!</p>
-              <p>Murojaat va aloqa: +998 71 200 00 00</p>
+              <p class="font-bold" style="color: #334155;">${compName} xizmatlaridan foydalanganingiz uchun tashakkur!</p>
+              <p>Murojaat va aloqa: ${compPhone}</p>
+              ${compAddress ? `<p style="font-size: 8px; color: #94a3b8;">${compAddress}</p>` : ''}
             </div>
           </div>
         </body>
@@ -207,7 +215,7 @@ export default function ReceiptModal({
 
   const handleCopyText = () => {
     const text = `==============================
-✈️ SAK PRIME TRAVEL - TO'LOV CHEKI
+✈️ ${compName} - TO'LOV CHEKI
 ==============================
 Chek №: ${generatedReceiptNo}
 Sana: ${format(finalDate, 'dd.MM.yyyy HH:mm')}
@@ -221,7 +229,7 @@ JAMI SUMMA: ${finalAmount.toLocaleString()} UZS
 Holati: TO'LANGAN / TASDIQLANGAN ✅
 Kassir: ${cashierName}
 ==============================
-SAK PRIME TRAVEL xizmatlaridan foydalanganingiz uchun tashakkur!`
+${compName} xizmatlaridan foydalanganingiz uchun tashakkur!`
 
     navigator.clipboard.writeText(text)
     toast.success("Chek ma'lumotlari nusxalandi")
@@ -237,7 +245,7 @@ SAK PRIME TRAVEL xizmatlaridan foydalanganingiz uchun tashakkur!`
               <Receipt size={16} />
             </div>
             <div>
-              <h3 className="font-black text-sm text-neutral-900">SAK PRIME TRAVEL Cheki</h3>
+              <h3 className="font-black text-sm text-neutral-900">{compName} Cheki</h3>
               <p className="text-[11px] text-neutral-500">Muvaffaqiyatli to'lov hujjati</p>
             </div>
           </div>
@@ -262,10 +270,10 @@ SAK PRIME TRAVEL xizmatlaridan foydalanganingiz uchun tashakkur!`
                 <Plane size={20} />
               </div>
               <h2 className="text-base font-black tracking-tight text-neutral-900 uppercase">
-                SAK PRIME TRAVEL
+                {compName}
               </h2>
-              <p className="text-[11px] text-neutral-500 font-medium">
-                TURIZM & SAYOHAT AGENTLIGI / KASSA CHEKI
+              <p className="text-[11px] text-neutral-500 font-medium uppercase">
+                {compSlogan} / KASSA CHEKI
               </p>
               <div className="pt-1 flex items-center justify-center gap-2 text-xs font-mono text-neutral-600 font-semibold">
                 <span>№ {generatedReceiptNo}</span>
@@ -333,8 +341,9 @@ SAK PRIME TRAVEL xizmatlaridan foydalanganingiz uchun tashakkur!`
 
             {/* Footer Notice */}
             <div className="text-center pt-2 text-[10px] text-neutral-400 space-y-0.5">
-              <p className="font-semibold text-neutral-600">SAK PRIME TRAVEL xizmatlaridan foydalanganingiz uchun tashakkur!</p>
-              <p>Murojaat va ma'lumot uchun: +998 71 200 00 00</p>
+              <p className="font-semibold text-neutral-600">{compName} xizmatlaridan foydalanganingiz uchun tashakkur!</p>
+              <p>Murojaat va ma'lumot uchun: {compPhone}</p>
+              {compAddress ? <p className="text-[9px] text-neutral-400">{compAddress}</p> : null}
             </div>
           </div>
         </div>

@@ -1,14 +1,15 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Save, Globe, Bell, Building2, Shield, Loader2, RefreshCw,
   Eye, EyeOff, UserCog, Plus, Trash2, Edit3, Key, Copy, Check,
-  Sparkles, DollarSign, Briefcase, Volume2
+  Sparkles, DollarSign, Briefcase, Volume2, Mail, MapPin, Phone
 } from 'lucide-react'
 import { collection, doc, getDocs, getDoc, setDoc, updateDoc } from 'firebase/firestore'
 import { updatePassword } from 'firebase/auth'
 import { db, auth } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
+import { useCompany } from '../../contexts/CompanyContext'
 import { useI18n } from '../../i18n'
 import { SERVICES_LIST, formatUzbekCurrency } from '../../lib/services'
 import Badge from '../../components/ui/Badge'
@@ -31,6 +32,7 @@ const tabs: Array<{ id: Tab; label: string; icon: React.ElementType }> = [
 export default function SettingsPage() {
   const { t, language, setLanguage } = useI18n()
   const { profile, refreshProfile } = useAuth()
+  const { company, updateCompany, loading: companyLoading } = useCompany()
   const qc = useQueryClient()
   const [activeTab, setActiveTab] = useState<Tab>('general')
 
@@ -85,13 +87,15 @@ export default function SettingsPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [createdStaffCreds, setCreatedStaffCreds] = useState<{ email: string; pass: string; name: string; role: string } | null>(null)
 
-  // Company Form
-  const [companyForm, setCompanyForm] = useState({
-    company_name: 'Davlat Xizmatlari & Konsalting Markazi',
-    company_phone: '+998 71 200 00 00',
-    company_address: 'Toshkent shahri, Amir Temur ko\'chasi',
-  })
+  // Company Form state (synced with CompanyContext)
+  const [companyForm, setCompanyForm] = useState(company)
   const [savingCompany, setSavingCompany] = useState(false)
+
+  useEffect(() => {
+    if (company) {
+      setCompanyForm(company)
+    }
+  }, [company])
 
   // Security Form
   const [securityForm, setSecurityForm] = useState({ current_password: '', new_password: '', confirm_password: '' })
@@ -99,6 +103,19 @@ export default function SettingsPage() {
 
   const isSuperAdmin = profile?.role === 'super_admin'
   const isAdmin = isSuperAdmin || profile?.role === 'admin'
+
+  const handleSaveCompany = async () => {
+    if (!companyForm.company_name.trim()) {
+      toast.error('Kompaniya nomini kiritish shart')
+      return
+    }
+    setSavingCompany(true)
+    try {
+      await updateCompany(companyForm)
+    } finally {
+      setSavingCompany(false)
+    }
+  }
 
   const generatePassword = () => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'
@@ -303,47 +320,124 @@ export default function SettingsPage() {
           {/* TAB: COMPANY */}
           {activeTab === 'company' && (
             <div className="card p-6 space-y-6">
-              <div>
-                <h2 className="text-base font-bold text-neutral-900">Kompaniya ma'lumotlari</h2>
-                <p className="text-xs text-neutral-400 mt-0.5">Shartnomalar va cheklarda ko'rsatiladigan ma'lumotlar</p>
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-neutral-900">Kompaniya ma'lumotlari</h2>
+                  <p className="text-xs text-neutral-400 mt-0.5">Barcha shartnomalar, cheklar va tizim bo'ylab ko'rsatiladigan tashkilot rekvizitlari</p>
+                </div>
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  Real-time Cloud Sync
+                </span>
               </div>
 
               <div className="space-y-4">
-                <div>
-                  <label className="label font-bold text-neutral-800">Kompaniya / Markaz nomi</label>
-                  <input
-                    className="input"
-                    value={companyForm.company_name}
-                    onChange={(e) => setCompanyForm(f => ({ ...f, company_name: e.target.value }))}
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="label font-bold text-neutral-800">Kompaniya / Agentlik nomi *</label>
+                    <input
+                      className="input font-semibold"
+                      placeholder="Masalan: SAK PRIME TRAVEL"
+                      value={companyForm.company_name}
+                      onChange={(e) => setCompanyForm(f => ({ ...f, company_name: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="label font-bold text-neutral-800">Faoliyat turi / Shiori</label>
+                    <input
+                      className="input"
+                      placeholder="Turizm & Sayohat Agentligi"
+                      value={companyForm.company_slogan || ''}
+                      onChange={(e) => setCompanyForm(f => ({ ...f, company_slogan: e.target.value }))}
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="label font-bold text-neutral-800">Asosiy telefon</label>
+                    <label className="label font-bold text-neutral-800">Asosiy telefon raqam</label>
                     <input
-                      className="input"
+                      className="input font-mono"
+                      placeholder="+998 71 200 00 00"
                       value={companyForm.company_phone}
                       onChange={(e) => setCompanyForm(f => ({ ...f, company_phone: e.target.value }))}
                     />
                   </div>
                   <div>
-                    <label className="label font-bold text-neutral-800">Manzil</label>
+                    <label className="label font-bold text-neutral-800">Elektron pochta (Email)</label>
                     <input
-                      className="input"
-                      value={companyForm.company_address}
-                      onChange={(e) => setCompanyForm(f => ({ ...f, company_address: e.target.value }))}
+                      className="input font-mono"
+                      placeholder="info@sakprimetravel.uz"
+                      value={companyForm.company_email || ''}
+                      onChange={(e) => setCompanyForm(f => ({ ...f, company_email: e.target.value }))}
                     />
                   </div>
                 </div>
 
-                <button
-                  className="btn-primary"
-                  onClick={() => toast.success('Kompaniya ma\'lumotlari saqlandi')}
-                >
-                  <Save size={16} />
-                  <span>Saqlash</span>
-                </button>
+                <div>
+                  <label className="label font-bold text-neutral-800">Yuridik manzil</label>
+                  <input
+                    className="input"
+                    placeholder="Toshkent shahri, Amir Temur ko'chasi"
+                    value={companyForm.company_address}
+                    onChange={(e) => setCompanyForm(f => ({ ...f, company_address: e.target.value }))}
+                  />
+                </div>
+
+                <div className="pt-3 border-t border-neutral-200">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500 mb-3">Bank rekvizitlari & Chek ma'lumotlari</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-700 block mb-1">Bank nomi</label>
+                      <input
+                        className="input text-xs"
+                        placeholder="Ipoteka Bank ATIB"
+                        value={companyForm.bank_name || ''}
+                        onChange={(e) => setCompanyForm(f => ({ ...f, bank_name: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-700 block mb-1">Hisob raqami (H/R)</label>
+                      <input
+                        className="input text-xs font-mono"
+                        placeholder="20208000900000000001"
+                        value={companyForm.bank_account || ''}
+                        onChange={(e) => setCompanyForm(f => ({ ...f, bank_account: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-700 block mb-1">MFO</label>
+                      <input
+                        className="input text-xs font-mono"
+                        placeholder="00421"
+                        value={companyForm.mfo || ''}
+                        onChange={(e) => setCompanyForm(f => ({ ...f, mfo: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-700 block mb-1">INN</label>
+                      <input
+                        className="input text-xs font-mono"
+                        placeholder="309123456"
+                        value={companyForm.inn || ''}
+                        onChange={(e) => setCompanyForm(f => ({ ...f, inn: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-3 flex items-center justify-between">
+                  <p className="text-xs text-neutral-400">
+                    O'zgarishlar darhol bazaga yoziladi va barcha tizim foydalanuvchilarida ko'rinadi.
+                  </p>
+                  <button
+                    className="btn-primary flex items-center gap-2"
+                    onClick={handleSaveCompany}
+                    disabled={savingCompany}
+                  >
+                    {savingCompany ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                    <span>{savingCompany ? 'Bazaga saqlanmoqda...' : 'Saqlash & Barchaga yangilash'}</span>
+                  </button>
+                </div>
               </div>
             </div>
           )}

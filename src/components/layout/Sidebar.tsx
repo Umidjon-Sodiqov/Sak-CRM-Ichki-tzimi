@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useAuth } from '../../contexts/AuthContext'
+import { useCompany } from '../../contexts/CompanyContext'
 import { useUnreadCount } from '../../hooks/useNotifications'
 import { useClients } from '../../hooks/useClients'
 import clsx from 'clsx'
@@ -19,6 +20,7 @@ interface SidebarProps {
 export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProps) {
   const { t } = useI18n()
   const { profile } = useAuth()
+  const { company } = useCompany()
   const { data: unreadCount } = useUnreadCount()
   const { data: clients } = useClients({ status: 'pending' })
   const navigate = useNavigate()
@@ -53,7 +55,9 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <h1 className="text-sm font-black text-neutral-900 truncate tracking-tight">SAK PRIME TRAVEL</h1>
+            <h1 className="text-sm font-black text-neutral-900 truncate tracking-tight">
+              {company.company_name || 'SAK PRIME TRAVEL'}
+            </h1>
             <span className="px-1.5 py-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-800 rounded">Online</span>
           </div>
           <p className="text-xs text-neutral-400 truncate">
