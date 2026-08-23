@@ -1,0 +1,92 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { collection, getDocs, doc, setDoc, deleteDoc, addDoc } from 'firebase/firestore'
+import { db } from '../lib/firebase'
+import {
+  SERVICES_LIST,
+  ServiceDefinition,
+  getCustomServicesFromStorage,
+  saveCustomServiceToStorage,
+  CUSTOM_SERVICES_KEY,
+} from '../lib/services'
+import toast from 'react-hot-toast'
+
+export function useServices() {
+  return useQuery({
+    queryKey: ['services'],
+    queryFn: async () => {
+      try {
+        const snap = await getDocs(collection(db, 'services'))
+        const firestoreServices: ServiceDefinition[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...d.data(),
+        } as ServiceDefinition))
+
+        // Also get local custom services
+        const localCustom = getCustomServicesFromStorage()
+        
+        // Merge into map
+        const serviceMap = new Map<string, ServiceDefinition>()
+
+        // 1. Built-in defaults
+        SERVICES_LIST.forEach((s) => serviceMap.set(s.name.toLowerCase(), s))
+
+        // 2. Local custom
+        localCustom.forEach((s) => serviceMap.set(s.name.toLowerCase(), s))
+
+        // 3. Firestore services (server authoritative)
+        firestoreServices.forEach((s) => {
+          serviceMap.set(s.name.toLowerCase(), s)
+          saveCustomServiceToStorage(s)
+        })
+
+        return Array.from(serviceMap.values())
+      } catch (err) {
+        console.warn('Could not load services from Firestore, loading local list:', err)
+        const localCustom = getCustomServicesFromStorage()
+        const serviceMap = new Map<string, ServiceDefinition>()
+        SERVICES_LIST.forEach((s) => serviceMap.set(s.name.toLowerCase(), s))
+        localCustom.forEach((s) => serviceMap.set(s.name.toLowerCase(), s))
+        return Array.from(serviceMap.values())
+      }
+    },
+    staleTime: 60 * 1000,
+  })
+}
+
+export function useCreateService() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (data: Omit<ServiceDefinition, 'id'> & { id?: string }) => {
+      const id = data.id || `srv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+      const newService: ServiceDefinition = {
+        id,
+        name: data.name.trim(),
+        category: data.category?.trim() || 'Boshqa xizmatlar',
+        kirim: Number(data.kirim) || 0,
+        chiqim: Number(data.chiqim) || 0,
+        description: data.description?.trim() || '',
+        isCustom: true,
+        created_at: new Date().toISOString(),
+      }
+
+      // 1. Save to localStorage immediately
+      saveCustomServiceToStorage(newService)
+
+      // 2. Save to Firestore
+      try {
+        await setDoc(doc(db, 'services', id), newService)
+      } catch (err) {
+        console.warn('Firestore service save error, saved locally:', err)
+      }
+
+      return newService
+    },
+    onSuccess: (newService) => {
+      qc.invalidateQueries({ queryKey: ['services'] })
+      toast.success(`"${newService.name}" xizmat turi muvaffaqiyatli saqlandi!`)
+    },
+    onError: (err: any) => {
+      toast.error(err.message || 'Xizmat turini saqlashda xatolik yuz berdi')
+    },
+  })
+}

@@ -1,0 +1,6 @@
+{
+  "name": "CRM System",
+  "description": "A fully functional CRM System with customer management, analytics, and task tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,358 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  collection,
+  doc,
+  getDocs,
+  getDoc,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  where,
+  orderBy,
+} from 'firebase/firestore'
+import { db, handleFirestoreError, OperationType } from '../lib/firebase'
+import type { Client, ClientNote, ClientAttachment } from '../types'
+import toast from 'react-hot-toast'
+
+export function useClients(filters?: {
+  status?: string
+  search?: string
+  assignedTo?: string
+}) {
+  return useQuery({
+    queryKey: ['clients', filters],
+    queryFn: async () => {
+      try {
+        const clientsRef = collection(db, 'clients')
+        let q = query(clientsRef)
+
+        const snapshot = await getDocs(q)
+        let list: Client[] = snapshot.docs.map((docSnap) => {
+          const data = docSnap.data()
+          return {
+            id: docSnap.id,
+            ...data,
+          } as Client
+        })
+
+        // Filter out deleted
+        list = list.filter((c) => !c.deleted_at)
+
+        if (filters?.status && filters.status !== 'all') {
+          list = list.filter((c) => c.status === filters.status)
+        }
+        if (filters?.assignedTo) {
+          list = list.filter((c) => c.assigned_to === filters.assignedTo)
+        }
+        if (filters?.search) {
+          const s = filters.search.toLowerCase()
+          list = list.filter(
+            (c) =>
+              c.first_name?.toLowerCase().includes(s) ||
+              c.last_name?.toLowerCase().includes(s) ||
+              c.phone?.toLowerCase().includes(s) ||
+              c.service_type?.toLowerCase().includes(s)
+          )
+        }
+
+        // Sort descending by created_at
+        list.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+
+        // Save local backup
+        localStorage.setItem('crm_local_clients', JSON.stringify(list))
+        return list
+      } catch (err) {
+        console.warn('Could not load clients from Firestore, loading from local backup:', err)
+        const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+        let result = localClients.filter((c: any) => !c.deleted_at)
+        if (filters?.status && filters.status !== 'all') {
+          result = result.filter((c: any) => c.status === filters.status)
+        }
+        if (filters?.assignedTo) {
+          result = result.filter((c: any) => c.assigned_to === filters.assignedTo)
+        }
+        if (filters?.search) {
+          const s = filters.search.toLowerCase()
+          result = result.filter(
+            (c: any) =>
+              c.first_name?.toLowerCase().includes(s) ||
+              c.last_name?.toLowerCase().includes(s) ||
+              c.phone?.toLowerCase().includes(s) ||
+              c.service_type?.toLowerCase().includes(s)
+          )
+        }
+        return result as Client[]
+      }
+    },
+    refetchInterval: 3000,
+  })
+}
+
+export function useClient(id: string) {
+  return useQuery({
+    queryKey: ['clients', id],
+    queryFn: async () => {
+      try {
+        const clientDoc = await getDoc(doc(db, 'clients', id))
+        if (clientDoc.exists()) {
+          const data = { id: clientDoc.id, ...clientDoc.data() } as Client
+          return data
+        }
+        return null
+      } catch (err) {
+        console.warn('Could not load client from Firestore, checking local backup:', err)
+        const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+        const found = localClients.find((c: any) => c.id === id && !c.deleted_at)
+        return (found || null) as Client | null
+      }
+    },
+    enabled: !!id,
+  })
+}
+
+export function useCreateClient() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (data: Partial<Client>) => {
+      const now = new Date().toISOString()
+      const newClientData = {
+        first_name: data.first_name || '',
+        last_name: data.last_name || '',
+        company: data.company || null,
+        phone: data.phone || '',
+        email: data.email || null,
+        status: data.status || 'pending',
+        service_type: data.service_type || null,
+        service_cost: Number(data.service_cost) || 0,
+        service_price: Number(data.service_price) || 0,
+        payment_status: data.payment_status || 'pending',
+        cashier_id: data.cashier_id || null,
+        cashier_confirmed_at: data.cashier_confirmed_at || null,
+        end_time: data.end_time || null,
+        assigned_to: data.assigned_to || null,
+        created_by: data.created_by || '',
+        notes: data.notes || null,
+        tags: data.tags || [],
+        amount: Number(data.amount || data.service_price) || 0,
+        deleted_at: null,
+        created_at: now,
+        updated_at: now,
+      }
+
+      let createdClient: Client
+
+      try {
+        const docRef = await addDoc(collection(db, 'clients'), newClientData)
+        createdClient = {
+          id: docRef.id,
+          ...newClientData,
+        } as Client
+      } catch (err: any) {
+        console.warn('Firestore addDoc error, saving locally:', err)
+        const generatedId = `client_${Date.now()}`
+        createdClient = {
+          id: generatedId,
+          ...newClientData,
+        } as Client
+      }
+
+      // Sync to local storage
+      const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+      localClients.unshift(createdClient)
+      localStorage.setItem('crm_local_clients', JSON.stringify(localClients))
+
+      // Broadcast
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('crm_realtime_sync')
+          bc.postMessage({ type: 'NEW_CLIENT', client: createdClient })
+          bc.close()
+        } catch (e) {}
+      }
+
+      return createdClient
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: ['payments'] })
+      qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+      qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+    },
+  })
+}
+
+export function useUpdateClient() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: Partial<Client> }) => {
+      const now = new Date().toISOString()
+      const updates = {
+        ...data,
+        updated_at: now,
+      }
+
+      try {
+        await updateDoc(doc(db, 'clients', id), updates)
+      } catch (err) {
+        console.warn('Firestore updateDoc error, continuing with local update:', err)
+      }
+
+      // Update local storage
+      const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+      const updatedList = localClients.map((c: any) =>
+        c.id === id ? { ...c, ...updates } : c
+      )
+      localStorage.setItem('crm_local_clients', JSON.stringify(updatedList))
+
+      const result = updatedList.find((c: any) => c.id === id) || { id, ...updates }
+
+      // If active and has amount, register payment if not exists
+      if (result.status === 'active' && result.amount && result.amount > 0) {
+        try {
+          const paymentsRef = collection(db, 'payments')
+          const q = query(paymentsRef, where('client_id', '==', id))
+          const snap = await getDocs(q)
+          if (snap.empty) {
+            await addDoc(paymentsRef, {
+              client_id: id,
+              amount: result.amount,
+              payment_date: now,
+              payment_status: 'paid',
+              payment_type: 'cash',
+              description: 'Mijoz faollashtirilganda avtomatik tushum',
+              created_by: result.created_by || null,
+              created_at: now,
+              updated_at: now,
+            })
+          }
+        } catch (e) {
+          console.warn('Could not auto-add payment:', e)
+        }
+      }
+
+      return result
+    },
+    onSuccess: (_, { id }) => {
+      qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['clients', id] })
+      qc.invalidateQueries({ queryKey: ['payments'] })
+      qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+      qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+    },
+  })
+}
+
+export function useDeleteClient() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const now = new Date().toISOString()
+      try {
+        await updateDoc(doc(db, 'clients', id), {
+          deleted_at: now,
+          status: 'inactive',
+        })
+      } catch (err) {
+        console.warn('Firestore delete error, updating locally:', err)
+      }
+
+      const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+      const updated = localClients.filter((c: any) => c.id !== id)
+      localStorage.setItem('crm_local_clients', JSON.stringify(updated))
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      toast.success("Mijoz o'chirildi")
+    },
+  })
+}
+
+export function useClientNotes(clientId: string) {
+  return useQuery({
+    queryKey: ['client-notes', clientId],
+    queryFn: async () => {
+      const localNotes = JSON.parse(localStorage.getItem(`crm_notes_${clientId}`) || '[]')
+      return localNotes as ClientNote[]
+    },
+    enabled: !!clientId,
+  })
+}
+
+export function useCreateClientNote() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (data: Partial<ClientNote> | { clientId: string; content: string }) => {
+      const clientId = ('clientId' in data ? data.clientId : data.client_id) || ''
+      const content = data.content || ''
+      const newNote: ClientNote = {
+        id: `note_${Date.now()}`,
+        client_id: clientId,
+        author_id: ('author_id' in data ? data.author_id : '') || '',
+        content: content,
+        note_type: ('note_type' in data ? data.note_type : 'general') || 'general',
+        deleted_at: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }
+      try {
+        await addDoc(collection(db, 'client_notes'), newNote)
+      } catch (e) {}
+
+      const existing = JSON.parse(localStorage.getItem(`crm_notes_${clientId}`) || '[]')
+      existing.unshift(newNote)
+      localStorage.setItem(`crm_notes_${clientId}`, JSON.stringify(existing))
+      return newNote
+    },
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: ['client-notes', data.client_id] })
+    },
+  })
+}
+
+export const useAddClientNote = useCreateClientNote
+
+export function useClientAttachments(clientId: string) {
+  return useQuery({
+    queryKey: ['client-attachments', clientId],
+    queryFn: async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'client_attachments'), where('client_id', '==', clientId)))
+        return snap.docs.map((d) => ({ id: d.id, ...d.data() } as ClientAttachment))
+      } catch (e) {
+        const localAttachments = JSON.parse(localStorage.getItem(`crm_attachments_${clientId}`) || '[]')
+        return localAttachments as ClientAttachment[]
+      }
+    },
+    enabled: !!clientId,
+  })
+}
+
+export function useDeleteClientAttachment() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (param: string | { id: string; clientId: string }) => {
+      const id = typeof param === 'string' ? param : param.id
+      const clientId = typeof param === 'string' ? '' : param.clientId
+      try {
+        await deleteDoc(doc(db, 'client_attachments', id))
+      } catch (e) {}
+      if (clientId) {
+        const localAttachments = JSON.parse(localStorage.getItem(`crm_attachments_${clientId}`) || '[]')
+        const filtered = localAttachments.filter((a: any) => a.id !== id)
+        localStorage.setItem(`crm_attachments_${clientId}`, JSON.stringify(filtered))
+      }
+    },
+    onSuccess: (_, param) => {
+      const clientId = typeof param === 'string' ? '' : param.clientId
+      if (clientId) {
+        qc.invalidateQueries({ queryKey: ['client-attachments', clientId] })
+      } else {
+        qc.invalidateQueries({ queryKey: ['client-attachments'] })
+      }
+    },
+  })
+}

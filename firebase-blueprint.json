@@ -1,0 +1,197 @@
+{
+  "entities": {
+    "Profile": {
+      "title": "Profile",
+      "description": "User profile in the CRM system",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "full_name": { "type": "string", "maxLength": 100 },
+        "avatar_url": { "type": "string" },
+        "phone": { "type": "string", "maxLength": 20 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "manager", "cashier", "employee"] },
+        "is_active": { "type": "boolean" },
+        "language": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["full_name", "role", "is_active"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Client order or application record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "first_name": { "type": "string", "maxLength": 100 },
+        "last_name": { "type": "string", "maxLength": 100 },
+        "company": { "type": "string" },
+        "phone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "inactive", "pending", "completed", "expired", "blocked"] },
+        "service_type": { "type": "string", "maxLength": 200 },
+        "service_cost": { "type": "number" },
+        "service_price": { "type": "number" },
+        "payment_status": { "type": "string", "enum": ["pending", "completed", "paid"] },
+        "cashier_id": { "type": "string" },
+        "cashier_confirmed_at": { "type": "string" },
+        "end_time": { "type": "string" },
+        "assigned_to": { "type": "string" },
+        "created_by": { "type": "string" },
+        "notes": { "type": "string" },
+        "tags": { "type": "array" },
+        "amount": { "type": "number" },
+        "deleted_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["first_name", "last_name", "status"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Financial payment transaction",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "client_id": { "type": "string" },
+        "created_by": { "type": "string" },
+        "amount": { "type": "number" },
+        "payment_date": { "type": "string" },
+        "description": { "type": "string" },
+        "payment_type": { "type": "string", "enum": ["cash", "card", "transfer", "other"] },
+        "payment_status": { "type": "string", "enum": ["pending", "paid", "completed"] },
+        "deleted_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["amount", "payment_type", "payment_status"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Staff task or follow-up item",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["new", "in_progress", "completed", "overdue"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "deadline": { "type": "string" },
+        "assigned_to": { "type": "string" },
+        "created_by": { "type": "string" },
+        "client_id": { "type": "string" },
+        "tags": { "type": "array" },
+        "deleted_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["title", "status", "priority"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "System or user notification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string" },
+        "type": { "type": "string" },
+        "is_read": { "type": "boolean" },
+        "related_table": { "type": "string" },
+        "related_id": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["title", "body", "type", "is_read"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "User activity and audit log",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "action": { "type": "string" },
+        "entity_type": { "type": "string" },
+        "entity_id": { "type": "string" },
+        "description": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["action", "entity_type"]
+    },
+    "Document": {
+      "title": "Document",
+      "description": "System document / template",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "file_url": { "type": "string" },
+        "file_type": { "type": "string" },
+        "file_size": { "type": "number" },
+        "owner_id": { "type": "string" },
+        "folder_path": { "type": "string" },
+        "is_public": { "type": "boolean" },
+        "tags": { "type": "array" },
+        "deleted_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["title"]
+    },
+    "DriveItem": {
+      "title": "DriveItem",
+      "description": "Cloud drive folder or file item",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "item_type": { "type": "string", "enum": ["file", "folder"] },
+        "parent_id": { "type": "string" },
+        "file_url": { "type": "string" },
+        "file_size": { "type": "number" },
+        "mime_type": { "type": "string" },
+        "uploaded_by": { "type": "string" },
+        "deleted_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["name", "item_type"]
+    }
+  },
+  "firestore": {
+    "/profiles/{profileId}": {
+      "schema": "Profile",
+      "description": "User profiles and permissions in CRM"
+    },
+    "/clients/{clientId}": {
+      "schema": "Client",
+      "description": "Client applications, services and orders"
+    },
+    "/payments/{paymentId}": {
+      "schema": "Payment",
+      "description": "Payment transactions processed by cashier"
+    },
+    "/tasks/{taskId}": {
+      "schema": "Task",
+      "description": "Tasks and reminders assigned to staff"
+    },
+    "/notifications/{notificationId}": {
+      "schema": "Notification",
+      "description": "Notifications for users"
+    },
+    "/activity_logs/{logId}": {
+      "schema": "ActivityLog",
+      "description": "Audit trails and user action logs"
+    },
+    "/documents/{documentId}": {
+      "schema": "Document",
+      "description": "CRM document records"
+    },
+    "/drive_items/{driveItemId}": {
+      "schema": "DriveItem",
+      "description": "Drive folder and file hierarchy"
+    }
+  }
+}

@@ -1,0 +1,117 @@
+import { Routes, Route, Navigate } from 'react-router-dom'
+import { AuthProvider, useAuth } from './contexts/AuthContext'
+import { ClientAuthProvider, useClientAuth } from './contexts/ClientAuthContext'
+import { SecurityProvider, useSecurity } from './contexts/SecurityContext'
+import { I18nProvider } from './i18n'
+import Layout from './components/layout/Layout'
+import AuthPage from './pages/AuthPage'
+import Dashboard from './pages/Dashboard'
+import ClientsPage from './pages/clients/ClientsPage'
+import ClientDetailPage from './pages/clients/ClientDetailPage'
+import CashierPage from './pages/cashier/CashierPage'
+import TasksPage from './pages/tasks/TasksPage'
+import MyDrivePage from './pages/drive/MyDrivePage'
+import DocumentsPage from './pages/documents/DocumentsPage'
+import NotificationsPage from './pages/notifications/NotificationsPage'
+import UsersPage from './pages/users/UsersPage'
+import SettingsPage from './pages/settings/SettingsPage'
+import AuditLogsPage from './pages/AuditLogsPage'
+import ReportsPage from './pages/ReportsPage'
+import SecurityDashboard from './pages/security/SecurityDashboard'
+import { DevicePendingPage, DeviceBlockedPage } from './pages/security/DeviceStatusPage'
+
+// Client Portal
+import ClientLoginPage from './pages/client-portal/ClientLoginPage'
+import ClientPortalLayout from './pages/client-portal/ClientPortalLayout'
+import ClientDashboard from './pages/client-portal/ClientDashboard'
+import ClientProfilePage from './pages/client-portal/ClientProfilePage'
+import ClientPaymentsPage from './pages/client-portal/ClientPaymentsPage'
+import ClientFilesPage from './pages/client-portal/ClientFilesPage'
+
+function FullPageSpinner({ label }: { label?: string }) {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-neutral-50">
+      <div className="flex flex-col items-center gap-3">
+        <div className="w-10 h-10 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
+        {label && <p className="text-sm text-neutral-500">{label}</p>}
+      </div>
+    </div>
+  )
+}
+
+function ProtectedRoute({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth()
+  const { deviceStatus } = useSecurity()
+
+  if (loading) return <FullPageSpinner label="Yuklanmoqda..." />
+  if (!user) return <Navigate to="/auth" replace />
+  if (deviceStatus === 'checking') return <FullPageSpinner label="Qurilma tekshirilmoqda..." />
+  if (deviceStatus === 'pending') return <DevicePendingPage />
+  if (deviceStatus === 'blocked' || deviceStatus === 'revoked') return <DeviceBlockedPage />
+
+  return <>{children}</>
+}
+
+function ClientPortalRoute({ children }: { children: React.ReactNode }) {
+  const { clientUser, loading } = useClientAuth()
+  if (loading) return <FullPageSpinner />
+  if (!clientUser) return <Navigate to="/client/login" replace />
+  return <>{children}</>
+}
+
+function AppRoutes() {
+  const { user, profile } = useAuth()
+  const isAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  const isCashier = profile?.role === 'cashier'
+
+  return (
+    <Routes>
+      <Route path="/auth" element={user ? <Navigate to={isCashier ? "/cashier" : "/"} replace /> : <AuthPage />} />
+
+      <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
+        <Route index element={isCashier ? <Navigate to="/cashier" replace /> : <Dashboard />} />
+        <Route path="clients" element={<ClientsPage />} />
+        <Route path="clients/:id" element={<ClientDetailPage />} />
+        <Route path="cashier" element={<CashierPage />} />
+        <Route path="tasks" element={<TasksPage />} />
+        <Route path="drive" element={<MyDrivePage />} />
+        <Route path="documents" element={<DocumentsPage />} />
+        <Route path="notifications" element={<NotificationsPage />} />
+        <Route path="reports" element={<ReportsPage />} />
+        <Route path="settings" element={<SettingsPage />} />
+        {isAdmin && (
+          <>
+            <Route path="users" element={<UsersPage />} />
+            <Route path="audit-logs" element={<AuditLogsPage />} />
+            <Route path="security" element={<SecurityDashboard />} />
+          </>
+        )}
+      </Route>
+
+      {/* Client Portal */}
+      <Route path="/client/login" element={<ClientLoginPage />} />
+      <Route path="/client" element={<ClientPortalRoute><ClientPortalLayout /></ClientPortalRoute>}>
+        <Route index element={<ClientDashboard />} />
+        <Route path="profile" element={<ClientProfilePage />} />
+        <Route path="payments" element={<ClientPaymentsPage />} />
+        <Route path="files" element={<ClientFilesPage />} />
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
+}
+
+export default function App() {
+  return (
+    <I18nProvider>
+      <AuthProvider>
+        <SecurityProvider>
+          <ClientAuthProvider>
+            <AppRoutes />
+          </ClientAuthProvider>
+        </SecurityProvider>
+      </AuthProvider>
+    </I18nProvider>
+  )
+}

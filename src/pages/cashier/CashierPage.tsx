@@ -1,0 +1,720 @@
+import { useState, useEffect, useRef } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  DollarSign, CheckCircle2, Clock, Users, ArrowUpRight, ArrowDownRight,
+  TrendingUp, RefreshCw, Search, CreditCard, Banknote, Building, Check,
+  Volume2, VolumeX, Sparkles, Filter, ChevronRight, UserCheck
+} from 'lucide-react'
+import { collection, doc, getDocs, updateDoc, addDoc, onSnapshot, query, orderBy } from 'firebase/firestore'
+import { db } from '../../lib/firebase'
+import { useAuth } from '../../contexts/AuthContext'
+import { useI18n } from '../../i18n'
+import { formatUzbekCurrency, findServiceByName } from '../../lib/services'
+import { soundNotifier } from '../../lib/sound'
+import Modal from '../../components/ui/Modal'
+import Badge from '../../components/ui/Badge'
+import { TableSkeleton, CardSkeleton } from '../../components/ui/Skeleton'
+import { EmptyState } from '../../components/ui/States'
+import { format, isToday, startOfDay, endOfDay } from 'date-fns'
+import toast from 'react-hot-toast'
+import clsx from 'clsx'
+import type { Client, PaymentType } from '../../types'
+
+export default function CashierPage() {
+  const { user, profile } = useAuth()
+  const { t } = useI18n()
+  const qc = useQueryClient()
+
+  const [soundEnabled, setSoundEnabled] = useState(true)
+  const [filterTab, setFilterTab] = useState<'pending' | 'completed' | 'all'>('pending')
+  const [search, setSearch] = useState('')
+  const [selectedClient, setSelectedClient] = useState<Client | null>(null)
+  const [paymentType, setPaymentType] = useState<PaymentType>('cash')
+  const [processing, setProcessing] = useState(false)
+  const previousPendingCount = useRef<number | null>(null)
+
+  // Fetch clients for cashier terminal
+  const { data: clients, isLoading, refetch } = useQuery({
+    queryKey: ['cashier-clients'],
+    queryFn: async () => {
+      try {
+        const snap = await getDocs(collection(db, 'clients'))
+        const list: Client[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...d.data(),
+        } as Client))
+        const active = list.filter((c) => !c.deleted_at)
+        active.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+        return active
+      } catch (err) {
+        console.warn('Loading cashier clients from local cache:', err)
+        const local = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+        return local.filter((c: any) => !c.deleted_at) as Client[]
+      }
+    },
+    refetchInterval: 3000,
+  })
+
+  // Realtime subscription for instant updates on clients table
+  useEffect(() => {
+    if (!user) return
+    let isFirst = true
+    const q = query(collection(db, 'clients'), orderBy('created_at', 'desc'))
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        if (isFirst) {
+          isFirst = false
+          return
+        }
+
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === 'added') {
+            const newClient = { id: change.doc.id, ...change.doc.data() } as Client
+            qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+            qc.invalidateQueries({ queryKey: ['clients'] })
+            qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+            qc.invalidateQueries({ queryKey: ['payments'] })
+
+            if (newClient.status === 'pending' || newClient.payment_status === 'pending') {
+              if (soundEnabled) soundNotifier.playNewOrderSound()
+              toast.custom((t) => (
+                <div id={`toast-order-${newClient.id}`} className={`${t.visible ? 'animate-enter' : 'animate-leave'} bg-amber-500 text-white p-4 rounded-xl shadow-lg flex items-center gap-3 border border-amber-400`}>
+                  <Sparkles size={20} className="animate-spin text-white" />
+                  <div>
+                    <p className="font-bold text-sm">Yangi ariza keldi!</p>
+                    <p className="text-xs text-amber-100">{newClient.first_name} {newClient.last_name || ''} · {newClient.service_type || 'Xizmat'}</p>
+                  </div>
+                </div>
+              ), { duration: 6000 })
+            }
+          }
+        })
+      },
+      (err) => console.warn('Cashier snapshot err:', err)
+    )
+
+    // Cross-tab broadcast channel
+    let bc: BroadcastChannel | null = null
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel('crm_realtime_sync')
+      bc.onmessage = (msg) => {
+        if (msg.data?.type === 'NEW_CLIENT') {
+          qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+          if (soundEnabled) soundNotifier.playNewOrderSound()
+        } else if (msg.data?.type === 'PAYMENT_CONFIRMED') {
+          qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+        }
+      }
+    }
+
+    return () => {
+      unsubscribe()
+      if (bc) bc.close()
+    }
+  }, [user, qc, soundEnabled])
+
+  // Detect new pending items for sound notification
+  useEffect(() => {
+    if (!clients) return
+    const currentPending = clients.filter(c => c.status === 'pending' || c.payment_status === 'pending').length
+    if (previousPendingCount.current !== null && currentPending > previousPendingCount.current) {
+      if (soundEnabled) soundNotifier.playNewOrderSound()
+    }
+    previousPendingCount.current = currentPending
+  }, [clients, soundEnabled])
+
+  // Statistics calculation for today
+  const todayClients = (clients || []).filter(c => isToday(new Date(c.created_at)))
+  const todayCompleted = todayClients.filter(c => c.status === 'completed' || c.payment_status === 'completed' || c.status === 'active')
+  const pendingList = (clients || []).filter(c => c.status === 'pending' || c.payment_status === 'pending')
+
+  const todayIncome = todayCompleted.reduce((acc, c) => acc + (Number(c.service_price || c.amount) || 0), 0)
+  const todayExpense = todayCompleted.reduce((acc, c) => acc + (Number(c.service_cost) || 0), 0)
+  const todayProfit = todayIncome - todayExpense
+  const pendingTotal = pendingList.reduce((acc, c) => acc + (Number(c.service_price || c.amount) || 0), 0)
+
+  // Manager breakdown calculation
+  const managerStatsMap = new Map<string, { name: string; count: number; completedCount: number; totalIncome: number }>()
+  todayClients.forEach(c => {
+    const mgrName = c.creator_profile?.full_name || 'Menejer'
+    const existing = managerStatsMap.get(mgrName) || { name: mgrName, count: 0, completedCount: 0, totalIncome: 0 }
+    existing.count += 1
+    if (c.status === 'completed' || c.payment_status === 'completed' || c.status === 'active') {
+      existing.completedCount += 1
+      existing.totalIncome += Number(c.service_price || c.amount || 0)
+    }
+    managerStatsMap.set(mgrName, existing)
+  })
+  const managerStats = Array.from(managerStatsMap.values())
+
+  // Filtered clients
+  const filteredClients = (clients || []).filter(c => {
+    const isPending = c.status === 'pending' || c.payment_status === 'pending'
+    const isCompleted = c.status === 'completed' || c.payment_status === 'completed' || c.status === 'active'
+
+    if (filterTab === 'pending' && !isPending) return false
+    if (filterTab === 'completed' && !isCompleted) return false
+
+    if (search.trim()) {
+      const q = search.toLowerCase()
+      const matchName = `${c.first_name} ${c.last_name || ''}`.toLowerCase().includes(q)
+      const matchPhone = (c.phone || '').toLowerCase().includes(q)
+      const matchService = (c.service_type || '').toLowerCase().includes(q)
+      const matchManager = (c.creator_profile?.full_name || '').toLowerCase().includes(q)
+      return matchName || matchPhone || matchService || matchManager
+    }
+    return true
+  })
+
+  // Confirm Payment & Mark as Completed
+  const confirmPayment = async () => {
+    if (!selectedClient) return
+    setProcessing(true)
+
+    const amount = Number(selectedClient.service_price || selectedClient.amount || 0)
+    const cost = Number(selectedClient.service_cost || 0)
+
+    try {
+      // 1. Update client status in Firestore
+      const updateData = {
+        status: 'completed',
+        payment_status: 'completed',
+        cashier_id: profile?.id || null,
+        cashier_confirmed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }
+
+      try {
+        await updateDoc(doc(db, 'clients', selectedClient.id), updateData)
+      } catch (clientError: any) {
+        console.warn('Firestore client update failed, falling back locally:', clientError.message)
+      }
+
+      // 2. Insert record into payments table
+      try {
+        await addDoc(collection(db, 'payments'), {
+          client_id: selectedClient.id,
+          amount: amount,
+          payment_type: paymentType,
+          payment_status: 'paid',
+          payment_date: new Date().toISOString(),
+          description: `Kassa to'lovi: ${selectedClient.service_type || 'Xizmat'} (${selectedClient.first_name} ${selectedClient.last_name || ''})`,
+          created_by: profile?.id || selectedClient.created_by || null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+      } catch (pErr) {
+        console.warn('Payment insert fallback:', pErr)
+      }
+
+      // 3. Update local cache
+      const local = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+      const idx = local.findIndex((c: any) => c.id === selectedClient.id)
+      if (idx !== -1) {
+        local[idx] = { ...local[idx], ...updateData }
+        localStorage.setItem('crm_local_clients', JSON.stringify(local))
+      }
+
+      // 4. Broadcast to other tabs/devices
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel('crm_realtime_sync')
+        bc.postMessage({ type: 'PAYMENT_CONFIRMED', clientId: selectedClient.id })
+        bc.close()
+      }
+
+      // 5. Sound & feedback
+      if (soundEnabled) soundNotifier.playSuccessSound()
+      toast.success(`To'lov qabul qilindi: ${formatUzbekCurrency(amount)}`)
+
+      // Refetch queries
+      qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+      qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+      qc.invalidateQueries({ queryKey: ['payments'] })
+
+      setSelectedClient(null)
+    } catch (err: any) {
+      toast.error(err.message || 'Xatolik yuz berdi')
+    } finally {
+      setProcessing(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Top Banner & Title */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 p-6 rounded-2xl text-white shadow-md">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/20 text-white backdrop-blur-sm">
+              Kassir Terminali
+            </span>
+            <span className="flex h-2 w-2 relative">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-100"></span>
+            </span>
+            <span className="text-xs text-emerald-100 font-medium">Realtime jonli rejim</span>
+          </div>
+          <h1 className="text-2xl font-black tracking-tight text-white">Kassa & To'lovlar Markazi</h1>
+          <p className="text-sm text-emerald-100">
+            Menejerlar arizalarini real-vaqt rejimida qabul qilish va to'lovlarni tasdiqlash
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => setSoundEnabled(!soundEnabled)}
+            className={clsx(
+              'px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all',
+              soundEnabled ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-black/20 text-neutral-300 hover:bg-black/30'
+            )}
+            title={soundEnabled ? "Ovozli bildirishnoma yoqilgan" : "Ovozli bildirishnoma o'chirilgan"}
+          >
+            {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+            <span>{soundEnabled ? 'Ovoz: Yoqilgan' : 'Ovoz: O\'chiq'}</span>
+          </button>
+
+          <button
+            onClick={() => refetch()}
+            className="p-2 bg-white/20 hover:bg-white/30 text-white rounded-xl transition-all"
+            title="Yangilash"
+          >
+            <RefreshCw size={16} />
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="card p-5 border-l-4 border-l-emerald-500 bg-white">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">Bugungi Jami Kirim</span>
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <DollarSign size={18} />
+            </div>
+          </div>
+          <p className="text-2xl font-black text-neutral-900 mt-2">{formatUzbekCurrency(todayIncome)}</p>
+          <p className="text-xs text-neutral-400 mt-1">{todayCompleted.length} ta bajarilgan to'lov</p>
+        </div>
+
+        <div className="card p-5 border-l-4 border-l-blue-500 bg-white">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">Bugungi Chiqim (Xarajat)</span>
+            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+              <ArrowDownRight size={18} />
+            </div>
+          </div>
+          <p className="text-2xl font-black text-neutral-900 mt-2">{formatUzbekCurrency(todayExpense)}</p>
+          <p className="text-xs text-neutral-400 mt-1">Davlat to'lovlari & tannarx</p>
+        </div>
+
+        <div className="card p-5 border-l-4 border-l-teal-500 bg-white">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">Bugungi Sof Foyda</span>
+            <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center">
+              <TrendingUp size={18} />
+            </div>
+          </div>
+          <p className="text-2xl font-black text-teal-600 mt-2">{formatUzbekCurrency(todayProfit)}</p>
+          <p className="text-xs text-neutral-400 mt-1">Kirim - Chiqim</p>
+        </div>
+
+        <div className="card p-5 border-l-4 border-l-amber-500 bg-white">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">Kutilayotgan To'lovlar</span>
+            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+              <Clock size={18} />
+            </div>
+          </div>
+          <p className="text-2xl font-black text-amber-600 mt-2">{pendingList.length} ta ariza</p>
+          <p className="text-xs text-neutral-400 mt-1">{formatUzbekCurrency(pendingTotal)} kutilmoqda</p>
+        </div>
+      </div>
+
+      {/* Main Terminal Controls & Requests */}
+      <div className="card overflow-hidden">
+        {/* Navigation Tabs and Search */}
+        <div className="p-4 border-b border-neutral-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setFilterTab('pending')}
+              className={clsx(
+                'px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all',
+                filterTab === 'pending'
+                  ? 'bg-amber-500 text-white shadow-sm'
+                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
+              )}
+            >
+              <Clock size={16} />
+              <span>To'lov kutilmoqda</span>
+              {pendingList.length > 0 && (
+                <span className={clsx(
+                  'px-2 py-0.5 text-xs rounded-full font-black',
+                  filterTab === 'pending' ? 'bg-white text-amber-700' : 'bg-amber-500 text-white'
+                )}>
+                  {pendingList.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setFilterTab('completed')}
+              className={clsx(
+                'px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all',
+                filterTab === 'completed'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
+              )}
+            >
+              <CheckCircle2 size={16} />
+              <span>Bajarilgan / To'langan</span>
+            </button>
+
+            <button
+              onClick={() => setFilterTab('all')}
+              className={clsx(
+                'px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all',
+                filterTab === 'all'
+                  ? 'bg-neutral-800 text-white shadow-sm'
+                  : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
+              )}
+            >
+              <span>Barchasi</span>
+            </button>
+          </div>
+
+          <div className="relative max-w-sm w-full">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+            <input
+              type="text"
+              placeholder="Mijoz, xizmat yoki menejerni qidirish..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="input pl-9 text-sm"
+            />
+          </div>
+        </div>
+
+        {/* Requests Table */}
+        {isLoading ? (
+          <TableSkeleton rows={6} cols={6} />
+        ) : !filteredClients.length ? (
+          <EmptyState
+            icon={<CheckCircle2 size={32} className="text-emerald-500" />}
+            title={filterTab === 'pending' ? "Kutilayotgan arizalar yo'q" : "Arizalar topilmadi"}
+            description={
+              filterTab === 'pending'
+                ? "Ajoyib! Barcha arizalar to'lovi qabul qilingan. Menejer yangi mijoz qo'shishi bilan bu yerda real vaqtda paydo bo'ladi."
+                : "Hech qanday ariza topilmadi."
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-neutral-100 bg-neutral-50/70 text-neutral-500 text-xs">
+                  <th className="table-header text-left">Menejer</th>
+                  <th className="table-header text-left">Mijoz (F.I.O & Tel)</th>
+                  <th className="table-header text-left">Xizmat turi</th>
+                  <th className="table-header text-right">Kirim (To'lov)</th>
+                  <th className="table-header text-right">Chiqim</th>
+                  <th className="table-header text-right">Foyda</th>
+                  <th className="table-header text-center">Status</th>
+                  <th className="table-header text-center">Vaqt</th>
+                  <th className="table-header text-right">Amal</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100">
+                {filteredClients.map((client) => {
+                  const isPending = client.status === 'pending' || client.payment_status === 'pending'
+                  const price = Number(client.service_price || client.amount || 0)
+                  const cost = Number(client.service_cost || 0)
+                  const profit = price - cost
+
+                  return (
+                    <tr
+                      key={client.id}
+                      className={clsx(
+                        'transition-colors',
+                        isPending ? 'bg-amber-50/40 hover:bg-amber-50/80' : 'hover:bg-neutral-50'
+                      )}
+                    >
+                      {/* Menejer */}
+                      <td className="table-cell">
+                        <div className="flex items-center gap-2">
+                          <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center flex-shrink-0">
+                            {client.creator_profile?.full_name?.charAt(0) || 'M'}
+                          </div>
+                          <div>
+                            <p className="text-sm font-semibold text-neutral-900 leading-none">
+                              {client.creator_profile?.full_name || 'Menejer'}
+                            </p>
+                            <span className="text-[10px] text-blue-600 font-medium">Menejer</span>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Mijoz */}
+                      <td className="table-cell">
+                        <div>
+                          <p className="text-sm font-bold text-neutral-900">
+                            {client.first_name} {client.last_name || ''}
+                          </p>
+                          {client.phone ? (
+                            <p className="text-xs text-neutral-500 font-mono mt-0.5">{client.phone}</p>
+                          ) : (
+                            <span className="text-[11px] text-neutral-400">Tel: ko'rsatilmagan</span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Xizmat turi */}
+                      <td className="table-cell max-w-[280px]">
+                        <p className="text-xs font-semibold text-neutral-800 line-clamp-2">
+                          {client.service_type || 'Standart xizmat'}
+                        </p>
+                        {client.notes && (
+                          <p className="text-[11px] text-neutral-400 truncate mt-0.5">Izoh: {client.notes}</p>
+                        )}
+                      </td>
+
+                      {/* Kirim */}
+                      <td className="table-cell text-right">
+                        <span className="text-sm font-black text-emerald-600">
+                          {formatUzbekCurrency(price)}
+                        </span>
+                      </td>
+
+                      {/* Chiqim */}
+                      <td className="table-cell text-right">
+                        <span className="text-xs font-medium text-neutral-500">
+                          {formatUzbekCurrency(cost)}
+                        </span>
+                      </td>
+
+                      {/* Foyda */}
+                      <td className="table-cell text-right">
+                        <span className="text-xs font-bold text-teal-600">
+                          +{formatUzbekCurrency(profit)}
+                        </span>
+                      </td>
+
+                      {/* Status */}
+                      <td className="table-cell text-center">
+                        {isPending ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse">
+                            <Clock size={12} />
+                            Kutilmoqda
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                            <CheckCircle2 size={12} />
+                            Bajarildi
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Vaqt */}
+                      <td className="table-cell text-center text-xs text-neutral-400 whitespace-nowrap">
+                        {format(new Date(client.created_at), 'HH:mm · dd.MM')}
+                      </td>
+
+                      {/* Action */}
+                      <td className="table-cell text-right">
+                        {isPending ? (
+                          <button
+                            onClick={() => setSelectedClient(client)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm hover:shadow transition-all"
+                          >
+                            <Check size={14} />
+                            <span>To'lovni olish</span>
+                          </button>
+                        ) : (
+                          <span className="text-xs text-neutral-400 flex items-center justify-end gap-1">
+                            <UserCheck size={14} className="text-emerald-500" />
+                            {client.cashier_profile?.full_name || 'Qabul qilingan'}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Menejerlar bo'yicha hisobot (Manager Summary) */}
+      <div className="card p-5">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="text-base font-bold text-neutral-900">Menejerlar bo'yicha kunlik hisobot</h2>
+            <p className="text-xs text-neutral-400 mt-0.5">Bugun qaysi menejer qancha ariza kiritdi va tushum qildi</p>
+          </div>
+          <span className="text-xs font-semibold text-neutral-500 bg-neutral-100 px-2.5 py-1 rounded-lg">
+            {managerStats.length} ta menejer
+          </span>
+        </div>
+
+        {!managerStats.length ? (
+          <p className="text-sm text-neutral-400 text-center py-4">Bugun hali arizalar kiritilmagan</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {managerStats.map((mgr, idx) => (
+              <div key={idx} className="p-4 rounded-xl bg-neutral-50 border border-neutral-200">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-primary-100 text-primary-700 font-bold text-sm flex items-center justify-center">
+                    {mgr.name.charAt(0)}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold text-sm text-neutral-900 truncate">{mgr.name}</p>
+                    <p className="text-xs text-neutral-400">{mgr.count} ta ariza ({mgr.completedCount} ta to'langan)</p>
+                  </div>
+                </div>
+                <div className="mt-3 pt-3 border-t border-neutral-200 flex items-center justify-between">
+                  <span className="text-xs text-neutral-500">Tushum summasi:</span>
+                  <span className="text-sm font-black text-emerald-600">{formatUzbekCurrency(mgr.totalIncome)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Payment Confirmation Modal */}
+      <Modal
+        open={!!selectedClient}
+        onClose={() => setSelectedClient(null)}
+        title="To'lovni qabul qilish & Bajarildi qilish"
+        size="md"
+        footer={
+          <>
+            <button
+              className="btn-secondary"
+              onClick={() => setSelectedClient(null)}
+              disabled={processing}
+            >
+              Bekor qilish
+            </button>
+            <button
+              className="btn-primary bg-emerald-600 hover:bg-emerald-700"
+              onClick={confirmPayment}
+              disabled={processing}
+            >
+              <Check size={16} />
+              {processing ? 'Tasdiqlanmoqda...' : 'To\'lovni tasdiqlash & Bajarildi'}
+            </button>
+          </>
+        }
+      >
+        {selectedClient && (
+          <div className="space-y-4">
+            {/* Client and Service info card */}
+            <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 space-y-2">
+              <div className="flex justify-between items-start">
+                <div>
+                  <span className="text-[11px] font-bold text-neutral-400 uppercase">Mijoz</span>
+                  <p className="text-base font-bold text-neutral-900">
+                    {selectedClient.first_name} {selectedClient.last_name || ''}
+                  </p>
+                  {selectedClient.phone && (
+                    <p className="text-xs text-neutral-500 font-mono mt-0.5">{selectedClient.phone}</p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <span className="text-[11px] font-bold text-neutral-400 uppercase">Menejer</span>
+                  <p className="text-sm font-semibold text-blue-700">
+                    {selectedClient.creator_profile?.full_name || 'Menejer'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-neutral-200">
+                <span className="text-[11px] font-bold text-neutral-400 uppercase">Xizmat turi</span>
+                <p className="text-sm font-semibold text-neutral-800">
+                  {selectedClient.service_type || 'Standart xizmat'}
+                </p>
+              </div>
+            </div>
+
+            {/* Financials highlight */}
+            <div className="grid grid-cols-3 gap-2 p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-center">
+              <div>
+                <span className="text-[10px] text-emerald-800 font-semibold uppercase">Mijozdan to'lov</span>
+                <p className="text-base font-black text-emerald-700">
+                  {formatUzbekCurrency(Number(selectedClient.service_price || selectedClient.amount || 0))}
+                </p>
+              </div>
+              <div>
+                <span className="text-[10px] text-neutral-600 font-semibold uppercase">Tannarx (Chiqim)</span>
+                <p className="text-sm font-bold text-neutral-700">
+                  {formatUzbekCurrency(Number(selectedClient.service_cost || 0))}
+                </p>
+              </div>
+              <div>
+                <span className="text-[10px] text-teal-800 font-semibold uppercase">Sof Foyda</span>
+                <p className="text-sm font-black text-teal-700">
+                  +{formatUzbekCurrency(Number(selectedClient.service_price || selectedClient.amount || 0) - Number(selectedClient.service_cost || 0))}
+                </p>
+              </div>
+            </div>
+
+            {/* Payment method selector */}
+            <div>
+              <label className="label text-xs font-bold text-neutral-700 mb-2">To'lov turi (usuli) *</label>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPaymentType('cash')}
+                  className={clsx(
+                    'p-3 rounded-xl border text-center flex flex-col items-center gap-1.5 transition-all',
+                    paymentType === 'cash'
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-800 font-bold'
+                      : 'border-neutral-200 hover:border-neutral-300 text-neutral-600'
+                  )}
+                >
+                  <Banknote size={20} className={paymentType === 'cash' ? 'text-emerald-600' : 'text-neutral-400'} />
+                  <span className="text-xs">Naqd pul</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPaymentType('card')}
+                  className={clsx(
+                    'p-3 rounded-xl border text-center flex flex-col items-center gap-1.5 transition-all',
+                    paymentType === 'card'
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-800 font-bold'
+                      : 'border-neutral-200 hover:border-neutral-300 text-neutral-600'
+                  )}
+                >
+                  <CreditCard size={20} className={paymentType === 'card' ? 'text-emerald-600' : 'text-neutral-400'} />
+                  <span className="text-xs">Plastik karta</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPaymentType('transfer')}
+                  className={clsx(
+                    'p-3 rounded-xl border text-center flex flex-col items-center gap-1.5 transition-all',
+                    paymentType === 'transfer'
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-800 font-bold'
+                      : 'border-neutral-200 hover:border-neutral-300 text-neutral-600'
+                  )}
+                >
+                  <Building size={20} className={paymentType === 'transfer' ? 'text-emerald-600' : 'text-neutral-400'} />
+                  <span className="text-xs">O'tkazma</span>
+                </button>
+              </div>
+            </div>
+
+            <p className="text-xs text-neutral-400 text-center">
+              Tasdiqlangandan so'ng, ariza statusi darhol "Bajarildi" holatiga o'tadi va menejer ekranida yangilanadi.
+            </p>
+          </div>
+        )}
+      </Modal>
+    </div>
+  )
+}

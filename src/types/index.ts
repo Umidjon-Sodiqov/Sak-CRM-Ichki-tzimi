@@ -1,0 +1,238 @@
+export type UserRole = 'super_admin' | 'admin' | 'manager' | 'cashier' | 'employee'
+export type ClientStatus = 'active' | 'inactive' | 'pending' | 'completed' | 'expired' | 'blocked'
+export type TaskStatus = 'new' | 'in_progress' | 'completed' | 'overdue'
+export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent'
+export type SmsStatus = 'pending' | 'sent' | 'failed' | 'retrying'
+export type DriveItemType = 'file' | 'folder'
+export type NotificationType = 'info' | 'warning' | 'error' | 'success' | 'sms_alert' | 'task_due' | 'client_expiry' | 'new_order' | 'payment_received'
+
+export interface Profile {
+  id: string
+  full_name: string
+  avatar_url: string | null
+  phone: string | null
+  role: UserRole
+  is_active: boolean
+  language: string
+  created_at: string
+  updated_at: string
+}
+
+export interface Client {
+  id: string
+  first_name: string
+  last_name: string
+  company?: string | null
+  phone?: string | null
+  email?: string | null
+  status: ClientStatus
+  service_type?: string | null
+  service_cost?: number | null
+  service_price?: number | null
+  payment_status?: 'pending' | 'completed' | 'paid' | null
+  cashier_id?: string | null
+  cashier_confirmed_at?: string | null
+  end_time?: string | null
+  assigned_to: string | null
+  created_by: string
+  notes: string | null
+  tags: string[]
+  amount: number | null
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+  assigned_profile?: Profile
+  creator_profile?: Profile
+  cashier_profile?: Profile
+}
+
+export interface ClientNote {
+  id: string
+  client_id: string
+  author_id: string
+  content: string
+  note_type: string
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+  author?: Profile
+}
+
+export interface Document {
+  id: string
+  title: string
+  description: string | null
+  file_url: string | null
+  file_type: string | null
+  file_size: number | null
+  owner_id: string
+  folder_path: string
+  is_public: boolean
+  tags: string[]
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+  owner?: Profile
+}
+
+export interface DriveItem {
+  id: string
+  name: string
+  item_type: DriveItemType
+  parent_id: string | null
+  file_url: string | null
+  file_size: number | null
+  mime_type: string | null
+  uploaded_by: string
+  version: number
+  storage_path: string | null
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+  uploader?: Profile
+}
+
+export interface Task {
+  id: string
+  title: string
+  description: string | null
+  status: TaskStatus
+  priority: TaskPriority
+  deadline: string | null
+  assigned_to: string | null
+  created_by: string
+  client_id: string | null
+  tags: string[]
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+  assignee?: Profile
+  creator?: Profile
+  client?: Client
+}
+
+export interface Notification {
+  id: string
+  user_id: string
+  title: string
+  body: string
+  type: NotificationType
+  is_read: boolean
+  related_table: string | null
+  related_id: string | null
+  created_at: string
+}
+
+export interface SmsLog {
+  id: string
+  recipient_phone: string
+  message_body: string
+  status: SmsStatus
+  provider: string
+  idempotency_key: string
+  attempts: number
+  last_attempt_at: string | null
+  error_message: string | null
+  client_id: string | null
+  sent_by: string | null
+  created_at: string
+  updated_at: string
+  client?: Client
+}
+
+export interface ActivityLog {
+  id: string
+  user_id: string | null
+  action: string
+  entity_type: string
+  entity_id: string | null
+  description: string | null
+  metadata: Record<string, unknown>
+  created_at: string
+  user?: Profile
+}
+
+export interface AuditLog {
+  id: string
+  table_name: string
+  record_id: string | null
+  action: string
+  old_values: Record<string, unknown> | null
+  new_values: Record<string, unknown> | null
+  performed_by: string | null
+  ip_address: string | null
+  created_at: string
+}
+
+export interface UserPreferences {
+  id: string
+  user_id: string
+  language: string
+  theme: string
+  notification_sms: boolean
+  notification_push: boolean
+  notification_email: boolean
+  updated_at: string
+}
+
+export interface Setting {
+  id: string
+  key: string
+  value: unknown
+  category: string
+  updated_by: string | null
+  updated_at: string
+}
+
+export type PaymentType = 'cash' | 'card' | 'transfer' | 'other'
+export type PaymentStatus = 'pending' | 'paid'
+
+export interface ClientAttachment {
+  id: string
+  client_id: string
+  uploaded_by: string
+  file_name: string
+  file_url: string
+  storage_path: string | null
+  file_type: string | null
+  file_size: number | null
+  deleted_at: string | null
+  created_at: string
+  uploader?: Profile
+}
+
+export interface Payment {
+  id: string
+  client_id: string | null
+  created_by: string
+  amount: number
+  payment_date: string
+  description: string | null
+  payment_type: PaymentType
+  payment_status: PaymentStatus
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+  client?: Client
+  creator?: Profile
+}
+
+export interface RevenueStats {
+  daily: number
+  weekly: number
+  monthly: number
+  daily_count: number
+  weekly_count: number
+  monthly_count: number
+}
+
+export interface DashboardStats {
+  total_clients: number
+  active_clients: number
+  expiring_soon: number
+  total_tasks: number
+  pending_tasks: number
+  overdue_tasks: number
+  total_users: number
+  sms_sent_today: number
+}

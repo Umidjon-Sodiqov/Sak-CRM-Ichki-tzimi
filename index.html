@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="uz">
+  <head>
+    <meta charset="UTF-8" />
+    <script>
+      (function() {
+        try {
+          if (typeof window !== 'undefined' && window.fetch) {
+            var _nativeFetch = window.fetch.bind(window);
+            var _activeFetch = _nativeFetch;
+            try {
+              Object.defineProperty(window, 'fetch', {
+                get: function() { return _activeFetch; },
+                set: function(fn) { _activeFetch = (typeof fn === 'function') ? fn : _nativeFetch; },
+                configurable: true,
+                enumerable: true
+              });
+            } catch (e) {
+              // fallback
+            }
+          }
+        } catch (err) {}
+      })();
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/crm-icon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CRM Tizim</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
