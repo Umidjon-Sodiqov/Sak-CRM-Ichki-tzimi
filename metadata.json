@@ -1,6 +1,6 @@
 {
-  "name": "CRM System",
-  "description": "A fully functional CRM System with customer management, analytics, and task tracking.",
+  "name": "SAK PRIME TRAVEL",
+  "description": "SAK PRIME TRAVEL - Turizm va viza xizmatlari boshqaruv CRM tizimi.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

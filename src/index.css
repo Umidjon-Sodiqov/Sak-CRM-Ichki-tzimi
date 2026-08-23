@@ -109,28 +109,52 @@
   }
 }
 
+@page {
+  size: auto;
+  margin: 0mm !important;
+}
+
 @media print {
-  body * {
-    visibility: hidden;
+  @page {
+    margin: 0mm !important;
   }
+
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   .no-print {
     display: none !important;
   }
-  #printable-receipt, #printable-receipt * {
-    visibility: visible;
+
+  /* When printing whole page fallback */
+  body * {
+    visibility: hidden;
   }
+
+  #printable-receipt,
+  #printable-receipt * {
+    visibility: visible !important;
+  }
+
   #printable-receipt {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    max-width: 80mm;
-    margin: 0 auto;
-    padding: 12px;
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: 80mm !important;
+    margin: 0 auto !important;
+    padding: 8mm 4mm !important;
     border: none !important;
     box-shadow: none !important;
     background: white !important;
-    color: black !important;
+    color: #111827 !important;
+    z-index: 999999 !important;
   }
 }
 

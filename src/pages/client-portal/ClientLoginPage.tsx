@@ -44,8 +44,8 @@ export default function ClientLoginPage() {
             <div className="w-14 h-14 bg-white rounded-xl flex items-center justify-center mx-auto mb-4">
               <Building2 size={28} className="text-primary-600" />
             </div>
-            <h1 className="text-xl font-bold text-white">Mijozlar Portali</h1>
-            <p className="text-primary-100 text-sm mt-1">Shaxsiy kabinetingizga kiring</p>
+            <h1 className="text-xl font-black text-white">SAK PRIME TRAVEL</h1>
+            <p className="text-primary-100 text-xs mt-1">Mijozlar Shaxsiy Portali</p>
           </div>
 
           {/* Form */}

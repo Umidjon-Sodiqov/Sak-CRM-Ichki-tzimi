@@ -29,7 +29,7 @@ export default function ClientPortalLayout() {
               <div className="w-8 h-8 bg-primary-600 rounded-lg flex items-center justify-center">
                 <Building2 size={16} className="text-white" />
               </div>
-              <span className="font-bold text-neutral-900 text-sm">Mijoz Portali</span>
+              <span className="font-black text-neutral-900 text-sm">SAK PRIME TRAVEL</span>
             </div>
 
             <div className="flex items-center gap-3">

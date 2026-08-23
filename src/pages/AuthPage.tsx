@@ -121,14 +121,14 @@ export default function AuthPage() {
             <Building2 size={28} className="text-indigo-600" />
           </div>
           <div className="flex items-center justify-center gap-2">
-            <h1 className="text-2xl font-black text-white tracking-tight">CRM Tizim</h1>
+            <h1 className="text-2xl font-black text-white tracking-tight">SAK PRIME TRAVEL</h1>
             <span className="px-2.5 py-0.5 text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-full flex items-center gap-1">
               <ShieldCheck size={12} className="text-emerald-400" />
               Yopiq Tizim
             </span>
           </div>
           <p className="text-slate-400 text-xs mt-1.5 font-medium">
-            Faqat korxona xodimlari va ruxsat berilgan shaxslar uchun
+            Turizm & Sayohat xizmatlari boshqaruv tizimi
           </p>
         </div>
 

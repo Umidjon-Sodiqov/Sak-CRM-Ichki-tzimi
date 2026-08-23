@@ -1,5 +1,5 @@
 import React, { useRef } from 'react'
-import { Printer, CheckCircle, Copy, X, Share2, Receipt, ShieldCheck } from 'lucide-react'
+import { Printer, CheckCircle, Copy, X, Receipt, ShieldCheck, Plane } from 'lucide-react'
 import { format } from 'date-fns'
 import toast from 'react-hot-toast'
 import type { Client, Payment } from '../../types'
@@ -32,19 +32,182 @@ export default function ReceiptModal({
   const finalAmount = amount ?? payment?.amount ?? client?.service_cost ?? client?.amount ?? 0
   const finalMethod = paymentMethod ?? (payment?.payment_type === 'card' ? 'Plastik karta' : payment?.payment_type === 'transfer' ? "O'tkazma" : 'Naqd pul')
   const clientName = client ? `${client.first_name} ${client.last_name}` : 'Mijoz'
-  const serviceName = client?.service_type || payment?.description || 'Ko\'rsatilgan xizmat'
+  const serviceName = client?.service_type || payment?.description || 'Turizm va viza xizmati'
   const clientPhone = client?.phone || payment?.client?.phone || '—'
   const finalDate = payment?.payment_date ? new Date(payment.payment_date) : (client?.cashier_confirmed_at ? new Date(client.cashier_confirmed_at) : new Date())
   
-  const generatedReceiptNo = receiptNumber || (payment?.id ? `CHK-${payment.id.substring(0, 8).toUpperCase()}` : (client?.id ? `CHK-${client.id.substring(0, 8).toUpperCase()}` : `CHK-${Date.now().toString().slice(-6)}`))
+  const generatedReceiptNo = receiptNumber || (payment?.id ? `SAK-${payment.id.substring(0, 8).toUpperCase()}` : (client?.id ? `SAK-${client.id.substring(0, 8).toUpperCase()}` : `SAK-${Date.now().toString().slice(-6)}`))
 
   const handlePrint = () => {
-    window.print()
+    // Direct isolated iframe printing for 100% clean output without browser headers/footers
+    let iframe = document.getElementById('receipt-print-iframe') as HTMLIFrameElement
+    if (!iframe) {
+      iframe = document.createElement('iframe')
+      iframe.id = 'receipt-print-iframe'
+      iframe.style.position = 'fixed'
+      iframe.style.right = '0'
+      iframe.style.bottom = '0'
+      iframe.style.width = '0'
+      iframe.style.height = '0'
+      iframe.style.border = '0'
+      document.body.appendChild(iframe)
+    }
+
+    const doc = iframe.contentWindow?.document
+    if (!doc) {
+      window.print()
+      return
+    }
+
+    doc.open()
+    doc.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>SAK PRIME TRAVEL - To'lov Cheki</title>
+          <meta charset="utf-8" />
+          <style>
+            @page {
+              size: auto;
+              margin: 0mm !important;
+            }
+            * {
+              box-sizing: border-box;
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+            }
+            body {
+              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+              margin: 0;
+              padding: 8mm 5mm;
+              background: #ffffff;
+              color: #111827;
+              display: flex;
+              justify-content: center;
+            }
+            .receipt-box {
+              width: 100%;
+              max-width: 76mm;
+              margin: 0 auto;
+              background: #ffffff;
+              font-size: 11px;
+              line-height: 1.4;
+            }
+            .text-center { text-align: center; }
+            .text-right { text-align: right; }
+            .font-bold { font-weight: 700; }
+            .font-black { font-weight: 900; }
+            .brand-title { font-size: 16px; font-weight: 900; letter-spacing: -0.3px; margin: 0; color: #0f172a; }
+            .brand-sub { font-size: 10px; color: #475569; font-weight: 700; margin-top: 2px; text-transform: uppercase; }
+            .receipt-kind { font-size: 9px; color: #64748b; font-weight: 600; margin-top: 1px; }
+            .meta-row { font-size: 10px; color: #475569; font-family: monospace; font-weight: 700; margin-top: 4px; }
+            .dashed-divider { border-top: 1px dashed #94a3b8; margin: 8px 0; }
+            .row { display: flex; justify-content: space-between; margin-bottom: 4px; }
+            .label { color: #64748b; }
+            .val { font-weight: 700; color: #0f172a; text-align: right; max-width: 60%; word-break: break-word; }
+            .total-box {
+              background-color: #ecfdf5 !important;
+              border: 1px solid #a7f3d0;
+              border-radius: 8px;
+              padding: 8px 6px;
+              text-align: center;
+              margin: 10px 0;
+            }
+            .total-label { font-size: 10px; font-weight: 700; color: #065f46; text-transform: uppercase; }
+            .total-sum { font-size: 18px; font-weight: 900; color: #022c22; font-family: monospace; margin: 2px 0; }
+            .status-badge {
+              display: inline-block;
+              background-color: #d1fae5 !important;
+              color: #047857;
+              font-size: 9px;
+              font-weight: 800;
+              padding: 2px 6px;
+              border-radius: 4px;
+              margin-top: 2px;
+            }
+            .barcode {
+              display: flex;
+              justify-content: center;
+              align-items: center;
+              gap: 1.5px;
+              height: 26px;
+              margin: 6px 0 2px 0;
+              opacity: 0.85;
+            }
+            .bar { background-color: #0f172a !important; height: 100%; border-radius: 0.5px; }
+            .footer-note { font-size: 9px; color: #64748b; text-align: center; margin-top: 6px; }
+            .footer-note p { margin: 2px 0; }
+          </style>
+        </head>
+        <body>
+          <div class="receipt-box">
+            <div class="text-center">
+              <h1 class="brand-title">SAK PRIME TRAVEL</h1>
+              <div class="brand-sub">Turizm & Sayohat Agentligi</div>
+              <div class="receipt-kind">KASSA TO'LOV CHEKI (FISKAL)</div>
+              <div class="meta-row">№ ${generatedReceiptNo} • ${format(finalDate, 'dd.MM.yyyy HH:mm')}</div>
+            </div>
+
+            <div class="dashed-divider"></div>
+
+            <div class="row">
+              <span class="label">Mijoz:</span>
+              <span class="val">${clientName}</span>
+            </div>
+            ${clientPhone && clientPhone !== '—' ? `
+            <div class="row">
+              <span class="label">Telefon:</span>
+              <span class="val" style="font-family: monospace;">${clientPhone}</span>
+            </div>` : ''}
+            <div class="row">
+              <span class="label">Xizmat:</span>
+              <span class="val">${serviceName}</span>
+            </div>
+            <div class="row">
+              <span class="label">To'lov usuli:</span>
+              <span class="val font-bold">${finalMethod}</span>
+            </div>
+            <div class="row">
+              <span class="label">Kassir:</span>
+              <span class="val">${cashierName}</span>
+            </div>
+
+            <div class="dashed-divider"></div>
+
+            <div class="total-box">
+              <div class="total-label">Jami To'langan Summa</div>
+              <div class="total-sum">${finalAmount.toLocaleString()} UZS</div>
+              <div class="status-badge">✓ TO'LOV TASDIQLANGAN</div>
+            </div>
+
+            <div class="barcode">
+              ${[3,1,2,4,1,3,2,1,4,2,3,1,2,3,1,4,2,1,3,2,4,1,2,3,1,4,2].map(w => `<div class="bar" style="width: ${w * 1.5}px;"></div>`).join('')}
+            </div>
+            <div class="text-center" style="font-size: 9px; font-family: monospace; color: #64748b; letter-spacing: 1px;">
+              ${generatedReceiptNo}
+            </div>
+
+            <div class="dashed-divider"></div>
+
+            <div class="footer-note">
+              <p class="font-bold" style="color: #334155;">SAK PRIME TRAVEL xizmatlaridan foydalanganingiz uchun tashakkur!</p>
+              <p>Murojaat va aloqa: +998 71 200 00 00</p>
+            </div>
+          </div>
+        </body>
+      </html>
+    `)
+    doc.close()
+
+    setTimeout(() => {
+      iframe.contentWindow?.focus()
+      iframe.contentWindow?.print()
+    }, 250)
   }
 
   const handleCopyText = () => {
     const text = `==============================
-🏢 CRM TO'LOV CHEKI (FISKAL)
+✈️ SAK PRIME TRAVEL - TO'LOV CHEKI
 ==============================
 Chek №: ${generatedReceiptNo}
 Sana: ${format(finalDate, 'dd.MM.yyyy HH:mm')}
@@ -58,7 +221,7 @@ JAMI SUMMA: ${finalAmount.toLocaleString()} UZS
 Holati: TO'LANGAN / TASDIQLANGAN ✅
 Kassir: ${cashierName}
 ==============================
-Xaridingiz uchun tashakkur!`
+SAK PRIME TRAVEL xizmatlaridan foydalanganingiz uchun tashakkur!`
 
     navigator.clipboard.writeText(text)
     toast.success("Chek ma'lumotlari nusxalandi")
@@ -74,7 +237,7 @@ Xaridingiz uchun tashakkur!`
               <Receipt size={16} />
             </div>
             <div>
-              <h3 className="font-black text-sm text-neutral-900">Kassa To'lov Cheki</h3>
+              <h3 className="font-black text-sm text-neutral-900">SAK PRIME TRAVEL Cheki</h3>
               <p className="text-[11px] text-neutral-500">Muvaffaqiyatli to'lov hujjati</p>
             </div>
           </div>
@@ -95,14 +258,14 @@ Xaridingiz uchun tashakkur!`
           >
             {/* Header / Brand */}
             <div className="text-center space-y-1 pb-3 border-b border-dashed border-neutral-300">
-              <div className="inline-flex items-center justify-center w-10 h-10 rounded-2xl bg-emerald-600 text-white mb-1 shadow-sm">
-                <CheckCircle size={20} />
+              <div className="inline-flex items-center justify-center w-10 h-10 rounded-2xl bg-primary-600 text-white mb-1 shadow-sm">
+                <Plane size={20} />
               </div>
               <h2 className="text-base font-black tracking-tight text-neutral-900 uppercase">
-                CRM XIZMAT MARKAZI
+                SAK PRIME TRAVEL
               </h2>
               <p className="text-[11px] text-neutral-500 font-medium">
-                KASSA TO'LOV CHEKI / FISKAL
+                TURIZM & SAYOHAT AGENTLIGI / KASSA CHEKI
               </p>
               <div className="pt-1 flex items-center justify-center gap-2 text-xs font-mono text-neutral-600 font-semibold">
                 <span>№ {generatedReceiptNo}</span>
@@ -155,7 +318,6 @@ Xaridingiz uchun tashakkur!`
             {/* Barcode visual simulation */}
             <div className="pt-2 text-center space-y-1.5">
               <div className="flex items-center justify-center gap-0.5 h-8 px-4 opacity-75">
-                {/* SVG Barcode effect */}
                 {[3,1,2,4,1,3,2,1,4,2,3,1,2,3,1,4,2,1,3,2,4,1,2,3,1,4,2].map((w, i) => (
                   <div
                     key={i}
@@ -171,7 +333,7 @@ Xaridingiz uchun tashakkur!`
 
             {/* Footer Notice */}
             <div className="text-center pt-2 text-[10px] text-neutral-400 space-y-0.5">
-              <p className="font-semibold text-neutral-600">Xaridingiz uchun tashakkur!</p>
+              <p className="font-semibold text-neutral-600">SAK PRIME TRAVEL xizmatlaridan foydalanganingiz uchun tashakkur!</p>
               <p>Murojaat va ma'lumot uchun: +998 71 200 00 00</p>
             </div>
           </div>
@@ -207,3 +369,4 @@ Xaridingiz uchun tashakkur!`
     </div>
   )
 }
+

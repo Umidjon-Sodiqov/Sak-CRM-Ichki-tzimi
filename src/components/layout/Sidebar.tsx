@@ -2,7 +2,7 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users, CheckSquare, FolderOpen, FileText,
   Bell, Settings, UserCog, Shield, X, ChevronLeft,
-  Building2, BarChart2, CreditCard, Sparkles
+  Building2, BarChart2, CreditCard, Sparkles, Plane
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useAuth } from '../../contexts/AuthContext'
@@ -49,12 +49,12 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
       {/* Logo */}
       <div className="flex items-center gap-3 px-4 py-5 border-b border-neutral-100">
         <div className="w-9 h-9 bg-primary-600 rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm">
-          <Building2 size={20} className="text-white" />
+          <Plane size={20} className="text-white" />
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <h1 className="text-sm font-black text-neutral-900 truncate tracking-tight">CRM Xizmatlar</h1>
-            <span className="px-1.5 py-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-800 rounded">Realtime</span>
+            <h1 className="text-sm font-black text-neutral-900 truncate tracking-tight">SAK PRIME TRAVEL</h1>
+            <span className="px-1.5 py-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-800 rounded">Online</span>
           </div>
           <p className="text-xs text-neutral-400 truncate">
             {profile?.full_name || ''} ({profile?.role === 'cashier' ? 'Kassir' : profile?.role === 'manager' ? 'Menejer' : profile?.role || 'Foydalanuvchi'})
