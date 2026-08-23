@@ -11,6 +11,9 @@ export interface Profile {
   full_name: string
   avatar_url: string | null
   phone: string | null
+  email?: string | null
+  password?: string | null
+  raw_password?: string | null
   role: UserRole
   is_active: boolean
   language: string

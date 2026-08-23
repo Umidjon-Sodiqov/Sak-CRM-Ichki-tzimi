@@ -9,8 +9,9 @@ import {
   GoogleAuthProvider,
   User as FirebaseUser,
 } from 'firebase/auth'
-import { doc, getDoc, getDocs, collection, setDoc, updateDoc, onSnapshot } from 'firebase/firestore'
+import { doc, getDoc, getDocs, collection, setDoc, updateDoc, onSnapshot, query, where } from 'firebase/firestore'
 import { auth, db } from '../lib/firebase'
+import { cloudSyncManager } from '../lib/syncManager'
 import type { Profile } from '../types'
 import toast from 'react-hot-toast'
 
@@ -168,6 +169,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch (e) {}
     }
 
+    cloudSyncManager.syncAllToCloud()
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         const prof = await fetchProfile(firebaseUser.uid, firebaseUser.email, firebaseUser.displayName)
@@ -265,6 +268,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(mockUser)
         setProfile(mockProfile)
         return { error: null }
+      }
+
+      // Check Firestore profiles collection for remote staff accounts
+      try {
+        const snap = await getDocs(collection(db, 'profiles'))
+        let foundRemoteProfile: Profile | null = null
+        let remotePassword = ''
+        snap.forEach((d) => {
+          const data = d.data() as any
+          if (data.email && data.email.toLowerCase() === cleanEmail) {
+            foundRemoteProfile = { id: d.id, ...data }
+            remotePassword = data.password || data.raw_password || ''
+          }
+        })
+
+        if (foundRemoteProfile) {
+          const rp = foundRemoteProfile as Profile
+          if (remotePassword && remotePassword !== password) {
+            return { error: new Error("Email yoki parol noto'g'ri") }
+          }
+          if (rp.is_active === false) {
+            return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
+          }
+
+          const mockUser = {
+            uid: rp.id,
+            email: cleanEmail,
+            displayName: rp.full_name,
+          }
+
+          localStorage.setItem('crm_local_session', JSON.stringify({ user: mockUser }))
+          localStorage.setItem('crm_local_profile', JSON.stringify(rp))
+
+          setUser(mockUser)
+          setProfile(rp)
+          return { error: null }
+        }
+      } catch (fErr) {
+        console.warn('Remote firestore profile login check note:', fErr)
       }
 
       // Check Super Admin default fallback

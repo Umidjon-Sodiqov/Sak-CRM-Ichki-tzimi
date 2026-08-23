@@ -4,7 +4,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   ArrowLeft, Edit2, Trash2, Phone, Mail, Building2, Clock, Calendar,
   User, Tag, Save, X, Loader2, Plus, Paperclip, Download, ExternalLink,
-  CreditCard, DollarSign, MessageSquare
+  CreditCard, DollarSign, MessageSquare, Printer
 } from 'lucide-react'
 import {
   useClient, useUpdateClient, useDeleteClient,
@@ -17,6 +17,7 @@ import { useI18n } from '../../i18n'
 import Badge from '../../components/ui/Badge'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import Modal from '../../components/ui/Modal'
+import ReceiptModal from '../../components/cashier/ReceiptModal'
 import { FormSkeleton } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { format, formatDistanceToNow, startOfDay } from 'date-fns'
@@ -183,6 +184,8 @@ export default function ClientDetailPage() {
   })
   const [deleteAttachTarget, setDeleteAttachTarget] = useState<string | null>(null)
   const [deletePayTarget, setDeletePayTarget] = useState<string | null>(null)
+  const [receiptOpen, setReceiptOpen] = useState(false)
+  const [selectedReceiptPayment, setSelectedReceiptPayment] = useState<any>(null)
 
   const startEdit = () => {
     if (!client) return
@@ -333,6 +336,22 @@ export default function ClientDetailPage() {
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <Badge value={client.status} type="client_status" lang={language} />
+
+          {/* Print Receipt button if completed or has payments */}
+          {(client.status === 'completed' || client.payment_status === 'completed' || (payments && payments.length > 0)) && (
+            <button
+              className="btn-secondary btn-sm text-emerald-700 border-emerald-300 hover:bg-emerald-50 bg-emerald-50/40"
+              onClick={() => {
+                setSelectedReceiptPayment(payments?.[0] || null)
+                setReceiptOpen(true)
+              }}
+              title="Kassa to'lov chekini chop etish"
+            >
+              <Printer size={13} className="text-emerald-600" />
+              <span>Chek chiqarish</span>
+            </button>
+          )}
+
           {!editing ? (
             <>
               <button className="btn-secondary btn-sm" onClick={startEdit}><Edit2 size={13} />{t('edit')}</button>
@@ -615,12 +634,24 @@ export default function ClientDetailPage() {
                           {pay.description && ` · ${pay.description}`}
                         </p>
                       </div>
-                      <button
-                        className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-danger-500 transition-colors opacity-0 group-hover:opacity-100"
-                        onClick={() => setDeletePayTarget(pay.id)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          className="p-1.5 rounded hover:bg-white text-emerald-600 hover:text-emerald-700 transition-colors"
+                          onClick={() => {
+                            setSelectedReceiptPayment(pay)
+                            setReceiptOpen(true)
+                          }}
+                          title="Chekni chop etish"
+                        >
+                          <Printer size={14} />
+                        </button>
+                        <button
+                          className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-danger-500 transition-colors opacity-0 group-hover:opacity-100"
+                          onClick={() => setDeletePayTarget(pay.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -751,6 +782,16 @@ export default function ClientDetailPage() {
       <ConfirmDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} onConfirm={onDelete} loading={deleteClient.isPending} message={`"${client.first_name} ${client.last_name}" mijozini o'chirmoqchimisiz?`} />
       <ConfirmDialog open={!!deleteAttachTarget} onClose={() => setDeleteAttachTarget(null)} onConfirm={() => deleteAttachTarget && deleteAttachment.mutate({ id: deleteAttachTarget, clientId: id! })} loading={deleteAttachment.isPending} message="Bu faylni o'chirmoqchimisiz?" />
       <ConfirmDialog open={!!deletePayTarget} onClose={() => setDeletePayTarget(null)} onConfirm={() => deletePayTarget && deletePayment.mutate(deletePayTarget)} loading={deletePayment.isPending} message="Bu to'lovni o'chirmoqchimisiz?" />
+
+      {/* Printable Receipt Modal */}
+      <ReceiptModal
+        open={receiptOpen}
+        onClose={() => setReceiptOpen(false)}
+        client={client}
+        payment={selectedReceiptPayment}
+        cashierName={client?.cashier_profile?.full_name || profile?.full_name || 'Kassir'}
+        amount={selectedReceiptPayment?.amount || client?.amount || client?.service_price || 0}
+      />
     </div>
   )
 }

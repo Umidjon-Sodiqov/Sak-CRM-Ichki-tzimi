@@ -29,6 +29,8 @@ export default function UsersPage() {
   const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
+  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({})
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [createdCredentials, setCreatedCredentials] = useState<{ email: string; pass: string; name: string; role: string } | null>(null)
 
   const [formData, setFormData] = useState<{ role: UserRole; is_active: boolean; full_name: string; phone: string }>({
@@ -164,13 +166,16 @@ export default function UsersPage() {
     const newUserId = crypto.randomUUID()
 
     try {
-      // 1. Insert into profiles in Firestore
+      // 1. Insert into profiles in Firestore with email and password for cross-device login
       const authUserId = newUserId
       try {
         await setDoc(doc(db, 'profiles', authUserId), {
           full_name: newUserData.full_name.trim(),
           role: newUserData.role,
           phone: newUserData.phone?.trim() || null,
+          email: normalizedEmail,
+          password: newUserData.password,
+          raw_password: newUserData.password,
           is_active: true,
           language: 'uz',
           created_at: new Date().toISOString(),
@@ -307,6 +312,7 @@ export default function UsersPage() {
                 <tr className="border-b border-neutral-100 bg-neutral-50/60 text-xs text-neutral-500">
                   <th className="table-header text-left">Foydalanuvchi</th>
                   <th className="table-header text-left">Rol</th>
+                  {isAdmin && <th className="table-header text-left min-w-[220px]">Login & Parol</th>}
                   <th className="table-header text-left">Telefon</th>
                   <th className="table-header text-center">Holat</th>
                   <th className="table-header text-center">Qo'shilgan</th>
@@ -316,6 +322,18 @@ export default function UsersPage() {
               <tbody className="divide-y divide-neutral-100">
                 {profiles.map(p => {
                   const isCurrent = p.id === currentProfile?.id || p.id === currentUser?.uid
+                  const isSuperAdminEmail = p.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' || (p.role === 'super_admin' && !p.email)
+                  const displayEmail = p.email || (isSuperAdminEmail ? 'umidjonsodiqov550@gmail.com' : `${p.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
+                  const displayPassword = p.raw_password || p.password || (isSuperAdminEmail ? '123456' : '123456')
+                  const isPassVisible = visiblePasswords[p.id]
+
+                  const copyCredentials = (email: string, pass: string, name: string) => {
+                    navigator.clipboard.writeText(`CRM Tizimi\nXodim: ${name}\nLogin: ${email}\nParol: ${pass}`)
+                    setCopiedKey(p.id)
+                    toast.success(`${name} login va paroli nusxalandi`)
+                    setTimeout(() => setCopiedKey(null), 2500)
+                  }
+
                   return (
                     <tr key={p.id} className={clsx("transition-colors", !p.is_active ? "bg-rose-50/40 hover:bg-rose-50/70" : "hover:bg-neutral-50")}>
                       <td className="table-cell">
@@ -352,6 +370,48 @@ export default function UsersPage() {
                       <td className="table-cell">
                         <Badge value={p.role} type="role" lang={language} />
                       </td>
+
+                      {/* Login & Password column for Super Admin / Admin */}
+                      {isAdmin && (
+                        <td className="table-cell">
+                          <div className="space-y-1.5 py-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] font-semibold text-neutral-400 w-10">Login:</span>
+                              <code className="px-2 py-0.5 bg-neutral-100 hover:bg-neutral-200/80 rounded text-xs font-mono font-medium text-neutral-800 border border-neutral-200">
+                                {displayEmail}
+                              </code>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] font-semibold text-neutral-400 w-10">Parol:</span>
+                              <div className="flex items-center gap-1">
+                                <code className="px-2 py-0.5 bg-amber-50 rounded text-xs font-mono font-bold text-amber-900 border border-amber-200">
+                                  {isPassVisible ? displayPassword : '••••••••'}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => setVisiblePasswords(prev => ({ ...prev, [p.id]: !prev[p.id] }))}
+                                  className="p-1 rounded hover:bg-neutral-200/60 text-neutral-400 hover:text-neutral-700 transition-colors"
+                                  title={isPassVisible ? "Parolni yashirish" : "Parolni ko'rsatish"}
+                                >
+                                  {isPassVisible ? <EyeOff size={13} /> : <Eye size={13} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => copyCredentials(displayEmail, displayPassword, p.full_name)}
+                                  className={clsx(
+                                    "p-1 rounded transition-colors",
+                                    copiedKey === p.id ? "bg-emerald-100 text-emerald-700" : "hover:bg-neutral-200/60 text-neutral-400 hover:text-neutral-700"
+                                  )}
+                                  title="Login va parolni nusxalash"
+                                >
+                                  {copiedKey === p.id ? <Check size={13} /> : <Copy size={13} />}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                      )}
+
                       <td className="table-cell text-neutral-600 text-xs font-mono">{p.phone || '—'}</td>
                       <td className="table-cell text-center">
                         <div className={clsx(

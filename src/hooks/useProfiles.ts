@@ -21,16 +21,33 @@ export function useProfiles() {
           ...d.data(),
         } as Profile))
 
+        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
         const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-        const merged = [...list]
+        
+        // Enrich Firestore profiles with passwords if available locally
+        const merged = list.map((p) => {
+          const matchedUser = localUsers.find((u: any) => u.id === p.id || (p.email && u.email?.toLowerCase() === p.email.toLowerCase()))
+          return {
+            ...p,
+            email: p.email || matchedUser?.email || null,
+            password: p.password || p.raw_password || matchedUser?.password || null,
+            raw_password: p.raw_password || p.password || matchedUser?.password || null,
+          }
+        })
+
+        // Also add any staff that only exists locally
         localStaff.forEach((ls: any) => {
           const existingIdx = merged.findIndex((m) => m.id === ls.id)
+          const matchedUser = localUsers.find((u: any) => u.id === ls.id || (ls.email && u.email?.toLowerCase() === ls.email.toLowerCase()))
           if (existingIdx === -1) {
             merged.push({
               id: ls.id,
               full_name: ls.full_name,
               avatar_url: null,
               phone: ls.phone || null,
+              email: ls.email || matchedUser?.email || null,
+              password: ls.password || matchedUser?.password || null,
+              raw_password: ls.raw_password || ls.password || matchedUser?.password || null,
               role: ls.role || 'manager',
               is_active: ls.is_active !== false,
               language: 'uz',
@@ -40,21 +57,49 @@ export function useProfiles() {
           }
         })
 
+        // Add local users if not in list
+        localUsers.forEach((lu: any) => {
+          const existingIdx = merged.findIndex((m) => m.id === lu.id || (lu.email && m.email?.toLowerCase() === lu.email.toLowerCase()))
+          if (existingIdx === -1) {
+            merged.push({
+              id: lu.id || `user_${Date.now()}`,
+              full_name: lu.fullName || lu.email?.split('@')[0] || 'Xodim',
+              avatar_url: null,
+              phone: lu.phone || null,
+              email: lu.email,
+              password: lu.password,
+              raw_password: lu.password,
+              role: lu.role || 'manager',
+              is_active: lu.is_active !== false,
+              language: 'uz',
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            })
+          }
+        })
+
         return merged
       } catch (err) {
         console.warn('Could not load profiles from Firestore, loading from local staff:', err)
+        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
         const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-        return localStaff.map((ls: any) => ({
-          id: ls.id,
-          full_name: ls.full_name,
-          avatar_url: null,
-          phone: ls.phone || null,
-          role: ls.role || 'manager',
-          is_active: ls.is_active !== false,
-          language: 'uz',
-          created_at: ls.created_at || new Date().toISOString(),
-          updated_at: ls.created_at || new Date().toISOString(),
-        })) as Profile[]
+        return localStaff.map((ls: any) => {
+          const matchedUser = localUsers.find((u: any) => u.id === ls.id)
+          return {
+            id: ls.id,
+            full_name: ls.full_name,
+            avatar_url: null,
+            phone: ls.phone || null,
+            email: ls.email || matchedUser?.email || null,
+            password: ls.password || matchedUser?.password || null,
+            raw_password: ls.raw_password || ls.password || matchedUser?.password || null,
+            role: ls.role || 'manager',
+            is_active: ls.is_active !== false,
+            language: 'uz',
+            created_at: ls.created_at || new Date().toISOString(),
+            updated_at: ls.created_at || new Date().toISOString(),
+          }
+        }) as Profile[]
       }
     },
   })

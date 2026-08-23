@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   DollarSign, CheckCircle2, Clock, Users, ArrowUpRight, ArrowDownRight,
   TrendingUp, RefreshCw, Search, CreditCard, Banknote, Building, Check,
-  Volume2, VolumeX, Sparkles, Filter, ChevronRight, UserCheck
+  Volume2, VolumeX, Sparkles, Filter, ChevronRight, UserCheck, Printer, FileText
 } from 'lucide-react'
 import { collection, doc, getDocs, updateDoc, addDoc, onSnapshot, query, orderBy } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
@@ -13,6 +13,7 @@ import { formatUzbekCurrency, findServiceByName } from '../../lib/services'
 import { soundNotifier } from '../../lib/sound'
 import Modal from '../../components/ui/Modal'
 import Badge from '../../components/ui/Badge'
+import ReceiptModal from '../../components/cashier/ReceiptModal'
 import { TableSkeleton, CardSkeleton } from '../../components/ui/Skeleton'
 import { EmptyState } from '../../components/ui/States'
 import { format, isToday, startOfDay, endOfDay } from 'date-fns'
@@ -32,6 +33,12 @@ export default function CashierPage() {
   const [paymentType, setPaymentType] = useState<PaymentType>('cash')
   const [processing, setProcessing] = useState(false)
   const previousPendingCount = useRef<number | null>(null)
+
+  // Receipt Modal State
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false)
+  const [receiptClient, setReceiptClient] = useState<Client | null>(null)
+  const [receiptPaymentMethod, setReceiptPaymentMethod] = useState<string>('Naqd pul')
+  const [receiptAmount, setReceiptAmount] = useState<number>(0)
 
   // Fetch clients for cashier terminal
   const { data: clients, isLoading, refetch } = useQuery({
@@ -232,6 +239,12 @@ export default function CashierPage() {
       qc.invalidateQueries({ queryKey: ['clients'] })
       qc.invalidateQueries({ queryKey: ['revenue-stats'] })
       qc.invalidateQueries({ queryKey: ['payments'] })
+
+      // Open printable receipt immediately
+      setReceiptClient(selectedClient)
+      setReceiptPaymentMethod(paymentType === 'card' ? 'Plastik karta' : paymentType === 'transfer' ? "O'tkazma" : 'Naqd pul')
+      setReceiptAmount(amount)
+      setReceiptModalOpen(true)
 
       setSelectedClient(null)
     } catch (err: any) {
@@ -531,10 +544,22 @@ export default function CashierPage() {
                             <span>To'lovni olish</span>
                           </button>
                         ) : (
-                          <span className="text-xs text-neutral-400 flex items-center justify-end gap-1">
-                            <UserCheck size={14} className="text-emerald-500" />
-                            {client.cashier_profile?.full_name || 'Qabul qilingan'}
-                          </span>
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => {
+                                setReceiptClient(client)
+                                const pType = (client as any).payment_type
+                                setReceiptPaymentMethod(pType === 'card' ? 'Plastik karta' : pType === 'transfer' ? "O'tkazma" : 'Naqd pul')
+                                setReceiptAmount(Number(client.service_price || client.amount || 0))
+                                setReceiptModalOpen(true)
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-neutral-100 hover:bg-emerald-50 text-neutral-700 hover:text-emerald-700 border border-neutral-200 hover:border-emerald-300 transition-all shadow-2xs"
+                              title="Chekni chop etish"
+                            >
+                              <Printer size={13} className="text-emerald-600" />
+                              <span>Chek chiqarish</span>
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -599,12 +624,12 @@ export default function CashierPage() {
               Bekor qilish
             </button>
             <button
-              className="btn-primary bg-emerald-600 hover:bg-emerald-700"
+              className="btn-primary bg-emerald-600 hover:bg-emerald-700 flex items-center gap-2"
               onClick={confirmPayment}
               disabled={processing}
             >
-              <Check size={16} />
-              {processing ? 'Tasdiqlanmoqda...' : 'To\'lovni tasdiqlash & Bajarildi'}
+              <Printer size={16} />
+              {processing ? 'Tasdiqlanmoqda...' : 'To\'lovni tasdiqlash & Chek chiqarish'}
             </button>
           </>
         }
@@ -710,11 +735,21 @@ export default function CashierPage() {
             </div>
 
             <p className="text-xs text-neutral-400 text-center">
-              Tasdiqlangandan so'ng, ariza statusi darhol "Bajarildi" holatiga o'tadi va menejer ekranida yangilanadi.
+              Tasdiqlangandan so'ng, ariza statusi darhol "Bajarildi" holatiga o'tadi va chop etish uchun kassa cheki ochiladi.
             </p>
           </div>
         )}
       </Modal>
+
+      {/* Printable Receipt Modal */}
+      <ReceiptModal
+        open={receiptModalOpen}
+        onClose={() => setReceiptModalOpen(false)}
+        client={receiptClient}
+        cashierName={profile?.full_name || 'Kassir'}
+        paymentMethod={receiptPaymentMethod}
+        amount={receiptAmount}
+      />
     </div>
   )
 }
