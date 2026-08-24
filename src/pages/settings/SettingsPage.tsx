@@ -3,7 +3,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Save, Globe, Bell, Building2, Shield, Loader2, RefreshCw,
   Eye, EyeOff, UserCog, Plus, Trash2, Edit3, Key, Copy, Check,
-  Sparkles, DollarSign, Briefcase, Volume2, Mail, MapPin, Phone
+  Sparkles, DollarSign, Briefcase, Volume2, Mail, MapPin, Phone,
+  Ban, UserCheck, CheckCircle2
 } from 'lucide-react'
 import { collection, doc, getDocs, getDoc, setDoc, updateDoc } from 'firebase/firestore'
 import { updatePassword } from 'firebase/auth'
@@ -58,17 +59,46 @@ export default function SettingsPage() {
       try {
         const snap = await getDocs(collection(db, 'profiles'))
         const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Profile))
+        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
         const local = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-        const merged = [...list]
+        
+        const merged = list.map((p) => {
+          const matchedUser = localUsers.find((u: any) => u.id === p.id || (p.email && u.email?.toLowerCase() === p.email.toLowerCase()))
+          return {
+            ...p,
+            email: p.email || matchedUser?.email || null,
+            password: p.password || p.raw_password || matchedUser?.password || null,
+            raw_password: p.raw_password || p.password || matchedUser?.password || null,
+            is_active: p.is_active !== false,
+          }
+        })
+
         local.forEach((ls: any) => {
           if (!merged.some((m) => m.id === ls.id)) {
-            merged.push(ls)
+            const matchedUser = localUsers.find((u: any) => u.id === ls.id || (ls.email && u.email?.toLowerCase() === ls.email.toLowerCase()))
+            merged.push({
+              ...ls,
+              email: ls.email || matchedUser?.email || null,
+              password: ls.password || matchedUser?.password || null,
+              raw_password: ls.raw_password || ls.password || matchedUser?.password || null,
+              is_active: ls.is_active !== false,
+            })
           }
         })
         return merged
       } catch (e) {
         const local = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-        return local as Profile[]
+        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
+        return local.map((ls: any) => {
+          const matchedUser = localUsers.find((u: any) => u.id === ls.id)
+          return {
+            ...ls,
+            email: ls.email || matchedUser?.email || null,
+            password: ls.password || matchedUser?.password || null,
+            raw_password: ls.raw_password || ls.password || matchedUser?.password || null,
+            is_active: ls.is_active !== false,
+          }
+        }) as Profile[]
       }
     },
   })
@@ -76,6 +106,9 @@ export default function SettingsPage() {
   // Staff modal states
   const [addStaffOpen, setAddStaffOpen] = useState(false)
   const [editStaffTarget, setEditStaffTarget] = useState<Profile | null>(null)
+  const [deleteStaffTarget, setDeleteStaffTarget] = useState<Profile | null>(null)
+  const [visibleStaffPasswords, setVisibleStaffPasswords] = useState<Record<string, boolean>>({})
+  const [showAllStaffPasswords, setShowAllStaffPasswords] = useState(false)
   const [staffForm, setStaffForm] = useState({
     full_name: '',
     email: '',
@@ -198,25 +231,118 @@ export default function SettingsPage() {
   const handleUpdateStaff = async () => {
     if (!editStaffTarget) return
     try {
-      await updateDoc(doc(db, 'profiles', editStaffTarget.id), {
+      const payload: any = {
         full_name: editStaffTarget.full_name,
         role: editStaffTarget.role,
-        phone: editStaffTarget.phone,
+        phone: editStaffTarget.phone || null,
         is_active: editStaffTarget.is_active,
         updated_at: new Date().toISOString(),
-      })
+      }
+      if (editStaffTarget.email) {
+        payload.email = editStaffTarget.email
+      }
+      if (editStaffTarget.password || editStaffTarget.raw_password) {
+        payload.password = editStaffTarget.password || editStaffTarget.raw_password
+        payload.raw_password = editStaffTarget.password || editStaffTarget.raw_password
+      }
+
+      await setDoc(doc(db, 'profiles', editStaffTarget.id), payload, { merge: true })
 
       // Sync local staff
       const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      const updated = localStaff.map((s: any) => (s.id === editStaffTarget.id ? editStaffTarget : s))
+      const updated = localStaff.map((s: any) => (s.id === editStaffTarget.id ? { ...s, ...editStaffTarget } : s))
       localStorage.setItem('crm_local_staff', JSON.stringify(updated))
 
-      toast.success('Xodim ma\'lumotlari yangilandi')
+      // Sync local users
+      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
+      const updatedUsers = localUsers.map((u: any) =>
+        u.id === editStaffTarget.id
+          ? {
+              ...u,
+              fullName: editStaffTarget.full_name,
+              role: editStaffTarget.role,
+              phone: editStaffTarget.phone,
+              is_active: editStaffTarget.is_active,
+              email: editStaffTarget.email || u.email,
+              password: editStaffTarget.password || u.password,
+            }
+          : u
+      )
+      localStorage.setItem('crm_local_users', JSON.stringify(updatedUsers))
+
+      toast.success('Xodim ma\'lumotlari va paroli yangilandi')
       setEditStaffTarget(null)
       refetchStaff()
       qc.invalidateQueries({ queryKey: ['profiles'] })
     } catch (err: any) {
       toast.error(err.message || 'Yangilab bo\'lmadi')
+    }
+  }
+
+  const toggleBlockStaff = async (s: Profile) => {
+    if (s.id === profile?.id) {
+      toast.error('O\'zingizning profilingizni bloklay olmaysiz')
+      return
+    }
+
+    const nextActive = !s.is_active
+    try {
+      await setDoc(
+        doc(db, 'profiles', s.id),
+        { is_active: nextActive, updated_at: new Date().toISOString() },
+        { merge: true }
+      )
+
+      // Sync local staff
+      const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
+      const updated = localStaff.map((item: any) => (item.id === s.id ? { ...item, is_active: nextActive } : item))
+      localStorage.setItem('crm_local_staff', JSON.stringify(updated))
+
+      // Sync local users
+      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
+      const updatedUsers = localUsers.map((item: any) => (item.id === s.id ? { ...item, is_active: nextActive } : item))
+      localStorage.setItem('crm_local_users', JSON.stringify(updatedUsers))
+
+      if (nextActive) {
+        toast.success(`${s.full_name} hisobi faollashtirildi`, { icon: '✅' })
+      } else {
+        toast.success(`${s.full_name} bloklandi. U endi tizimga kira olmaydi.`, { icon: '🚫', duration: 4000 })
+      }
+      refetchStaff()
+      qc.invalidateQueries({ queryKey: ['profiles'] })
+    } catch (err: any) {
+      toast.error(err.message || 'Bloklashda xatolik yuz berdi')
+    }
+  }
+
+  const handleDeleteStaff = async () => {
+    if (!deleteStaffTarget) return
+    if (deleteStaffTarget.id === profile?.id) {
+      toast.error('O\'zingizning profilingizni o\'chira olmaysiz')
+      setDeleteStaffTarget(null)
+      return
+    }
+
+    try {
+      await updateDoc(doc(db, 'profiles', deleteStaffTarget.id), {
+        deleted_at: new Date().toISOString(),
+        is_active: false,
+      }).catch(() => {})
+
+      const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
+      const filteredStaff = localStaff.filter((s: any) => s.id !== deleteStaffTarget.id)
+      localStorage.setItem('crm_local_staff', JSON.stringify(filteredStaff))
+
+      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
+      const filteredUsers = localUsers.filter((u: any) => u.id !== deleteStaffTarget.id)
+      localStorage.setItem('crm_local_users', JSON.stringify(filteredUsers))
+
+      toast.success(`${deleteStaffTarget.full_name} tizimdan butunlay o'chirildi`, { icon: '🗑️' })
+      setDeleteStaffTarget(null)
+      refetchStaff()
+      qc.invalidateQueries({ queryKey: ['profiles'] })
+    } catch (err: any) {
+      toast.error(err.message || 'O\'chirishda xatolik yuz berdi')
     }
   }
 
@@ -448,20 +574,35 @@ export default function SettingsPage() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h2 className="text-base font-bold text-neutral-900">Xodimlar, Menejerlar & Kassirlar</h2>
-                  <p className="text-xs text-neutral-400 mt-0.5">Super Admin tomonidan xodimlarga login-parol berish va rollarni boshqarish</p>
+                  <p className="text-xs text-neutral-400 mt-0.5">Super Admin tomonidan xodimlarga login-parol berish, bloklash va parollarni boshqarish</p>
                 </div>
-                {isAdmin && (
+                <div className="flex items-center gap-2 flex-wrap">
                   <button
-                    className="btn-primary flex items-center gap-1.5 shadow-sm"
-                    onClick={() => {
-                      generatePassword()
-                      setAddStaffOpen(true)
-                    }}
+                    onClick={() => setShowAllStaffPasswords(!showAllStaffPasswords)}
+                    className={clsx(
+                      "px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all shadow-sm",
+                      showAllStaffPasswords
+                        ? "bg-amber-50 border-amber-300 text-amber-900"
+                        : "bg-white border-neutral-200 text-neutral-700 hover:bg-neutral-50"
+                    )}
                   >
-                    <Plus size={16} />
-                    <span>Yangi xodim qo'shish</span>
+                    {showAllStaffPasswords ? <EyeOff size={13} className="text-amber-600" /> : <Eye size={13} className="text-neutral-500" />}
+                    <span>{showAllStaffPasswords ? "Parollarni yashirish" : "Parollarni ko'rsatish"}</span>
                   </button>
-                )}
+
+                  {isAdmin && (
+                    <button
+                      className="btn-primary flex items-center gap-1.5 shadow-sm"
+                      onClick={() => {
+                        generatePassword()
+                        setAddStaffOpen(true)
+                      }}
+                    >
+                      <Plus size={16} />
+                      <span>Yangi xodim qo'shish</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {createdStaffCreds && (
@@ -469,13 +610,13 @@ export default function SettingsPage() {
                   <div>
                     <p className="text-xs font-bold text-emerald-800">Yangi hisob yaratildi:</p>
                     <p className="text-xs mt-0.5">
-                      Login: <span className="font-mono font-bold">{createdStaffCreds.email}</span> · Parol: <span className="font-mono font-bold">{createdStaffCreds.pass}</span>
+                      Xodim: <strong>{createdStaffCreds.name}</strong> · Login: <span className="font-mono font-bold">{createdStaffCreds.email}</span> · Parol: <span className="font-mono font-bold">{createdStaffCreds.pass}</span>
                     </p>
                   </div>
                   <button
                     onClick={() => {
-                      navigator.clipboard.writeText(`Login: ${createdStaffCreds.email}\nParol: ${createdStaffCreds.pass}`)
-                      toast.success('Nusxalandi')
+                      navigator.clipboard.writeText(`Xodim: ${createdStaffCreds.name}\nLogin: ${createdStaffCreds.email}\nParol: ${createdStaffCreds.pass}`)
+                      toast.success('Login va parol nusxalandi')
                     }}
                     className="btn-secondary btn-sm"
                   >
@@ -489,41 +630,145 @@ export default function SettingsPage() {
               <div className="overflow-x-auto border border-neutral-200 rounded-xl">
                 <table className="w-full">
                   <thead>
-                    <tr className="border-b border-neutral-200 bg-neutral-50 text-xs text-neutral-500">
+                    <tr className="border-b border-neutral-200 bg-neutral-50 text-xs text-neutral-500 font-bold">
                       <th className="table-header text-left">F.I.O</th>
                       <th className="table-header text-left">Rol</th>
+                      <th className="table-header text-left min-w-[220px]">Login & Parol (Super Admin)</th>
                       <th className="table-header text-left">Telefon</th>
                       <th className="table-header text-center">Holat</th>
-                      {isAdmin && <th className="table-header text-right">Amal</th>}
+                      {isAdmin && <th className="table-header text-right">Boshqaruv (Amallar)</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-100">
-                    {staffList?.map((s) => (
-                      <tr key={s.id} className="hover:bg-neutral-50">
-                        <td className="table-cell">
-                          <p className="font-bold text-sm text-neutral-900">{s.full_name}</p>
-                        </td>
-                        <td className="table-cell">
-                          <Badge value={s.role} type="role" lang={language} />
-                        </td>
-                        <td className="table-cell text-xs font-mono text-neutral-600">{s.phone || '—'}</td>
-                        <td className="table-cell text-center">
-                          <span className={clsx('px-2 py-0.5 rounded-full text-xs font-semibold', s.is_active ? 'bg-success-50 text-success-700' : 'bg-neutral-100 text-neutral-400')}>
-                            {s.is_active ? 'Faol' : 'Nofaol'}
-                          </span>
-                        </td>
-                        {isAdmin && (
-                          <td className="table-cell text-right">
-                            <button
-                              onClick={() => setEditStaffTarget(s)}
-                              className="p-1.5 rounded-lg hover:bg-neutral-200 text-neutral-500 hover:text-primary-600"
-                            >
-                              <Edit3 size={14} />
-                            </button>
+                    {staffList?.map((s) => {
+                      const isCurrent = s.id === profile?.id
+                      const displayEmail = s.email || `${s.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`
+                      const displayPassword = s.raw_password || s.password || '123456'
+                      const isPassVisible = showAllStaffPasswords || visibleStaffPasswords[s.id]
+
+                      return (
+                        <tr
+                          key={s.id}
+                          className={clsx(
+                            "transition-colors",
+                            !s.is_active ? "bg-rose-50/40 hover:bg-rose-50/70" : "hover:bg-neutral-50"
+                          )}
+                        >
+                          <td className="table-cell">
+                            <div className="flex items-center gap-2">
+                              <p className={clsx("font-bold text-sm", !s.is_active ? "text-rose-900 line-through decoration-rose-300" : "text-neutral-900")}>
+                                {s.full_name}
+                              </p>
+                              {isCurrent && (
+                                <span className="text-[10px] px-1.5 py-0.2 bg-indigo-50 text-indigo-700 font-bold rounded">
+                                  Siz
+                                </span>
+                              )}
+                            </div>
                           </td>
-                        )}
-                      </tr>
-                    ))}
+                          <td className="table-cell">
+                            <Badge value={s.role} type="role" lang={language} />
+                          </td>
+
+                          {/* Login & Password column */}
+                          <td className="table-cell">
+                            <div className="space-y-1 py-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-neutral-400 font-semibold w-9">Login:</span>
+                                <code className="text-xs font-mono font-bold text-neutral-800 bg-neutral-100 px-1.5 py-0.5 rounded border border-neutral-200">
+                                  {displayEmail}
+                                </code>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-neutral-400 font-semibold w-9">Parol:</span>
+                                <code className={clsx("text-xs font-mono font-bold px-1.5 py-0.5 rounded border", isPassVisible ? "bg-amber-50 text-amber-900 border-amber-300" : "bg-neutral-100 text-neutral-600 border-neutral-200")}>
+                                  {isPassVisible ? displayPassword : '••••••••'}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => setVisibleStaffPasswords(prev => ({ ...prev, [s.id]: !prev[s.id] }))}
+                                  className="p-1 rounded hover:bg-neutral-200 text-neutral-500"
+                                  title={isPassVisible ? "Parolni yashirish" : "Parolni ko'rsatish"}
+                                >
+                                  {isPassVisible ? <EyeOff size={12} /> : <Eye size={12} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(`Xodim: ${s.full_name}\nLogin: ${displayEmail}\nParol: ${displayPassword}`)
+                                    toast.success('Login va parol nusxalandi')
+                                  }}
+                                  className="p-1 rounded hover:bg-neutral-200 text-neutral-500"
+                                  title="Nusxalash"
+                                >
+                                  <Copy size={12} />
+                                </button>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="table-cell text-xs font-mono text-neutral-600">{s.phone || '—'}</td>
+
+                          <td className="table-cell text-center">
+                            <span
+                              className={clsx(
+                                'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold',
+                                s.is_active ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-100 text-rose-700 border border-rose-300'
+                              )}
+                            >
+                              {s.is_active ? <UserCheck size={12} /> : <Ban size={12} />}
+                              <span>{s.is_active ? 'Faol' : 'Bloklangan'}</span>
+                            </span>
+                          </td>
+
+                          {isAdmin && (
+                            <td className="table-cell text-right">
+                              <div className="flex items-center justify-end gap-1">
+                                <button
+                                  onClick={() => {
+                                    setEditStaffTarget({
+                                      ...s,
+                                      email: displayEmail,
+                                      password: displayPassword,
+                                      raw_password: displayPassword,
+                                    })
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-neutral-200 text-neutral-600 hover:text-indigo-600 transition-colors"
+                                  title="Tahrirlash"
+                                >
+                                  <Edit3 size={14} />
+                                </button>
+
+                                {!isCurrent && (
+                                  <button
+                                    onClick={() => toggleBlockStaff(s)}
+                                    className={clsx(
+                                      "p-1.5 rounded-lg transition-colors",
+                                      s.is_active
+                                        ? "hover:bg-amber-100 text-amber-600"
+                                        : "hover:bg-emerald-100 text-emerald-600"
+                                    )}
+                                    title={s.is_active ? "Xodimni bloklash" : "Xodimni faollashtirish"}
+                                  >
+                                    {s.is_active ? <Ban size={14} /> : <CheckCircle2 size={14} />}
+                                  </button>
+                                )}
+
+                                {!isCurrent && (
+                                  <button
+                                    onClick={() => setDeleteStaffTarget(s)}
+                                    className="p-1.5 rounded-lg hover:bg-rose-100 text-rose-500 hover:text-rose-700 transition-colors"
+                                    title="O'chirish"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -745,8 +990,8 @@ export default function SettingsPage() {
       <Modal
         open={!!editStaffTarget}
         onClose={() => setEditStaffTarget(null)}
-        title="Xodim ma'lumotlarini tahrirlash"
-        size="sm"
+        title="Xodim ma'lumotlari, Parol & Rolini tahrirlash"
+        size="md"
         footer={
           <>
             <button className="btn-secondary" onClick={() => setEditStaffTarget(null)}>Bekor qilish</button>
@@ -757,47 +1002,97 @@ export default function SettingsPage() {
         {editStaffTarget && (
           <div className="space-y-4">
             <div>
-              <label className="label font-bold text-neutral-800">To'liq ism</label>
+              <label className="label font-bold text-neutral-800">To'liq ism *</label>
               <input
                 className="input"
                 value={editStaffTarget.full_name}
                 onChange={e => setEditStaffTarget(s => s ? { ...s, full_name: e.target.value } : null)}
               />
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="label font-bold text-neutral-800">Login / Email</label>
+                <input
+                  className="input font-mono"
+                  value={editStaffTarget.email || ''}
+                  onChange={e => setEditStaffTarget(s => s ? { ...s, email: e.target.value } : null)}
+                />
+              </div>
+              <div>
+                <label className="label font-bold text-neutral-800">Telefon</label>
+                <input
+                  className="input"
+                  value={editStaffTarget.phone || ''}
+                  onChange={e => setEditStaffTarget(s => s ? { ...s, phone: e.target.value } : null)}
+                />
+              </div>
+            </div>
             <div>
-              <label className="label font-bold text-neutral-800">Telefon</label>
+              <label className="label font-bold text-neutral-800">Parol (ko'rish & o'zgartirish)</label>
               <input
-                className="input"
-                value={editStaffTarget.phone || ''}
-                onChange={e => setEditStaffTarget(s => s ? { ...s, phone: e.target.value } : null)}
+                className="input font-mono font-bold"
+                value={editStaffTarget.password || editStaffTarget.raw_password || ''}
+                onChange={e => setEditStaffTarget(s => s ? { ...s, password: e.target.value, raw_password: e.target.value } : null)}
+                placeholder="Yangi parol kiriting"
               />
             </div>
             <div>
               <label className="label font-bold text-neutral-800">Roli</label>
               <select
-                className="input"
+                className="input font-medium"
                 value={editStaffTarget.role}
                 onChange={e => setEditStaffTarget(s => s ? { ...s, role: e.target.value as UserRole } : null)}
               >
-                {isSuperAdmin && <option value="super_admin">Super Admin</option>}
+                {isSuperAdmin && <option value="super_admin">Super Admin (To'liq boshqaruv)</option>}
                 <option value="admin">Admin</option>
-                <option value="manager">Menejer</option>
-                <option value="cashier">Kassir</option>
+                <option value="manager">Menejer (Arizalar qabul qiluvchi)</option>
+                <option value="cashier">Kassir (To'lovlarni qabul qilish & Kassa)</option>
                 <option value="employee">Xodim</option>
               </select>
             </div>
-            <div className="flex items-center gap-2 pt-2">
+            <div className="flex items-center gap-3 p-3 rounded-xl bg-neutral-50 border border-neutral-200">
               <input
                 type="checkbox"
                 id="staff_is_active"
                 checked={editStaffTarget.is_active}
                 onChange={e => setEditStaffTarget(s => s ? { ...s, is_active: e.target.checked } : null)}
-                className="w-4 h-4 rounded text-primary-600"
+                className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
               />
-              <label htmlFor="staff_is_active" className="text-sm font-semibold text-neutral-700">Faol holatda</label>
+              <label htmlFor="staff_is_active" className="text-xs font-bold text-neutral-800 cursor-pointer">
+                Hisob faol holatda (belgilanmasa, xodim bloklanadi va tizimga kira olmaydi)
+              </label>
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Delete Staff Modal */}
+      <Modal
+        open={!!deleteStaffTarget}
+        onClose={() => setDeleteStaffTarget(null)}
+        title="Xodim hisobini butunlay o'chirish"
+        size="sm"
+        footer={
+          <>
+            <button className="btn-secondary" onClick={() => setDeleteStaffTarget(null)}>Bekor qilish</button>
+            <button
+              className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-sm flex items-center gap-2 shadow-sm transition-all"
+              onClick={handleDeleteStaff}
+            >
+              <Trash2 size={14} />
+              <span>Butunlay o'chirish</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-neutral-700">
+            Haqiqatan ham <strong className="text-neutral-900 font-bold">{deleteStaffTarget?.full_name}</strong> hisobini bazadan butunlay o'chirib tashlamoqchimisiz?
+          </p>
+          <div className="p-3 bg-rose-50 text-rose-800 rounded-xl text-xs">
+            Ushbu xodimning barcha login-parol ma'lumotlari to'liq o'chiriladi.
+          </div>
+        </div>
       </Modal>
     </div>
   )

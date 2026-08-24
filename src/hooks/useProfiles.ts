@@ -4,6 +4,7 @@ import {
   doc,
   getDocs,
   getDoc,
+  setDoc,
   updateDoc,
   deleteDoc,
 } from 'firebase/firestore'
@@ -130,12 +131,16 @@ export function useUpdateProfile() {
   return useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<Profile> }) => {
       try {
-        await updateDoc(doc(db, 'profiles', id), {
-          ...data,
-          updated_at: new Date().toISOString(),
-        })
+        await setDoc(
+          doc(db, 'profiles', id),
+          {
+            ...data,
+            updated_at: new Date().toISOString(),
+          },
+          { merge: true }
+        )
       } catch (err) {
-        console.warn('Firestore update profile error:', err)
+        console.warn('Firestore setDoc profile error:', err)
       }
 
       // Update in local staff
@@ -145,16 +150,30 @@ export function useUpdateProfile() {
       )
       localStorage.setItem('crm_local_staff', JSON.stringify(updatedStaff))
 
-      // Update in local users (for is_active status)
+      // Update in local users (for is_active status & passwords)
       const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
       const updatedUsers = localUsers.map((u: any) =>
-        u.id === id ? { ...u, is_active: data.is_active !== undefined ? data.is_active : u.is_active, role: data.role || u.role, fullName: data.full_name || u.fullName } : u
+        u.id === id
+          ? {
+              ...u,
+              ...(data.is_active !== undefined ? { is_active: data.is_active } : {}),
+              ...(data.role ? { role: data.role } : {}),
+              ...(data.full_name ? { fullName: data.full_name, full_name: data.full_name } : {}),
+              ...(data.email ? { email: data.email } : {}),
+              ...(data.password ? { password: data.password } : {}),
+              ...(data.raw_password ? { raw_password: data.raw_password, password: data.raw_password } : {}),
+              ...(data.phone !== undefined ? { phone: data.phone } : {}),
+            }
+          : u
       )
       localStorage.setItem('crm_local_users', JSON.stringify(updatedUsers))
 
       return { id, ...data }
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['profiles'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['staff'] })
+    },
   })
 }
 
@@ -180,6 +199,9 @@ export function useDeleteProfile() {
 
       return id
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['profiles'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['staff'] })
+    },
   })
 }

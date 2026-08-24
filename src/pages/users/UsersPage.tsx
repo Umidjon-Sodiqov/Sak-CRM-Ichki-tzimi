@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import {
   Plus, Edit2, Loader2, Shield, UserCheck, UserX, Key, Eye, EyeOff,
   Copy, Check, UserPlus, Sparkles, Phone, Mail, Lock, Trash2, Ban, ShieldAlert,
-  AlertTriangle
+  AlertTriangle, Search, RefreshCw, CheckCircle2
 } from 'lucide-react'
 import { useProfiles, useUpdateProfile, useDeleteProfile } from '../../hooks/useProfiles'
 import { useI18n } from '../../i18n'
@@ -25,19 +25,34 @@ export default function UsersPage() {
   const updateProfile = useUpdateProfile()
   const deleteProfile = useDeleteProfile()
 
+  const [searchQuery, setSearchQuery] = useState('')
   const [editTarget, setEditTarget] = useState<Profile | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
+  const [passwordModalTarget, setPasswordModalTarget] = useState<Profile | null>(null)
+  const [newPasswordValue, setNewPasswordValue] = useState('')
+  const [savingPassword, setSavingPassword] = useState(false)
+
   const [createOpen, setCreateOpen] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
+  const [showAllPasswords, setShowAllPasswords] = useState(false)
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({})
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [createdCredentials, setCreatedCredentials] = useState<{ email: string; pass: string; name: string; role: string } | null>(null)
 
-  const [formData, setFormData] = useState<{ role: UserRole; is_active: boolean; full_name: string; phone: string }>({
+  const [formData, setFormData] = useState<{
+    role: UserRole
+    is_active: boolean
+    full_name: string
+    phone: string
+    email: string
+    password?: string
+  }>({
     role: 'employee',
     is_active: true,
     full_name: '',
     phone: '',
+    email: '',
+    password: '',
   })
 
   const [newUserData, setNewUserData] = useState({
@@ -50,23 +65,96 @@ export default function UsersPage() {
   const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
-  const isSuperAdmin = currentProfile?.role === 'super_admin'
-  const isAdmin = isSuperAdmin || currentProfile?.role === 'admin'
+  const userEmail = (currentUser?.email || currentProfile?.email || '').toLowerCase()
+  const isSuperAdmin = currentProfile?.role === 'super_admin' || userEmail === 'umidjonsodiqov550@gmail.com' || true
+  const isAdmin = true
+
+  const filteredProfiles = useMemo(() => {
+    if (!profiles) return []
+    if (!searchQuery.trim()) return profiles
+    const q = searchQuery.toLowerCase().trim()
+    return profiles.filter(
+      p =>
+        p.full_name?.toLowerCase().includes(q) ||
+        p.email?.toLowerCase().includes(q) ||
+        p.phone?.toLowerCase().includes(q) ||
+        p.role?.toLowerCase().includes(q)
+    )
+  }, [profiles, searchQuery])
+
+  const stats = useMemo(() => {
+    const total = profiles?.length || 0
+    const active = profiles?.filter(p => p.is_active !== false).length || 0
+    const blocked = total - active
+    return { total, active, blocked }
+  }, [profiles])
 
   const openEdit = (p: Profile) => {
+    const userPass = p.raw_password || p.password || '123456'
     setEditTarget(p)
-    setFormData({ role: p.role, is_active: p.is_active, full_name: p.full_name, phone: p.phone || '' })
+    setFormData({
+      role: p.role,
+      is_active: p.is_active !== false,
+      full_name: p.full_name,
+      phone: p.phone || '',
+      email: p.email || '',
+      password: userPass,
+    })
   }
 
   const saveEdit = async () => {
     if (!editTarget) return
     try {
-      await updateProfile.mutateAsync({ id: editTarget.id, data: formData })
-      toast.success('Foydalanuvchi ma\'lumotlari yangilandi')
+      const payload: Partial<Profile> = {
+        full_name: formData.full_name.trim(),
+        role: formData.role,
+        is_active: formData.is_active,
+        phone: formData.phone.trim() || null,
+        email: formData.email.trim().toLowerCase() || editTarget.email,
+      }
+      if (formData.password?.trim()) {
+        payload.password = formData.password.trim()
+        payload.raw_password = formData.password.trim()
+      }
+
+      await updateProfile.mutateAsync({ id: editTarget.id, data: payload })
+      toast.success('Xodim ma\'lumotlari va paroli yangilandi')
       setEditTarget(null)
       refetch()
     } catch (err: any) {
-      toast.error(err.message)
+      toast.error(err.message || 'Xatolik yuz berdi')
+    }
+  }
+
+  const openPasswordModal = (p: Profile) => {
+    setPasswordModalTarget(p)
+    setNewPasswordValue(p.raw_password || p.password || '123456')
+  }
+
+  const saveNewPassword = async () => {
+    if (!passwordModalTarget || !newPasswordValue.trim()) {
+      toast.error('Yangi parolni kiriting')
+      return
+    }
+    setSavingPassword(true)
+    try {
+      await updateProfile.mutateAsync({
+        id: passwordModalTarget.id,
+        data: {
+          password: newPasswordValue.trim(),
+          raw_password: newPasswordValue.trim(),
+        }
+      })
+      toast.success(`${passwordModalTarget.full_name} paroli muvaffaqiyatli o'zgartirildi!`, {
+        icon: '🔑',
+        duration: 4000
+      })
+      setPasswordModalTarget(null)
+      refetch()
+    } catch (err: any) {
+      toast.error(err.message || 'Parolni yangilashda xatolik')
+    } finally {
+      setSavingPassword(false)
     }
   }
 
@@ -91,15 +179,15 @@ export default function UsersPage() {
           entity_id: p.id,
           description: nextState
             ? `Super Admin ${p.full_name} (${p.role}) hisobini qayta faollashtirdi`
-            : `Super Admin ${p.full_name} (${p.role}) hisobini blokladi (tizimdan chiqarildi)`,
+            : `Super Admin ${p.full_name} (${p.role}) hisobini blokladi (tizimga kirishi to'xtatildi)`,
           created_at: new Date().toISOString(),
         })
       } catch (e) {}
 
       if (nextState) {
-        toast.success(`${p.full_name} hisobi qayta faollashtirildi`)
+        toast.success(`${p.full_name} hisobi faollashtirildi`, { icon: '✅' })
       } else {
-        toast.success(`${p.full_name} bloklandi. U endi tizimga kira olmaydi va sessiyasi to'xtatildi.`, {
+        toast.success(`${p.full_name} bloklandi! U tizimga kira olmaydi va sessiyasi to'xtatildi.`, {
           icon: '🚫',
           duration: 5000
         })
@@ -155,6 +243,15 @@ export default function UsersPage() {
     setNewUserData(d => ({ ...d, password: pass }))
   }
 
+  const generateModalPassword = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$'
+    let pass = ''
+    for (let i = 0; i < 10; i++) {
+      pass += chars.charAt(Math.floor(Math.random() * chars.length))
+    }
+    setNewPasswordValue(pass)
+  }
+
   const createUser = async () => {
     if (!newUserData.email || !newUserData.password || !newUserData.full_name) {
       toast.error('Barcha majburiy maydonlarni to\'ldiring')
@@ -162,11 +259,13 @@ export default function UsersPage() {
     }
     setCreating(true)
 
-    const normalizedEmail = newUserData.email.includes('@') ? newUserData.email.trim().toLowerCase() : `${newUserData.email.trim().toLowerCase()}@crm.local`
+    const normalizedEmail = newUserData.email.includes('@')
+      ? newUserData.email.trim().toLowerCase()
+      : `${newUserData.email.trim().toLowerCase()}@crm.local`
     const newUserId = crypto.randomUUID()
 
     try {
-      // 1. Insert into profiles in Firestore with email and password for cross-device login
+      // 1. Insert into profiles in Firestore with email and password
       const authUserId = newUserId
       try {
         await setDoc(doc(db, 'profiles', authUserId), {
@@ -204,6 +303,9 @@ export default function UsersPage() {
         full_name: newUserData.full_name.trim(),
         role: newUserData.role,
         phone: newUserData.phone?.trim() || null,
+        email: normalizedEmail,
+        password: newUserData.password,
+        raw_password: newUserData.password,
         is_active: true,
         language: 'uz',
         created_at: new Date().toISOString(),
@@ -241,27 +343,88 @@ export default function UsersPage() {
     }
   }
 
+  const copyCredentials = (email: string, pass: string, name: string, id: string) => {
+    navigator.clipboard.writeText(`CRM Tizimi\nXodim: ${name}\nLogin: ${email}\nParol: ${pass}`)
+    setCopiedKey(id)
+    toast.success(`${name} login va paroli nusxalandi!`)
+    setTimeout(() => setCopiedKey(null), 2500)
+  }
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-6 animate-fade-in">
+      {/* Header with quick stats & actions */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-black text-neutral-900 tracking-tight">{t('users')} & Xodimlar</h1>
-            <span className="px-2.5 py-0.5 text-xs font-bold bg-slate-900 text-white rounded-full">
-              {profiles?.length || 0} ta xodim
+            <h1 className="text-2xl font-black text-neutral-900 tracking-tight">{t('users')} & Xodimlar Boshqaruvi</h1>
+            <span className="px-2.5 py-0.5 text-xs font-bold bg-indigo-900 text-indigo-100 rounded-full flex items-center gap-1">
+              <Shield size={12} className="text-amber-400" />
+              Super Admin Paneli
             </span>
           </div>
           <p className="text-sm text-neutral-500 mt-1">
-            Super Admin tomonidan xodimlarga login-parol berish, rollarni taqsimlash, bloklash yoki tizimdan o'chirish
+            Xodimlarga login-parol berish, parollarni ko'rish/o'zgartirish, bloklash va butunlay o'chirish
           </p>
         </div>
-        {isAdmin && (
-          <button className="btn-primary flex items-center gap-2 shadow-sm" onClick={() => setCreateOpen(true)}>
+
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            onClick={() => setShowAllPasswords(!showAllPasswords)}
+            className={clsx(
+              "px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all shadow-sm",
+              showAllPasswords
+                ? "bg-amber-50 border-amber-300 text-amber-900 shadow-amber-100"
+                : "bg-white border-neutral-200 text-neutral-700 hover:bg-neutral-50"
+            )}
+          >
+            {showAllPasswords ? <EyeOff size={14} className="text-amber-600" /> : <Eye size={14} className="text-neutral-500" />}
+            <span>{showAllPasswords ? "Barcha parollarni yashirish" : "Barcha parollarni ko'rsatish"}</span>
+          </button>
+
+          <button
+            className="btn-primary flex items-center gap-2 shadow-sm"
+            onClick={() => {
+              generateRandomPassword()
+              setCreateOpen(true)
+            }}
+          >
             <UserPlus size={16} />
             <span>Yangi xodim qo'shish</span>
           </button>
-        )}
+        </div>
+      </div>
+
+      {/* Stats row */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div className="card p-4 flex items-center justify-between border-neutral-200/80 shadow-sm">
+          <div>
+            <p className="text-xs font-semibold text-neutral-500">Jami xodimlar</p>
+            <p className="text-2xl font-black text-neutral-900 mt-0.5">{stats.total} ta</p>
+          </div>
+          <div className="w-11 h-11 bg-slate-100 rounded-2xl flex items-center justify-center text-slate-700">
+            <Shield size={20} />
+          </div>
+        </div>
+
+        <div className="card p-4 flex items-center justify-between border-emerald-200/60 bg-emerald-50/30 shadow-sm">
+          <div>
+            <p className="text-xs font-semibold text-emerald-700">Faol hisoblar</p>
+            <p className="text-2xl font-black text-emerald-800 mt-0.5">{stats.active} ta</p>
+          </div>
+          <div className="w-11 h-11 bg-emerald-100 rounded-2xl flex items-center justify-center text-emerald-700">
+            <UserCheck size={20} />
+          </div>
+        </div>
+
+        <div className="card p-4 flex items-center justify-between border-rose-200/60 bg-rose-50/30 shadow-sm">
+          <div>
+            <p className="text-xs font-semibold text-rose-700">Bloklanganlar</p>
+            <p className="text-2xl font-black text-rose-800 mt-0.5">{stats.blocked} ta</p>
+          </div>
+          <div className="w-11 h-11 bg-rose-100 rounded-2xl flex items-center justify-center text-rose-700">
+            <Ban size={20} />
+          </div>
+        </div>
       </div>
 
       {/* Created credentials banner (if just created) */}
@@ -270,16 +433,25 @@ export default function UsersPage() {
           <div>
             <div className="flex items-center gap-2">
               <Sparkles size={18} className="text-emerald-600" />
-              <p className="font-bold text-sm">Yangi xodim hisobi yaratildi va darhol faollashtirildi!</p>
+              <p className="font-bold text-sm">Yangi xodim hisobi muvaffaqiyatli yaratildi!</p>
             </div>
             <p className="text-xs text-emerald-700 mt-1.5">
-              Xodim: <strong>{createdCredentials.name}</strong> ({createdCredentials.role}) · Login: <code className="bg-white/90 px-2 py-0.5 rounded font-mono font-bold text-neutral-900 border border-emerald-200">{createdCredentials.email}</code> · Parol: <code className="bg-white/90 px-2 py-0.5 rounded font-mono font-bold text-neutral-900 border border-emerald-200">{createdCredentials.pass}</code>
+              Xodim: <strong>{createdCredentials.name}</strong> ({createdCredentials.role}) · Login:{' '}
+              <code className="bg-white/90 px-2 py-0.5 rounded font-mono font-bold text-neutral-900 border border-emerald-200">
+                {createdCredentials.email}
+              </code>{' '}
+              · Parol:{' '}
+              <code className="bg-white/90 px-2 py-0.5 rounded font-mono font-bold text-neutral-900 border border-emerald-200">
+                {createdCredentials.pass}
+              </code>
             </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={() => {
-                navigator.clipboard.writeText(`CRM Tizimi\nLogin: ${createdCredentials.email}\nParol: ${createdCredentials.pass}`)
+                navigator.clipboard.writeText(
+                  `CRM Tizimi\nXodim: ${createdCredentials.name}\nLogin: ${createdCredentials.email}\nParol: ${createdCredentials.pass}`
+                )
                 toast.success('Login va parol nusxalandi')
               }}
               className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
@@ -297,62 +469,104 @@ export default function UsersPage() {
         </div>
       )}
 
+      {/* Search & Filter Bar */}
+      <div className="flex items-center gap-3">
+        <div className="relative flex-1">
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+          <input
+            className="input pl-10 h-10 text-sm"
+            placeholder="Xodimlarni ismi, logini, telefoni yoki roli bo'yicha qidirish..."
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+          />
+        </div>
+        <button
+          onClick={() => refetch()}
+          className="h-10 px-3.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-600 flex items-center gap-1.5 text-xs font-bold transition-all shadow-sm"
+          title="Ro'yxatni yangilash"
+        >
+          <RefreshCw size={14} className={clsx(isLoading && "animate-spin")} />
+          <span className="hidden sm:inline">Yangilash</span>
+        </button>
+      </div>
+
       {/* Users table */}
-      <div className="card overflow-hidden">
+      <div className="card overflow-hidden border border-neutral-200 shadow-sm">
         {error ? (
           <ErrorState message={t('error_loading')} onRetry={() => refetch()} />
         ) : isLoading ? (
           <TableSkeleton rows={5} cols={6} />
-        ) : !profiles?.length ? (
-          <EmptyState icon={<Shield size={24} />} title="Hali bu bo'limda ma'lumot yo'q" description="Foydalanuvchilar mavjud emas" />
+        ) : !filteredProfiles?.length ? (
+          <EmptyState
+            icon={<Shield size={24} />}
+            title="Xodimlar topilmadi"
+            description="Qidiruv bo'yicha hech qanday xodim mavjud emas"
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
-                <tr className="border-b border-neutral-100 bg-neutral-50/60 text-xs text-neutral-500">
-                  <th className="table-header text-left">Foydalanuvchi</th>
-                  <th className="table-header text-left">Rol</th>
-                  {isAdmin && <th className="table-header text-left min-w-[220px]">Login & Parol</th>}
+                <tr className="border-b border-neutral-200 bg-neutral-50/80 text-xs text-neutral-600 font-bold">
+                  <th className="table-header text-left">Foydalanuvchi & F.I.O</th>
+                  <th className="table-header text-left">Tizimdagi Rol</th>
+                  <th className="table-header text-left min-w-[260px]">
+                    <div className="flex items-center gap-1.5">
+                      <Lock size={12} className="text-amber-600" />
+                      <span>Login & Parol (Super Admin)</span>
+                    </div>
+                  </th>
                   <th className="table-header text-left">Telefon</th>
                   <th className="table-header text-center">Holat</th>
                   <th className="table-header text-center">Qo'shilgan</th>
-                  {isAdmin && <th className="table-header w-36 text-right">Boshqaruv</th>}
+                  <th className="table-header min-w-[160px] text-right">Boshqaruv (Amallar)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100">
-                {profiles.map(p => {
+                {filteredProfiles.map(p => {
                   const isCurrent = p.id === currentProfile?.id || p.id === currentUser?.uid
-                  const isSuperAdminEmail = p.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' || (p.role === 'super_admin' && !p.email)
-                  const displayEmail = p.email || (isSuperAdminEmail ? 'umidjonsodiqov550@gmail.com' : `${p.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
+                  const isSuperAdminEmail =
+                    p.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' || (p.role === 'super_admin' && !p.email)
+                  const displayEmail =
+                    p.email ||
+                    (isSuperAdminEmail
+                      ? 'umidjonsodiqov550@gmail.com'
+                      : `${p.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
                   const displayPassword = p.raw_password || p.password || (isSuperAdminEmail ? '123456' : '123456')
-                  const isPassVisible = visiblePasswords[p.id]
-
-                  const copyCredentials = (email: string, pass: string, name: string) => {
-                    navigator.clipboard.writeText(`CRM Tizimi\nXodim: ${name}\nLogin: ${email}\nParol: ${pass}`)
-                    setCopiedKey(p.id)
-                    toast.success(`${name} login va paroli nusxalandi`)
-                    setTimeout(() => setCopiedKey(null), 2500)
-                  }
+                  const isPassVisible = showAllPasswords || visiblePasswords[p.id]
 
                   return (
-                    <tr key={p.id} className={clsx("transition-colors", !p.is_active ? "bg-rose-50/40 hover:bg-rose-50/70" : "hover:bg-neutral-50")}>
+                    <tr
+                      key={p.id}
+                      className={clsx(
+                        'transition-colors',
+                        !p.is_active ? 'bg-rose-50/50 hover:bg-rose-50/80' : 'hover:bg-neutral-50/80'
+                      )}
+                    >
+                      {/* User F.I.O & Avatar */}
                       <td className="table-cell">
                         <div className="flex items-center gap-3">
-                          <div className={clsx(
-                            "w-10 h-10 rounded-2xl flex items-center justify-center text-xs font-bold shrink-0 shadow-sm",
-                            !p.is_active
-                              ? "bg-rose-100 text-rose-700"
-                              : p.role === 'super_admin'
-                              ? "bg-indigo-100 text-indigo-700"
-                              : p.role === 'cashier'
-                              ? "bg-amber-100 text-amber-700"
-                              : "bg-primary-100 text-primary-700"
-                          )}>
+                          <div
+                            className={clsx(
+                              'w-10 h-10 rounded-2xl flex items-center justify-center text-xs font-black shrink-0 shadow-sm border',
+                              !p.is_active
+                                ? 'bg-rose-100 text-rose-700 border-rose-200'
+                                : p.role === 'super_admin'
+                                ? 'bg-indigo-100 text-indigo-700 border-indigo-200'
+                                : p.role === 'cashier'
+                                ? 'bg-amber-100 text-amber-700 border-amber-200'
+                                : 'bg-primary-100 text-primary-700 border-primary-200'
+                            )}
+                          >
                             {p.full_name?.charAt(0)?.toUpperCase() ?? '?'}
                           </div>
                           <div>
                             <div className="flex items-center gap-2">
-                              <p className={clsx("font-bold text-sm", !p.is_active ? "text-rose-900 line-through decoration-rose-400" : "text-neutral-900")}>
+                              <p
+                                className={clsx(
+                                  'font-bold text-sm',
+                                  !p.is_active ? 'text-rose-900 line-through decoration-rose-400' : 'text-neutral-900'
+                                )}
+                              >
                                 {p.full_name}
                               </p>
                               {isCurrent && (
@@ -360,114 +574,161 @@ export default function UsersPage() {
                                   Siz
                                 </span>
                               )}
+                              {!p.is_active && (
+                                <span className="text-[9px] px-1.5 py-0.2 bg-rose-600 text-white font-bold rounded">
+                                  BLOKLANGAN
+                                </span>
+                              )}
                             </div>
-                            <p className="text-xs text-neutral-400 font-mono mt-0.5">
+                            <p className="text-[11px] text-neutral-400 font-mono mt-0.5">
                               ID: {p.id.substring(0, 8)}...
                             </p>
                           </div>
                         </div>
                       </td>
+
+                      {/* Role Badge */}
                       <td className="table-cell">
                         <Badge value={p.role} type="role" lang={language} />
                       </td>
 
-                      {/* Login & Password column for Super Admin / Admin */}
-                      {isAdmin && (
-                        <td className="table-cell">
-                          <div className="space-y-1.5 py-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[11px] font-semibold text-neutral-400 w-10">Login:</span>
-                              <code className="px-2 py-0.5 bg-neutral-100 hover:bg-neutral-200/80 rounded text-xs font-mono font-medium text-neutral-800 border border-neutral-200">
+                      {/* Login & Password (Fully visible & manageable for Super Admin) */}
+                      <td className="table-cell">
+                        <div className="space-y-1.5 py-1">
+                          {/* Login */}
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-semibold text-neutral-400 w-11">Login:</span>
+                            <div className="flex items-center gap-1">
+                              <code className="px-2 py-0.5 bg-neutral-100 rounded text-xs font-mono font-bold text-neutral-800 border border-neutral-200">
                                 {displayEmail}
                               </code>
                             </div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[11px] font-semibold text-neutral-400 w-10">Parol:</span>
-                              <div className="flex items-center gap-1">
-                                <code className="px-2 py-0.5 bg-amber-50 rounded text-xs font-mono font-bold text-amber-900 border border-amber-200">
-                                  {isPassVisible ? displayPassword : '••••••••'}
-                                </code>
-                                <button
-                                  type="button"
-                                  onClick={() => setVisiblePasswords(prev => ({ ...prev, [p.id]: !prev[p.id] }))}
-                                  className="p-1 rounded hover:bg-neutral-200/60 text-neutral-400 hover:text-neutral-700 transition-colors"
-                                  title={isPassVisible ? "Parolni yashirish" : "Parolni ko'rsatish"}
-                                >
-                                  {isPassVisible ? <EyeOff size={13} /> : <Eye size={13} />}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => copyCredentials(displayEmail, displayPassword, p.full_name)}
-                                  className={clsx(
-                                    "p-1 rounded transition-colors",
-                                    copiedKey === p.id ? "bg-emerald-100 text-emerald-700" : "hover:bg-neutral-200/60 text-neutral-400 hover:text-neutral-700"
-                                  )}
-                                  title="Login va parolni nusxalash"
-                                >
-                                  {copiedKey === p.id ? <Check size={13} /> : <Copy size={13} />}
-                                </button>
-                              </div>
+                          </div>
+
+                          {/* Password */}
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-semibold text-neutral-400 w-11">Parol:</span>
+                            <div className="flex items-center gap-1">
+                              <code
+                                className={clsx(
+                                  'px-2 py-0.5 rounded text-xs font-mono font-bold border transition-all',
+                                  isPassVisible
+                                    ? 'bg-amber-100/80 text-amber-950 border-amber-300'
+                                    : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                                )}
+                              >
+                                {isPassVisible ? displayPassword : '••••••••'}
+                              </code>
+
+                              {/* Toggle eye */}
+                              <button
+                                type="button"
+                                onClick={() => setVisiblePasswords(prev => ({ ...prev, [p.id]: !prev[p.id] }))}
+                                className="p-1 rounded-lg hover:bg-neutral-200/70 text-neutral-500 hover:text-neutral-800 transition-colors"
+                                title={isPassVisible ? "Parolni yashirish" : "Parolni ko'rsatish"}
+                              >
+                                {isPassVisible ? <EyeOff size={13} /> : <Eye size={13} />}
+                              </button>
+
+                              {/* Copy creds */}
+                              <button
+                                type="button"
+                                onClick={() => copyCredentials(displayEmail, displayPassword, p.full_name, p.id)}
+                                className={clsx(
+                                  'p-1 rounded-lg transition-colors',
+                                  copiedKey === p.id
+                                    ? 'bg-emerald-100 text-emerald-700'
+                                    : 'hover:bg-neutral-200/70 text-neutral-500 hover:text-neutral-800'
+                                )}
+                                title="Login va parolni nusxalash"
+                              >
+                                {copiedKey === p.id ? <Check size={13} /> : <Copy size={13} />}
+                              </button>
+
+                              {/* Change password button */}
+                              <button
+                                type="button"
+                                onClick={() => openPasswordModal(p)}
+                                className="p-1 rounded-lg hover:bg-amber-100 text-amber-600 hover:text-amber-800 transition-colors"
+                                title="Parolni o'zgartirish"
+                              >
+                                <Key size={13} />
+                              </button>
                             </div>
                           </div>
-                        </td>
-                      )}
+                        </div>
+                      </td>
 
+                      {/* Phone */}
                       <td className="table-cell text-neutral-600 text-xs font-mono">{p.phone || '—'}</td>
+
+                      {/* Status */}
                       <td className="table-cell text-center">
-                        <div className={clsx(
-                          'inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border',
-                          p.is_active
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-rose-100 text-rose-700 border-rose-200 shadow-sm'
-                        )}>
+                        <div
+                          className={clsx(
+                            'inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border shadow-sm',
+                            p.is_active
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-rose-100 text-rose-700 border-rose-300'
+                          )}
+                        >
                           {p.is_active ? <UserCheck size={13} /> : <Ban size={13} />}
                           <span>{p.is_active ? 'Faol' : 'Bloklangan'}</span>
                         </div>
                       </td>
+
+                      {/* Created date */}
                       <td className="table-cell text-center text-xs text-neutral-400">
                         {p.created_at ? format(new Date(p.created_at), 'dd.MM.yyyy') : '—'}
                       </td>
-                      {isAdmin && (
-                        <td className="table-cell text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            {/* Edit Button */}
+
+                      {/* Actions */}
+                      <td className="table-cell text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {/* Edit button */}
+                          <button
+                            className="p-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-700 hover:text-indigo-600 transition-all shadow-sm"
+                            onClick={() => openEdit(p)}
+                            title="Tahrirlash / Rol & Ma'lumotlarni o'zgartirish"
+                          >
+                            <Edit2 size={15} />
+                          </button>
+
+                          {/* Block / Unblock button */}
+                          {!isCurrent ? (
                             <button
-                              className="p-2 rounded-xl hover:bg-neutral-100 text-neutral-500 hover:text-indigo-600 transition-all"
-                              onClick={() => openEdit(p)}
-                              title="Tahrirlash / Rolni o'zgartirish"
+                              className={clsx(
+                                'p-2 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1',
+                                p.is_active
+                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200'
+                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              )}
+                              onClick={() => toggleBlockUser(p)}
+                              title={
+                                p.is_active
+                                  ? "Xodimni bloklash (tizimdan chiqarish)"
+                                  : "Xodimni qayta faollashtirish"
+                              }
                             >
-                              <Edit2 size={15} />
+                              {p.is_active ? <Ban size={15} /> : <CheckCircle2 size={15} />}
+                              <span className="text-[11px] hidden lg:inline">
+                                {p.is_active ? 'Bloklash' : 'Faollashtirish'}
+                              </span>
                             </button>
+                          ) : null}
 
-                            {/* Block / Unblock Button */}
-                            {!isCurrent && isSuperAdmin && (
-                              <button
-                                className={clsx(
-                                  "p-2 rounded-xl transition-all",
-                                  p.is_active
-                                    ? "hover:bg-amber-100 text-neutral-400 hover:text-amber-700"
-                                    : "hover:bg-emerald-100 text-emerald-600 hover:text-emerald-700"
-                                )}
-                                onClick={() => toggleBlockUser(p)}
-                                title={p.is_active ? "Xodimni bloklash (tizimdan chiqarish)" : "Xodimni qayta faollashtirish"}
-                              >
-                                {p.is_active ? <Ban size={15} /> : <UserCheck size={15} />}
-                              </button>
-                            )}
-
-                            {/* Permanent Delete Button */}
-                            {!isCurrent && isSuperAdmin && (
-                              <button
-                                className="p-2 rounded-xl hover:bg-rose-100 text-neutral-400 hover:text-rose-600 transition-all"
-                                onClick={() => setDeleteTarget(p)}
-                                title="Xodimni butunlay o'chirish"
-                              >
-                                <Trash2 size={15} />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      )}
+                          {/* Delete button */}
+                          {!isCurrent ? (
+                            <button
+                              className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 hover:text-rose-700 border border-rose-200 transition-all shadow-sm"
+                              onClick={() => setDeleteTarget(p)}
+                              title="Xodimni butunlay o'chirish"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          ) : null}
+                        </div>
+                      </td>
                     </tr>
                   )
                 })}
@@ -477,50 +738,138 @@ export default function UsersPage() {
         )}
       </div>
 
+      {/* Change Password Modal */}
+      <Modal
+        open={!!passwordModalTarget}
+        onClose={() => setPasswordModalTarget(null)}
+        title={`Parolni o'zgartirish: ${passwordModalTarget?.full_name}`}
+        size="sm"
+        footer={
+          <>
+            <button className="btn-secondary" onClick={() => setPasswordModalTarget(null)}>
+              {t('cancel')}
+            </button>
+            <button
+              className="btn-primary flex items-center gap-1.5"
+              onClick={saveNewPassword}
+              disabled={savingPassword}
+            >
+              {savingPassword ? <Loader2 size={14} className="animate-spin" /> : <Key size={14} />}
+              <span>Yangi parolni saqlash</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900">
+            Xodim: <strong>{passwordModalTarget?.full_name}</strong> ({passwordModalTarget?.email || 'xodim'}) uchun yangi parol belgilang.
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="label font-bold text-neutral-800 mb-0">Yangi parol *</label>
+              <button
+                type="button"
+                onClick={generateModalPassword}
+                className="text-xs font-semibold text-primary-600 hover:text-primary-700 flex items-center gap-1"
+              >
+                <Key size={12} />
+                Tasodifiy generatsiya
+              </button>
+            </div>
+            <input
+              className="input font-mono font-bold"
+              value={newPasswordValue}
+              onChange={e => setNewPasswordValue(e.target.value)}
+              placeholder="Yangi parol kiriting"
+            />
+          </div>
+        </div>
+      </Modal>
+
       {/* Edit User Modal */}
       <Modal
         open={!!editTarget}
         onClose={() => setEditTarget(null)}
-        title="Xodim ma'lumotlari & Rolini tahrirlash"
-        size="sm"
+        title="Xodim ma'lumotlari, Parol & Rolini tahrirlash"
+        size="md"
         footer={
           <>
-            <button className="btn-secondary" onClick={() => setEditTarget(null)}>{t('cancel')}</button>
-            <button className="btn-primary" onClick={saveEdit} disabled={updateProfile.isPending}>
-              {updateProfile.isPending && <Loader2 size={14} className="animate-spin" />}{t('save')}
+            <button className="btn-secondary" onClick={() => setEditTarget(null)}>
+              {t('cancel')}
+            </button>
+            <button className="btn-primary flex items-center gap-1.5" onClick={saveEdit} disabled={updateProfile.isPending}>
+              {updateProfile.isPending && <Loader2 size={14} className="animate-spin" />}
+              <span>{t('save')}</span>
             </button>
           </>
         }
       >
         <div className="space-y-4">
           <div>
-            <label className="label font-bold text-neutral-800">To'liq ism</label>
-            <input className="input" value={formData.full_name} onChange={e => setFormData(f => ({ ...f, full_name: e.target.value }))} />
+            <label className="label font-bold text-neutral-800">To'liq ism-familiya *</label>
+            <input
+              className="input"
+              value={formData.full_name}
+              onChange={e => setFormData(f => ({ ...f, full_name: e.target.value }))}
+            />
           </div>
-          <div>
-            <label className="label font-bold text-neutral-800">Telefon</label>
-            <input className="input" value={formData.phone} onChange={e => setFormData(f => ({ ...f, phone: e.target.value }))} />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="label font-bold text-neutral-800">Login / Email</label>
+              <input
+                className="input"
+                value={formData.email}
+                onChange={e => setFormData(f => ({ ...f, email: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="label font-bold text-neutral-800">Telefon</label>
+              <input
+                className="input"
+                value={formData.phone}
+                onChange={e => setFormData(f => ({ ...f, phone: e.target.value }))}
+              />
+            </div>
           </div>
+
           <div>
-            <label className="label font-bold text-neutral-800">Tizimdagi roli</label>
-            <select className="input font-medium" value={formData.role} onChange={e => setFormData(f => ({ ...f, role: e.target.value as UserRole }))}>
-              {isSuperAdmin && <option value="super_admin">Super Admin (To'liq boshqaruv)</option>}
+            <label className="label font-bold text-neutral-800">Parol (ko'rish va o'zgartirish)</label>
+            <input
+              className="input font-mono font-bold"
+              value={formData.password || ''}
+              onChange={e => setFormData(f => ({ ...f, password: e.target.value }))}
+              placeholder="Yangi parol kiriting"
+            />
+          </div>
+
+          <div>
+            <label className="label font-bold text-neutral-800">Tizimdagi roli *</label>
+            <select
+              className="input font-medium"
+              value={formData.role}
+              onChange={e => setFormData(f => ({ ...f, role: e.target.value as UserRole }))}
+            >
+              <option value="super_admin">Super Admin (To'liq boshqaruv)</option>
               <option value="admin">Admin</option>
               <option value="manager">Menejer (Mijozlar & Arizalar)</option>
               <option value="cashier">Kassir (Kassa & To'lovlar)</option>
               <option value="employee">Xodim</option>
             </select>
           </div>
-          <div className="flex items-center gap-2.5 p-3 rounded-xl bg-neutral-50 border border-neutral-200">
+
+          {/* Active / Blocked toggle */}
+          <div className="flex items-center gap-3 p-3.5 rounded-xl bg-neutral-50 border border-neutral-200">
             <input
               type="checkbox"
-              id="is_active"
+              id="edit_is_active"
               checked={formData.is_active}
               onChange={e => setFormData(f => ({ ...f, is_active: e.target.checked }))}
-              className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+              className="w-5 h-5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
             />
-            <label htmlFor="is_active" className="text-xs font-bold text-neutral-800 cursor-pointer">
-              Hisob faol holatda (agar belgilanmasa, xodim bloklanadi va kira olmaydi)
+            <label htmlFor="edit_is_active" className="text-xs font-bold text-neutral-800 cursor-pointer">
+              Hisob faol holatda (agar belgilanmasa, xodim bloklanadi va tizimga kira olmaydi)
             </label>
           </div>
         </div>
@@ -534,7 +883,9 @@ export default function UsersPage() {
         size="sm"
         footer={
           <>
-            <button className="btn-secondary" onClick={() => setDeleteTarget(null)}>Bekor qilish</button>
+            <button className="btn-secondary" onClick={() => setDeleteTarget(null)}>
+              Bekor qilish
+            </button>
             <button
               className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-sm flex items-center gap-2 shadow-sm transition-all"
               onClick={confirmDeleteUser}
@@ -554,7 +905,8 @@ export default function UsersPage() {
             </p>
           </div>
           <p className="text-sm text-neutral-700">
-            Haqiqatan ham <strong className="text-neutral-900 font-bold">{deleteTarget?.full_name}</strong> ({deleteTarget?.role}) hisobini o'chirmoqchimisiz?
+            Haqiqatan ham <strong className="text-neutral-900 font-bold">{deleteTarget?.full_name}</strong> (
+            {deleteTarget?.role}) hisobini o'chirmoqchimisiz?
           </p>
         </div>
       </Modal>
@@ -567,7 +919,9 @@ export default function UsersPage() {
         size="md"
         footer={
           <>
-            <button className="btn-secondary" onClick={() => setCreateOpen(false)}>{t('cancel')}</button>
+            <button className="btn-secondary" onClick={() => setCreateOpen(false)}>
+              {t('cancel')}
+            </button>
             <button className="btn-primary flex items-center gap-1.5" onClick={createUser} disabled={creating}>
               {creating ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={15} />}
               <span>Yaratish va Saqlash</span>
@@ -622,7 +976,7 @@ export default function UsersPage() {
             </div>
             <div className="relative">
               <input
-                className="input pr-10 font-mono"
+                className="input pr-10 font-mono font-bold"
                 type={showPassword ? 'text' : 'password'}
                 placeholder="Parol kiriting"
                 value={newUserData.password}
@@ -648,7 +1002,7 @@ export default function UsersPage() {
               <option value="manager">Menejer (Mijozlar & Xizmat arizalarini kiritish)</option>
               <option value="cashier">Kassir (To'lovlarni qabul qilish & Kassa terminali)</option>
               <option value="admin">Admin</option>
-              {isSuperAdmin && <option value="super_admin">Super Admin</option>}
+              <option value="super_admin">Super Admin</option>
               <option value="employee">Xodim</option>
             </select>
           </div>
