@@ -146,6 +146,12 @@ export default function SettingsPage() {
   const isSuperAdmin = profile?.role === 'super_admin'
   const isAdmin = isSuperAdmin || profile?.role === 'admin'
 
+  // Filter tabs: Staff tab is ONLY visible to super_admin
+  const visibleTabs = tabs.filter(t => {
+    if (t.id === 'staff') return isSuperAdmin
+    return true
+  })
+
   const handleSaveCompany = async () => {
     if (!companyForm.company_name.trim()) {
       toast.error('Kompaniya nomini kiritish shart')
@@ -393,7 +399,7 @@ export default function SettingsPage() {
         {/* Navigation Sidebar */}
         <div className="lg:w-64 flex-shrink-0">
           <div className="card p-2 space-y-1 bg-white">
-            {tabs.map((tab) => {
+            {visibleTabs.map((tab) => {
               const Icon = tab.icon
               const isActive = activeTab === tab.id
               return (
@@ -580,8 +586,8 @@ export default function SettingsPage() {
             </div>
           )}
 
-          {/* TAB: STAFF & ROLES */}
-          {activeTab === 'staff' && (
+          {/* TAB: STAFF & ROLES (Only Super Admin) */}
+          {activeTab === 'staff' && isSuperAdmin && (
             <div className="card p-6 space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
@@ -693,28 +699,32 @@ export default function SettingsPage() {
                               </div>
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[10px] text-neutral-400 font-semibold w-9">Parol:</span>
-                                <code className={clsx("text-xs font-mono font-bold px-1.5 py-0.5 rounded border", isPassVisible ? "bg-amber-50 text-amber-900 border-amber-300" : "bg-neutral-100 text-neutral-600 border-neutral-200")}>
-                                  {isPassVisible ? displayPassword : '••••••••'}
+                                <code className={clsx("text-xs font-mono font-bold px-1.5 py-0.5 rounded border", isSuperAdmin && isPassVisible ? "bg-amber-50 text-amber-900 border-amber-300" : "bg-neutral-100 text-neutral-600 border-neutral-200")}>
+                                  {isSuperAdmin && isPassVisible ? displayPassword : '••••••••'}
                                 </code>
-                                <button
-                                  type="button"
-                                  onClick={() => setVisibleStaffPasswords(prev => ({ ...prev, [s.id]: !prev[s.id] }))}
-                                  className="p-1 rounded hover:bg-neutral-200 text-neutral-500"
-                                  title={isPassVisible ? "Parolni yashirish" : "Parolni ko'rsatish"}
-                                >
-                                  {isPassVisible ? <EyeOff size={12} /> : <Eye size={12} />}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    navigator.clipboard.writeText(`Xodim: ${s.full_name}\nLogin: ${displayEmail}\nParol: ${displayPassword}`)
-                                    toast.success('Login va parol nusxalandi')
-                                  }}
-                                  className="p-1 rounded hover:bg-neutral-200 text-neutral-500"
-                                  title="Nusxalash"
-                                >
-                                  <Copy size={12} />
-                                </button>
+                                {isSuperAdmin && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setVisibleStaffPasswords(prev => ({ ...prev, [s.id]: !prev[s.id] }))}
+                                      className="p-1 rounded hover:bg-neutral-200 text-neutral-500"
+                                      title={isPassVisible ? "Parolni yashirish" : "Parolni ko'rsatish"}
+                                    >
+                                      {isPassVisible ? <EyeOff size={12} /> : <Eye size={12} />}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(`Xodim: ${s.full_name}\nLogin: ${displayEmail}\nParol: ${displayPassword}`)
+                                        toast.success('Login va parol nusxalandi')
+                                      }}
+                                      className="p-1 rounded hover:bg-neutral-200 text-neutral-500"
+                                      title="Nusxalash"
+                                    >
+                                      <Copy size={12} />
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </div>
                           </td>

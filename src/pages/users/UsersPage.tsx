@@ -66,8 +66,8 @@ export default function UsersPage() {
   const [deleting, setDeleting] = useState(false)
 
   const userEmail = (currentUser?.email || currentProfile?.email || '').toLowerCase()
-  const isSuperAdmin = currentProfile?.role === 'super_admin' || userEmail === 'umidjonsodiqov550@gmail.com' || true
-  const isAdmin = true
+  const isSuperAdmin = currentProfile?.role === 'super_admin' || userEmail === 'umidjonsodiqov550@gmail.com'
+  const isAdmin = isSuperAdmin || currentProfile?.role === 'admin'
 
   const filteredProfiles = useMemo(() => {
     if (!profiles) return []
@@ -368,29 +368,33 @@ export default function UsersPage() {
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            onClick={() => setShowAllPasswords(!showAllPasswords)}
-            className={clsx(
-              "px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all shadow-sm",
-              showAllPasswords
-                ? "bg-amber-50 border-amber-300 text-amber-900 shadow-amber-100"
-                : "bg-white border-neutral-200 text-neutral-700 hover:bg-neutral-50"
-            )}
-          >
-            {showAllPasswords ? <EyeOff size={14} className="text-amber-600" /> : <Eye size={14} className="text-neutral-500" />}
-            <span>{showAllPasswords ? "Barcha parollarni yashirish" : "Barcha parollarni ko'rsatish"}</span>
-          </button>
+          {isSuperAdmin && (
+            <>
+              <button
+                onClick={() => setShowAllPasswords(!showAllPasswords)}
+                className={clsx(
+                  "px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all shadow-sm",
+                  showAllPasswords
+                    ? "bg-amber-50 border-amber-300 text-amber-900 shadow-amber-100"
+                    : "bg-white border-neutral-200 text-neutral-700 hover:bg-neutral-50"
+                )}
+              >
+                {showAllPasswords ? <EyeOff size={14} className="text-amber-600" /> : <Eye size={14} className="text-neutral-500" />}
+                <span>{showAllPasswords ? "Barcha parollarni yashirish" : "Barcha parollarni ko'rsatish"}</span>
+              </button>
 
-          <button
-            className="btn-primary flex items-center gap-2 shadow-sm"
-            onClick={() => {
-              generateRandomPassword()
-              setCreateOpen(true)
-            }}
-          >
-            <UserPlus size={16} />
-            <span>Yangi xodim qo'shish</span>
-          </button>
+              <button
+                className="btn-primary flex items-center gap-2 shadow-sm"
+                onClick={() => {
+                  generateRandomPassword()
+                  setCreateOpen(true)
+                }}
+              >
+                <UserPlus size={16} />
+                <span>Yangi xodim qo'shish</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -612,48 +616,52 @@ export default function UsersPage() {
                               <code
                                 className={clsx(
                                   'px-2 py-0.5 rounded text-xs font-mono font-bold border transition-all',
-                                  isPassVisible
+                                  isSuperAdmin && isPassVisible
                                     ? 'bg-amber-100/80 text-amber-950 border-amber-300'
                                     : 'bg-neutral-100 text-neutral-600 border-neutral-200'
                                 )}
                               >
-                                {isPassVisible ? displayPassword : '••••••••'}
+                                {isSuperAdmin && isPassVisible ? displayPassword : '••••••••'}
                               </code>
 
-                              {/* Toggle eye */}
-                              <button
-                                type="button"
-                                onClick={() => setVisiblePasswords(prev => ({ ...prev, [p.id]: !prev[p.id] }))}
-                                className="p-1 rounded-lg hover:bg-neutral-200/70 text-neutral-500 hover:text-neutral-800 transition-colors"
-                                title={isPassVisible ? "Parolni yashirish" : "Parolni ko'rsatish"}
-                              >
-                                {isPassVisible ? <EyeOff size={13} /> : <Eye size={13} />}
-                              </button>
+                              {isSuperAdmin && (
+                                <>
+                                  {/* Toggle eye */}
+                                  <button
+                                    type="button"
+                                    onClick={() => setVisiblePasswords(prev => ({ ...prev, [p.id]: !prev[p.id] }))}
+                                    className="p-1 rounded-lg hover:bg-neutral-200/70 text-neutral-500 hover:text-neutral-800 transition-colors"
+                                    title={isPassVisible ? "Parolni yashirish" : "Parolni ko'rsatish"}
+                                  >
+                                    {isPassVisible ? <EyeOff size={13} /> : <Eye size={13} />}
+                                  </button>
 
-                              {/* Copy creds */}
-                              <button
-                                type="button"
-                                onClick={() => copyCredentials(displayEmail, displayPassword, p.full_name, p.id)}
-                                className={clsx(
-                                  'p-1 rounded-lg transition-colors',
-                                  copiedKey === p.id
-                                    ? 'bg-emerald-100 text-emerald-700'
-                                    : 'hover:bg-neutral-200/70 text-neutral-500 hover:text-neutral-800'
-                                )}
-                                title="Login va parolni nusxalash"
-                              >
-                                {copiedKey === p.id ? <Check size={13} /> : <Copy size={13} />}
-                              </button>
+                                  {/* Copy creds */}
+                                  <button
+                                    type="button"
+                                    onClick={() => copyCredentials(displayEmail, displayPassword, p.full_name, p.id)}
+                                    className={clsx(
+                                      'p-1 rounded-lg transition-colors',
+                                      copiedKey === p.id
+                                        ? 'bg-emerald-100 text-emerald-700'
+                                        : 'hover:bg-neutral-200/70 text-neutral-500 hover:text-neutral-800'
+                                    )}
+                                    title="Login va parolni nusxalash"
+                                  >
+                                    {copiedKey === p.id ? <Check size={13} /> : <Copy size={13} />}
+                                  </button>
 
-                              {/* Change password button */}
-                              <button
-                                type="button"
-                                onClick={() => openPasswordModal(p)}
-                                className="p-1 rounded-lg hover:bg-amber-100 text-amber-600 hover:text-amber-800 transition-colors"
-                                title="Parolni o'zgartirish"
-                              >
-                                <Key size={13} />
-                              </button>
+                                  {/* Change password button */}
+                                  <button
+                                    type="button"
+                                    onClick={() => openPasswordModal(p)}
+                                    className="p-1 rounded-lg hover:bg-amber-100 text-amber-600 hover:text-amber-800 transition-colors"
+                                    title="Parolni o'zgartirish"
+                                  >
+                                    <Key size={13} />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </div>
                         </div>

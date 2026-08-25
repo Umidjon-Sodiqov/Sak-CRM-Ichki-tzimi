@@ -25,9 +25,9 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
   const { data: clients } = useClients({ status: 'pending' })
   const navigate = useNavigate()
 
-  const isAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  const isSuperAdmin = profile?.role === 'super_admin'
   const isCashier = profile?.role === 'cashier'
-  const canAccessCashier = isCashier || isAdmin
+  const canAccessCashier = isCashier || isSuperAdmin
   const pendingCount = (clients || []).filter(c => c.status === 'pending' || c.payment_status === 'pending').length
 
   const navItems = [
@@ -103,7 +103,7 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
           </NavLink>
         ))}
 
-        {isAdmin && (
+        {isSuperAdmin && (
           <>
             <div className="pt-4 pb-1">
               <p className="px-3 text-[10px] font-bold text-neutral-400 uppercase tracking-wider">Super Admin</p>

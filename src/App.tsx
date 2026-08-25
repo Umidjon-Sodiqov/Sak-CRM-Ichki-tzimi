@@ -76,9 +76,9 @@ function AppRoutes() {
     return <FullPageSpinner label="Tizim yuklanmoqda..." />
   }
 
-  const isAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  const isSuperAdmin = profile?.role === 'super_admin' || (profile?.email || '').toLowerCase() === 'umidjonsodiqov550@gmail.com'
   const isCashier = profile?.role === 'cashier'
-  const canAccessCashier = isCashier || isAdmin
+  const canAccessCashier = isCashier || isSuperAdmin
 
   return (
     <Routes>
@@ -104,9 +104,9 @@ function AppRoutes() {
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
-        <Route path="users" element={isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
-        <Route path="audit-logs" element={isAdmin ? <AuditLogsPage /> : <Navigate to="/" replace />} />
-        <Route path="security" element={isAdmin ? <SecurityDashboard /> : <Navigate to="/" replace />} />
+        <Route path="users" element={isSuperAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
+        <Route path="audit-logs" element={isSuperAdmin ? <AuditLogsPage /> : <Navigate to="/" replace />} />
+        <Route path="security" element={isSuperAdmin ? <SecurityDashboard /> : <Navigate to="/" replace />} />
       </Route>
 
       {/* Client Portal */}
