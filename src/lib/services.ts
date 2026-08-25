@@ -6,16 +6,46 @@ export interface ServiceDefinition {
   kirim: number  // Kirim (Mijozdan olinadigan to'lov)
   description?: string
   isCustom?: boolean
+  isDynamic?: boolean // Narxi arizada erkin kiritiladi (tizim uni o'zgarmas qilib yodlab qolmaydi)
+  isGov?: boolean     // Davlat xizmati (belgilangan davlat boji)
+  serviceKind?: 'standard' | 'flight' | 'sim' // maxsus forma va dizayn turi
   created_at?: string
 }
 
 export const SERVICES_LIST: ServiceDefinition[] = [
+  // 1. Maxsus Sayohat & Aviabilet xizmatlari (Dinamik / Erkin narx)
+  {
+    id: 'avia_bilet',
+    name: 'Avia bilet (Aviachipta)',
+    category: 'Avia biletlar',
+    chiqim: 0,
+    kirim: 0,
+    isDynamic: true,
+    isGov: false,
+    serviceKind: 'flight',
+    description: 'Mahalliy va xalqaro aviachiptalarni bron qilish va sotish (IATA yo\'nalishi, reys, PNR)',
+  },
+  {
+    id: 'sim_karta',
+    name: 'Sim karta',
+    category: 'Aloqa & Sim karta',
+    chiqim: 0,
+    kirim: 0,
+    isDynamic: true,
+    isGov: false,
+    serviceKind: 'sim',
+    description: 'Xorijiy va mahalliy SIM karta xizmati (Saudiya STC, Mobily, Zain, Turkiya va boshqalar)',
+  },
+
+  // 2. Davlat xizmatlari (Belgilangan davlat bojlari va qat\'iy stavkalar)
   {
     id: 'sudlanmaganlik',
     name: 'Sudlanmaganlik (yoki sudlanganlik) to‘g‘risida ma’lumotnoma berish',
     category: 'Ma\'lumotnomalar',
     chiqim: 11124,
     kirim: 50000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'narkologiya',
@@ -23,6 +53,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Ma\'lumotnomalar',
     chiqim: 7416,
     kirim: 50000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'bogcha_ariza',
@@ -30,6 +62,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Arizalar',
     chiqim: 0,
     kirim: 50000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'yhh_javobgarlik',
@@ -37,6 +71,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Avtotransport',
     chiqim: 37080,
     kirim: 100000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'litsenziya_transport',
@@ -44,6 +80,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Litsenziyalar',
     chiqim: 370800,
     kirim: 450000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'tonirovka',
@@ -51,6 +89,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Avtotransport',
     chiqim: 2966400,
     kirim: 3100000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'gaz_ballon',
@@ -58,6 +98,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Kommunal',
     chiqim: 0,
     kirim: 50000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'ozini_ozi_band_qilish',
@@ -65,6 +107,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Ro‘yxatdan o‘tkazish',
     chiqim: 0,
     kirim: 50000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'e_imzo_jismoniy',
@@ -72,6 +116,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'E-imzo',
     chiqim: 28840,
     kirim: 60000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'e_imzo_yuridik',
@@ -79,6 +125,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'E-imzo',
     chiqim: 41200,
     kirim: 90000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'ishonchnoma_1_oy',
@@ -86,6 +134,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Elektron ishonchnoma',
     chiqim: 74160,
     kirim: 120000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'ishonchnoma_6_oy',
@@ -93,6 +143,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Elektron ishonchnoma',
     chiqim: 370800,
     kirim: 450000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'ishonchnoma_3_yil',
@@ -100,6 +152,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Elektron ishonchnoma',
     chiqim: 741600,
     kirim: 850000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'bolalar_nafaqasi',
@@ -107,6 +161,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Ijtimoiy yordam',
     chiqim: 0,
     kirim: 50000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'osago_30_oddiy',
@@ -114,6 +170,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Sug\'urta OSAGO',
     chiqim: 160000,
     kirim: 160000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'osago_30_universal',
@@ -121,6 +179,8 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Sug\'urta OSAGO',
     chiqim: 320000,
     kirim: 320000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'osago_01_oddiy',
@@ -128,10 +188,34 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Sug\'urta OSAGO',
     chiqim: 192000,
     kirim: 192000,
+    isGov: true,
+    serviceKind: 'standard',
   },
 ]
 
 export const CUSTOM_SERVICES_KEY = 'crm_custom_services'
+export const DELETED_SERVICES_KEY = 'crm_deleted_service_ids'
+
+export function getDeletedServiceIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DELETED_SERVICES_KEY)
+    if (!raw) return []
+    return JSON.parse(raw) as string[]
+  } catch (e) {
+    return []
+  }
+}
+
+export function saveDeletedServiceId(idOrName: string) {
+  const current = getDeletedServiceIds()
+  const key = idOrName.toLowerCase()
+  if (!current.includes(key)) {
+    const updated = [...current, key]
+    try {
+      localStorage.setItem(DELETED_SERVICES_KEY, JSON.stringify(updated))
+    } catch (e) {}
+  }
+}
 
 export function getCustomServicesFromStorage(): ServiceDefinition[] {
   try {
@@ -159,15 +243,34 @@ export function saveCustomServiceToStorage(service: ServiceDefinition): ServiceD
   return updated
 }
 
+export function deleteServiceFromStorage(idOrName: string): ServiceDefinition[] {
+  const key = idOrName.toLowerCase()
+  saveDeletedServiceId(key)
+  const current = getCustomServicesFromStorage()
+  const updated = current.filter(s => s.id.toLowerCase() !== key && s.name.toLowerCase() !== key)
+  try {
+    localStorage.setItem(CUSTOM_SERVICES_KEY, JSON.stringify(updated))
+  } catch (e) {}
+  return updated
+}
+
 export function getAllServices(): ServiceDefinition[] {
+  const deletedIds = new Set(getDeletedServiceIds().map(k => k.toLowerCase()))
   const custom = getCustomServicesFromStorage()
   const map = new Map<string, ServiceDefinition>()
   
   // Custom first so user overrides have precedence
-  custom.forEach(s => map.set(s.name.toLowerCase(), s))
-  SERVICES_LIST.forEach(s => {
-    if (!map.has(s.name.toLowerCase())) {
+  custom.forEach(s => {
+    if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(s.name.toLowerCase())) {
       map.set(s.name.toLowerCase(), s)
+    }
+  })
+
+  SERVICES_LIST.forEach(s => {
+    if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(s.name.toLowerCase())) {
+      if (!map.has(s.name.toLowerCase())) {
+        map.set(s.name.toLowerCase(), s)
+      }
     }
   })
   
@@ -177,7 +280,7 @@ export function getAllServices(): ServiceDefinition[] {
 export function findServiceByName(name?: string | null, customList?: ServiceDefinition[]): ServiceDefinition | undefined {
   if (!name) return undefined
   const list = customList && customList.length > 0 ? customList : getAllServices()
-  return list.find(s => s.name.toLowerCase() === name.toLowerCase() || s.id === name)
+  return list.find(s => s.name.toLowerCase() === name.toLowerCase() || s.id.toLowerCase() === name.toLowerCase())
 }
 
 export function formatUzbekCurrency(amount: number | null | undefined): string {

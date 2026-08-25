@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import {
   Plus, Search, RefreshCw, Phone, Calendar, Paperclip, Loader2,
   Clock, CheckCircle2, DollarSign, TrendingUp, Sparkles, User, Briefcase,
-  Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle
+  Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle, Plane, Smartphone,
+  Radio, Ticket, Globe, Compass
 } from 'lucide-react'
 import { useClients, useCreateClient, useDeleteClient, useClearAllClients } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
@@ -21,11 +22,12 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { format, isToday } from 'date-fns'
 import toast from 'react-hot-toast'
-import type { Client, ClientStatus } from '../../types'
+import type { Client, ClientStatus, FlightDetails, SimDetails } from '../../types'
 import { collection, onSnapshot, addDoc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { buildStoragePath } from '../../lib/storage'
-import { SERVICES_LIST, formatUzbekCurrency, ServiceDefinition } from '../../lib/services'
+import { SERVICES_LIST, formatUzbekCurrency, ServiceDefinition, findServiceByName } from '../../lib/services'
+import { FlightDatePicker } from '../../components/ui/FlightDatePicker'
 import clsx from 'clsx'
 
 const clientSchema = z.object({
@@ -69,10 +71,26 @@ export default function ClientsPage() {
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
   const [uploading, setUploading] = useState(false)
 
+  // Flight specific details state
+  const [flightDetails, setFlightDetails] = useState<FlightDetails>({
+    iata_route: '',
+    flight_date: '',
+    airline: '',
+    flight_number: '',
+    pnr: '',
+    ticket_number: '',
+  })
+
+  // SIM card specific details state
+  const [simDetails, setSimDetails] = useState<SimDetails>({
+    operator: '',
+    phone_number: '',
+  })
+
   // Custom service creation modal state
   const [addServiceOpen, setAddServiceOpen] = useState(false)
   const [newServiceName, setNewServiceName] = useState('')
-  const [newServiceCategory, setNewServiceCategory] = useState('Arizalar')
+  const [newServiceCategory, setNewServiceCategory] = useState('Davlat xizmatlari')
   const [newServiceKirim, setNewServiceKirim] = useState<number | string>('')
   const [newServiceChiqim, setNewServiceChiqim] = useState<number | string>('')
   const [creatingService, setCreatingService] = useState(false)
@@ -121,12 +139,24 @@ export default function ClientsPage() {
   const currentPrice = form.watch('service_price') || 0
   const currentProfit = currentPrice - currentCost
 
+  const currentServiceObj = dynamicServices.find(s => s.name.toLowerCase() === selectedServiceName?.toLowerCase()) || findServiceByName(selectedServiceName, dynamicServices)
+  const isFlightService = currentServiceObj?.serviceKind === 'flight' || selectedServiceName?.toLowerCase().includes('avia') || selectedServiceName?.toLowerCase().includes('chipta')
+  const isSimService = currentServiceObj?.serviceKind === 'sim' || selectedServiceName?.toLowerCase().includes('sim')
+  const isGovService = currentServiceObj?.isGov ?? (!isFlightService && !isSimService && currentCost > 0)
+
   const handleServiceChange = (serviceName: string) => {
-    const found = dynamicServices.find((s) => s.name === serviceName)
+    const found = dynamicServices.find((s) => s.name === serviceName) || findServiceByName(serviceName, dynamicServices)
     if (found) {
       form.setValue('service_type', found.name)
-      form.setValue('service_cost', found.chiqim)
-      form.setValue('service_price', found.kirim)
+      if (found.isGov) {
+        form.setValue('service_cost', found.chiqim)
+        form.setValue('service_price', found.kirim)
+      } else {
+        if (form.getValues('service_price') === 0) {
+          form.setValue('service_cost', found.chiqim || 0)
+          form.setValue('service_price', found.kirim || 0)
+        }
+      }
     } else {
       form.setValue('service_type', serviceName)
     }
@@ -152,9 +182,11 @@ export default function ClientsPage() {
     try {
       const created = await createServiceMutation.mutateAsync({
         name: newServiceName.trim(),
-        category: newServiceCategory.trim() || 'Boshqa xizmatlar',
+        category: newServiceCategory.trim() || 'Davlat xizmatlari',
         kirim: price,
         chiqim: cost,
+        isGov: true,
+        serviceKind: 'standard',
       })
 
       // Immediately select the newly created service in the client form
@@ -164,7 +196,7 @@ export default function ClientsPage() {
 
       // Reset modal inputs & close
       setNewServiceName('')
-      setNewServiceCategory('Arizalar')
+      setNewServiceCategory('Davlat xizmatlari')
       setNewServiceKirim('')
       setNewServiceChiqim('')
       setAddServiceOpen(false)
@@ -250,9 +282,9 @@ export default function ClientsPage() {
         last_name: data.last_name || '',
         phone: data.phone || null,
         service_type: data.service_type,
-        service_cost: data.service_cost,
-        service_price: data.service_price,
-        amount: data.service_price,
+        service_cost: Number(data.service_cost) || 0,
+        service_price: Number(data.service_price) || 0,
+        amount: Number(data.service_price) || 0,
         status: data.status || 'pending',
         payment_status: 'pending',
         assigned_to: assignedManagerId,
@@ -285,6 +317,8 @@ export default function ClientsPage() {
           updated_at: new Date().toISOString(),
         } : undefined),
         notes: data.notes || null,
+        flight_details: isFlightService ? flightDetails : null,
+        sim_details: isSimService ? simDetails : null,
       })
 
       await uploadFiles(result.id)
@@ -295,7 +329,7 @@ export default function ClientsPage() {
           action: 'create',
           entity_type: 'client',
           entity_id: result.id,
-          description: `Yangi ariza: ${data.first_name} ${data.last_name} (${data.service_type})`,
+          description: `Yangi ariza: ${data.first_name} ${data.last_name} (${data.service_type}${isFlightService && flightDetails.iata_route ? ` - ${flightDetails.iata_route}` : ''})`,
           created_at: new Date().toISOString(),
         })
       } catch (e) {}
@@ -304,6 +338,19 @@ export default function ClientsPage() {
       qc.invalidateQueries({ queryKey: ['clients'] })
       qc.invalidateQueries({ queryKey: ['cashier-clients'] })
       setAddOpen(false)
+
+      setFlightDetails({
+        iata_route: '',
+        flight_date: '',
+        airline: '',
+        flight_number: '',
+        pnr: '',
+        ticket_number: '',
+      })
+      setSimDetails({
+        operator: '',
+        phone_number: '',
+      })
       
       const defaultSrv = dynamicServices[0] || SERVICES_LIST[0]
       form.reset({
@@ -464,7 +511,7 @@ export default function ClientsPage() {
                 <tr className="border-b border-neutral-100 bg-neutral-50/60 text-xs text-neutral-500">
                   <th className="table-header text-left">Mijoz (F.I.O)</th>
                   <th className="table-header text-left">Telefon</th>
-                  <th className="table-header text-left">Xizmat turi</th>
+                  <th className="table-header text-left">Xizmat & Detallar</th>
                   <th className="table-header text-right">Kirim (To'lov)</th>
                   <th className="table-header text-right">Chiqim</th>
                   <th className="table-header text-center">Status</th>
@@ -478,6 +525,8 @@ export default function ClientsPage() {
                   const isPending = client.status === 'pending' || client.payment_status === 'pending'
                   const price = Number(client.service_price || client.amount || 0)
                   const cost = Number(client.service_cost || 0)
+                  const isFlight = client.service_type?.toLowerCase().includes('avia') || !!client.flight_details
+                  const isSim = client.service_type?.toLowerCase().includes('sim') || !!client.sim_details
 
                   return (
                     <tr
@@ -491,8 +540,11 @@ export default function ClientsPage() {
                       {/* Mijoz */}
                       <td className="table-cell">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center font-bold text-xs flex-shrink-0">
-                            {client.first_name.charAt(0).toUpperCase()}
+                          <div className={clsx(
+                            "w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs flex-shrink-0",
+                            isFlight ? "bg-sky-100 text-sky-700" : isSim ? "bg-purple-100 text-purple-700" : "bg-primary-100 text-primary-700"
+                          )}>
+                            {isFlight ? <Plane size={14} /> : isSim ? <Smartphone size={14} /> : client.first_name.charAt(0).toUpperCase()}
                           </div>
                           <div>
                             <p className="font-bold text-neutral-900 text-sm">
@@ -514,11 +566,54 @@ export default function ClientsPage() {
                         )}
                       </td>
 
-                      {/* Xizmat turi */}
-                      <td className="table-cell max-w-[260px]">
+                      {/* Xizmat turi & Avia/SIM badges */}
+                      <td className="table-cell max-w-[280px]">
                         <p className="text-xs font-semibold text-neutral-800 line-clamp-1">
                           {client.service_type || 'Xizmat'}
                         </p>
+
+                        {/* Avia bilet maxsus reys/IATA nishoni */}
+                        {(client.flight_details?.iata_route || client.flight_details?.flight_date) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {client.flight_details.iata_route && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                                <Plane size={11} className="text-sky-600" />
+                                {client.flight_details.iata_route}
+                              </span>
+                            )}
+                            {client.flight_details.flight_date && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
+                                <Calendar size={10} className="text-sky-500" />
+                                {client.flight_details.flight_date}
+                              </span>
+                            )}
+                            {client.flight_details.airline && (
+                              <span className="text-[10px] text-neutral-600 bg-neutral-100 px-1.5 py-0.5 rounded">
+                                {client.flight_details.airline}
+                              </span>
+                            )}
+                            {client.flight_details.pnr && (
+                              <span className="text-[10px] font-mono font-bold bg-neutral-100 text-neutral-600 px-1.5 py-0.5 rounded">
+                                PNR: {client.flight_details.pnr}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {/* SIM karta operator nishoni */}
+                        {client.sim_details?.operator && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                              <Smartphone size={11} className="text-purple-600" />
+                              {client.sim_details.operator}
+                            </span>
+                            {client.sim_details.phone_number && (
+                              <span className="text-[10px] font-mono text-neutral-600 bg-neutral-100 px-1.5 py-0.5 rounded">
+                                {client.sim_details.phone_number}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       {/* Kirim */}
@@ -656,11 +751,11 @@ export default function ClientsPage() {
                 className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 hover:text-primary-700 bg-primary-50 hover:bg-primary-100 px-2.5 py-1 rounded-lg transition-colors border border-primary-200"
               >
                 <Plus size={13} />
-                <span>Xizmat turi qo'shish</span>
+                <span>Davlat xizmati qo'shish</span>
               </button>
             </div>
 
-            {/* Service dropdown: only service names are shown */}
+            {/* Service dropdown */}
             <select
               className="input text-sm font-medium bg-white"
               value={selectedServiceName}
@@ -668,31 +763,186 @@ export default function ClientsPage() {
             >
               {dynamicServices.map((srv) => (
                 <option key={srv.id} value={srv.name}>
-                  {srv.name}
+                  {srv.name} {srv.isGov ? '(Davlat to\'lovi)' : srv.serviceKind === 'flight' ? '✈️ (Avia bilet)' : srv.serviceKind === 'sim' ? '📱 (Sim karta)' : ''}
                 </option>
               ))}
             </select>
           </div>
 
-          {/* Financials Overview */}
-          <div className="grid grid-cols-3 gap-2 p-3.5 bg-emerald-50/70 rounded-xl border border-emerald-200 text-center">
-            <div>
-              <span className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider">Mijoz to'lovi (Kirim)</span>
-              <p className="text-lg font-black text-emerald-700 mt-0.5">
-                {formatUzbekCurrency(currentPrice)}
+          {/* DEDICATED AVIA BILET FORM PANEL */}
+          {isFlightService && (
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-sky-50 via-indigo-50/40 to-blue-50/50 border border-sky-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-sky-900 font-bold text-sm">
+                  <div className="w-7 h-7 rounded-lg bg-sky-500 text-white flex items-center justify-center shadow-xs">
+                    <Plane size={15} />
+                  </div>
+                  <span>Aviachipta & IATA Ma'lumotlari</span>
+                </div>
+                <span className="text-[11px] font-bold text-sky-700 bg-sky-100 px-2 py-0.5 rounded">
+                  Erkin narx / Reys
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="text-xs font-bold text-sky-900 flex items-center gap-1 mb-1">
+                    <Compass size={12} className="text-sky-600" />
+                    IATA Yo'nalish kodi *
+                  </label>
+                  <input
+                    type="text"
+                    className="input text-xs uppercase font-mono font-bold bg-white"
+                    placeholder="Masalan: TAS - DXB, TAS - IST, SKD - JED"
+                    value={flightDetails.iata_route}
+                    onChange={(e) => setFlightDetails(d => ({ ...d, iata_route: e.target.value.toUpperCase() }))}
+                  />
+                  <p className="text-[10px] text-sky-700 mt-1">Shahar / Aeroport IATA kodlari (TAS, DXB, IST, JED, MOW)</p>
+                </div>
+
+                <div>
+                  <FlightDatePicker
+                    value={flightDetails.flight_date || ''}
+                    onChange={(dateStr) => setFlightDetails(d => ({ ...d, flight_date: dateStr }))}
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-sky-900 flex items-center gap-1 mb-1">
+                    <Globe size={12} className="text-sky-600" />
+                    Aviakompaniya / Reys
+                  </label>
+                  <input
+                    type="text"
+                    className="input text-xs bg-white"
+                    placeholder="Masalan: Uzbekistan Airways (HY-101) / Flydubai"
+                    value={flightDetails.airline}
+                    onChange={(e) => setFlightDetails(d => ({ ...d, airline: e.target.value }))}
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-sky-900 flex items-center gap-1 mb-1">
+                    <Ticket size={12} className="text-sky-600" />
+                    PNR / Bron kodi (Ticket №)
+                  </label>
+                  <input
+                    type="text"
+                    className="input text-xs uppercase font-mono font-bold bg-white"
+                    placeholder="Masalan: 6X7Y8Z"
+                    value={flightDetails.pnr}
+                    onChange={(e) => setFlightDetails(d => ({ ...d, pnr: e.target.value.toUpperCase() }))}
+                  />
+                </div>
+              </div>
+
+              <p className="text-[11px] text-sky-800 italic bg-sky-100/60 p-2 rounded-lg">
+                ✈️ Eslatma: Avia bilet narxi ushbu buyurtmaga biriktiriladi va tizim katalogida qotirib saqlanib qolinmaydi.
               </p>
             </div>
-            <div>
-              <span className="text-[10px] text-neutral-600 font-bold uppercase tracking-wider">Tannarx (Chiqim)</span>
-              <p className="text-sm font-bold text-neutral-700 mt-1">
-                {formatUzbekCurrency(currentCost)}
+          )}
+
+          {/* DEDICATED SIM KARTA FORM PANEL */}
+          {isSimService && (
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-purple-50 via-fuchsia-50/40 to-pink-50/40 border border-purple-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-purple-900 font-bold text-sm">
+                  <div className="w-7 h-7 rounded-lg bg-purple-500 text-white flex items-center justify-center shadow-xs">
+                    <Smartphone size={15} />
+                  </div>
+                  <span>SIM Karta Ma'lumotlari</span>
+                </div>
+                <span className="text-[11px] font-bold text-purple-700 bg-purple-100 px-2 py-0.5 rounded">
+                  Erkin narx
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="text-xs font-bold text-purple-900 flex items-center gap-1 mb-1">
+                    <Radio size={12} className="text-purple-600" />
+                    Operator nomi
+                  </label>
+                  <input
+                    type="text"
+                    className="input text-xs bg-white font-medium"
+                    placeholder="Masalan: STC, Mobily, Zain, Ucell"
+                    value={simDetails.operator}
+                    onChange={(e) => setSimDetails(d => ({ ...d, operator: e.target.value }))}
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-purple-900 flex items-center gap-1 mb-1">
+                    <Phone size={12} className="text-purple-600" />
+                    SIM / Telefon raqami
+                  </label>
+                  <input
+                    type="text"
+                    className="input text-xs bg-white font-mono"
+                    placeholder="Masalan: +966 50 123 4567"
+                    value={simDetails.phone_number}
+                    onChange={(e) => setSimDetails(d => ({ ...d, phone_number: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <p className="text-[11px] text-purple-800 italic bg-purple-100/60 p-2 rounded-lg">
+                📱 Eslatma: SIM karta narxi erkin kiritiladi va tizim katalogida qotib qolmaydi.
               </p>
             </div>
-            <div>
-              <span className="text-[10px] text-teal-800 font-bold uppercase tracking-wider">Sof Foyda</span>
-              <p className="text-base font-black text-teal-700 mt-0.5">
+          )}
+
+          {/* FINANCIALS & LIVE PROFIT CALCULATION */}
+          <div className="p-4 bg-emerald-50/70 rounded-2xl border border-emerald-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-emerald-950 uppercase tracking-wider">
+                Moliyaviy Hisob-Kitob & Sof Foyda
+              </span>
+              {isGovService ? (
+                <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded">
+                  🏛️ Davlat to'lovi (Qat'iy stavka)
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">
+                  Erkin / Dinamik narx
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-bold text-emerald-900 block mb-1">
+                  Mijoz to'lovi (Kirim) *
+                </label>
+                <input
+                  type="number"
+                  className="input font-bold text-emerald-700 bg-white"
+                  placeholder="0"
+                  {...form.register('service_price', { valueAsNumber: true })}
+                />
+                <p className="text-[10px] text-emerald-800 mt-1">Mijozdan olinadigan jami to'lov</p>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-neutral-800 block mb-1">
+                  Tannarx (Chiqim)
+                </label>
+                <input
+                  type="number"
+                  className="input font-semibold text-neutral-700 bg-white"
+                  placeholder="0"
+                  {...form.register('service_cost', { valueAsNumber: true })}
+                />
+                <p className="text-[10px] text-neutral-600 mt-1">Avia/xizmat tannarxi yoki davlat boji</p>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-emerald-200 flex items-center justify-between bg-emerald-100/60 p-3 rounded-xl">
+              <span className="text-xs font-bold text-emerald-950">Sof Foyda (Daromad):</span>
+              <span className="text-base font-black text-emerald-700">
                 +{formatUzbekCurrency(currentProfit)}
-              </p>
+              </span>
             </div>
           </div>
 

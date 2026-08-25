@@ -21,6 +21,21 @@ export interface Profile {
   updated_at: string
 }
 
+export interface FlightDetails {
+  iata_route?: string // Masalan: "TAS - DXB", "TAS - IST", "SKD - JED"
+  flight_date?: string // Masalan: "2026-09-15"
+  airline?: string // Masalan: "Uzbekistan Airways", "Flydubai", "Turkish Airlines"
+  flight_number?: string // Masalan: "HY-101", "FZ-762"
+  pnr?: string // Masalan: "ABC123" (Bron kodi)
+  ticket_number?: string // Masalan: "250-1234567890"
+  passenger_count?: number
+}
+
+export interface SimDetails {
+  operator?: string // Masalan: "STC", "Mobily", "Zain", "Ucell"
+  phone_number?: string // Masalan: "+966 50 123 4567"
+}
+
 export interface Client {
   id: string
   first_name: string
@@ -50,6 +65,8 @@ export interface Client {
   assigned_profile?: Profile
   creator_profile?: Profile
   cashier_profile?: Profile
+  flight_details?: FlightDetails | null
+  sim_details?: SimDetails | null
 }
 
 export interface ClientNote {

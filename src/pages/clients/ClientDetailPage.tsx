@@ -4,7 +4,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   ArrowLeft, Edit2, Trash2, Phone, Mail, Building2, Clock, Calendar,
   User, Tag, Save, X, Loader2, Plus, Paperclip, Download, ExternalLink,
-  CreditCard, DollarSign, MessageSquare, Printer
+  CreditCard, DollarSign, MessageSquare, Printer, Plane, Smartphone, Ticket, Globe, Compass
 } from 'lucide-react'
 import {
   useClient, useUpdateClient, useDeleteClient,
@@ -503,6 +503,68 @@ export default function ClientDetailPage() {
                       <div className="sm:col-span-2">
                         <p className="text-xs text-neutral-400 mb-1">Izohlar</p>
                         <p className="text-sm text-neutral-700 bg-neutral-50 rounded-lg p-3">{client.notes}</p>
+                      </div>
+                    )}
+
+                    {/* Aviachipta ma'lumotlari kartasi */}
+                    {client.flight_details && (client.flight_details.iata_route || client.flight_details.flight_date || client.flight_details.pnr) && (
+                      <div className="sm:col-span-2 p-4 rounded-xl bg-sky-50/70 border border-sky-200 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2 text-sky-900 font-bold text-xs">
+                            <div className="w-6 h-6 rounded-lg bg-sky-500 text-white flex items-center justify-center">
+                              <Plane size={13} />
+                            </div>
+                            <span>Aviachipta & Reys Ma'lumotlari</span>
+                          </div>
+                          <span className="text-[10px] font-bold text-sky-700 bg-sky-100 px-2 py-0.5 rounded">
+                            Avia xizmati
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
+                          <div>
+                            <span className="text-[10px] text-sky-700 block">IATA Yo'nalish</span>
+                            <strong className="text-sky-950 font-mono text-sm">{client.flight_details.iata_route || '-'}</strong>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-sky-700 block">Uchish sanasi</span>
+                            <strong className="text-sky-950">{client.flight_details.flight_date || '-'}</strong>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-sky-700 block">Aviakompaniya</span>
+                            <strong className="text-sky-950">{client.flight_details.airline || '-'}</strong>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-sky-700 block">PNR / Bron</span>
+                            <strong className="text-sky-950 font-mono">{client.flight_details.pnr || '-'}</strong>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* SIM Karta ma'lumotlari kartasi */}
+                    {client.sim_details && (client.sim_details.operator || client.sim_details.phone_number) && (
+                      <div className="sm:col-span-2 p-4 rounded-xl bg-purple-50/70 border border-purple-200 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2 text-purple-900 font-bold text-xs">
+                            <div className="w-6 h-6 rounded-lg bg-purple-500 text-white flex items-center justify-center">
+                              <Smartphone size={13} />
+                            </div>
+                            <span>SIM Karta Ma'lumotlari</span>
+                          </div>
+                          <span className="text-[10px] font-bold text-purple-700 bg-purple-100 px-2 py-0.5 rounded">
+                            Sim karta
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-xs">
+                          <div>
+                            <span className="text-[10px] text-purple-700 block">Operator</span>
+                            <strong className="text-purple-950">{client.sim_details.operator || '-'}</strong>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-purple-700 block">SIM / Telefon raqami</span>
+                            <strong className="text-purple-950 font-mono">{client.sim_details.phone_number || '-'}</strong>
+                          </div>
+                        </div>
                       </div>
                     )}
                   </>

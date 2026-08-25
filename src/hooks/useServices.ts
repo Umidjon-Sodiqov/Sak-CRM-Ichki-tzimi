@@ -6,6 +6,8 @@ import {
   ServiceDefinition,
   getCustomServicesFromStorage,
   saveCustomServiceToStorage,
+  deleteServiceFromStorage,
+  getDeletedServiceIds,
   CUSTOM_SERVICES_KEY,
 } from '../lib/services'
 import toast from 'react-hot-toast'
@@ -14,6 +16,7 @@ export function useServices() {
   return useQuery({
     queryKey: ['services'],
     queryFn: async () => {
+      const deletedIds = new Set(getDeletedServiceIds().map((k) => k.toLowerCase()))
       try {
         const snap = await getDocs(collection(db, 'services'))
         const firestoreServices: ServiceDefinition[] = snap.docs.map((d) => ({
@@ -27,16 +30,26 @@ export function useServices() {
         // Merge into map
         const serviceMap = new Map<string, ServiceDefinition>()
 
-        // 1. Built-in defaults
-        SERVICES_LIST.forEach((s) => serviceMap.set(s.name.toLowerCase(), s))
+        // 1. Built-in defaults (if not deleted)
+        SERVICES_LIST.forEach((s) => {
+          if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(s.name.toLowerCase())) {
+            serviceMap.set(s.name.toLowerCase(), s)
+          }
+        })
 
-        // 2. Local custom
-        localCustom.forEach((s) => serviceMap.set(s.name.toLowerCase(), s))
+        // 2. Local custom (if not deleted)
+        localCustom.forEach((s) => {
+          if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(s.name.toLowerCase())) {
+            serviceMap.set(s.name.toLowerCase(), s)
+          }
+        })
 
         // 3. Firestore services (server authoritative)
         firestoreServices.forEach((s) => {
-          serviceMap.set(s.name.toLowerCase(), s)
-          saveCustomServiceToStorage(s)
+          if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(s.name.toLowerCase())) {
+            serviceMap.set(s.name.toLowerCase(), s)
+            saveCustomServiceToStorage(s)
+          }
         })
 
         return Array.from(serviceMap.values())
@@ -44,8 +57,16 @@ export function useServices() {
         console.warn('Could not load services from Firestore, loading local list:', err)
         const localCustom = getCustomServicesFromStorage()
         const serviceMap = new Map<string, ServiceDefinition>()
-        SERVICES_LIST.forEach((s) => serviceMap.set(s.name.toLowerCase(), s))
-        localCustom.forEach((s) => serviceMap.set(s.name.toLowerCase(), s))
+        SERVICES_LIST.forEach((s) => {
+          if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(s.name.toLowerCase())) {
+            serviceMap.set(s.name.toLowerCase(), s)
+          }
+        })
+        localCustom.forEach((s) => {
+          if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(s.name.toLowerCase())) {
+            serviceMap.set(s.name.toLowerCase(), s)
+          }
+        })
         return Array.from(serviceMap.values())
       }
     },
@@ -66,6 +87,9 @@ export function useCreateService() {
         chiqim: Number(data.chiqim) || 0,
         description: data.description?.trim() || '',
         isCustom: true,
+        isDynamic: data.isDynamic ?? false,
+        isGov: data.isGov ?? false,
+        serviceKind: data.serviceKind || 'standard',
         created_at: new Date().toISOString(),
       }
 
@@ -87,6 +111,38 @@ export function useCreateService() {
     },
     onError: (err: any) => {
       toast.error(err.message || 'Xizmat turini saqlashda xatolik yuz berdi')
+    },
+  })
+}
+
+export function useDeleteService() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (target: ServiceDefinition | string) => {
+      const id = typeof target === 'string' ? target : target.id
+      const name = typeof target === 'string' ? target : target.name
+
+      // 1. Delete from local storage / register in deleted list
+      deleteServiceFromStorage(id)
+      if (name) {
+        deleteServiceFromStorage(name)
+      }
+
+      // 2. Try deleting from Firestore if exists
+      try {
+        await deleteDoc(doc(db, 'services', id))
+      } catch (err) {
+        console.warn('Could not delete service doc from Firestore (might be built-in):', err)
+      }
+
+      return typeof target === 'string' ? { id, name } : target
+    },
+    onSuccess: (deleted) => {
+      qc.invalidateQueries({ queryKey: ['services'] })
+      toast.success(`"${deleted.name || 'Xizmat'}" muvaffaqiyatli o'chirildi`)
+    },
+    onError: (err: any) => {
+      toast.error(err.message || 'Xizmatni o\'chirishda xatolik yuz berdi')
     },
   })
 }
