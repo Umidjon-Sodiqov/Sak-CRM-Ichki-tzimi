@@ -3,9 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import {
   Plus, Search, RefreshCw, Phone, Calendar, Paperclip, Loader2,
   Clock, CheckCircle2, DollarSign, TrendingUp, Sparkles, User, Briefcase,
-  Layers, Lock, ShieldCheck, Tag
+  Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle
 } from 'lucide-react'
-import { useClients, useCreateClient, useDeleteClient } from '../../hooks/useClients'
+import { useClients, useCreateClient, useDeleteClient, useClearAllClients } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
 import { useServices, useCreateService } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
@@ -65,6 +65,7 @@ export default function ClientsPage() {
   const [statusFilter, setStatusFilter] = useState('all')
   const [addOpen, setAddOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Client | null>(null)
+  const [clearAllOpen, setClearAllOpen] = useState(false)
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
   const [uploading, setUploading] = useState(false)
 
@@ -85,6 +86,7 @@ export default function ClientsPage() {
   const createServiceMutation = useCreateService()
   const createClient = useCreateClient()
   const deleteClient = useDeleteClient()
+  const clearAllClients = useClearAllClients()
 
   const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
   const isAdmin = profile?.role === 'admin' || profile?.role === 'super_admin'
@@ -239,6 +241,9 @@ export default function ClientsPage() {
     try {
       // Non-admins must strictly assign to themselves
       const assignedManagerId = isAdmin ? (data.assigned_to || userId) : userId
+      const assignedProfile = profiles?.find((p) => p.id === assignedManagerId) || profile
+      const managerFullName = assignedProfile?.full_name || profile?.full_name || user?.displayName || 'Menejer'
+      const managerPhone = assignedProfile?.phone || profile?.phone || null
 
       const result = await createClient.mutateAsync({
         first_name: data.first_name,
@@ -252,6 +257,33 @@ export default function ClientsPage() {
         payment_status: 'pending',
         assigned_to: assignedManagerId,
         created_by: userId,
+        manager_name: managerFullName,
+        manager_phone: managerPhone,
+        creator_name: profile?.full_name || user?.displayName || managerFullName,
+        creator_profile: (profile ? {
+          id: profile.id,
+          full_name: profile.full_name,
+          role: profile.role,
+          phone: profile.phone || null,
+          email: profile.email || null,
+          is_active: profile.is_active !== false,
+          language: profile.language || 'uz',
+          avatar_url: profile.avatar_url || null,
+          created_at: profile.created_at || new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        } : undefined),
+        assigned_profile: (assignedProfile ? {
+          id: assignedProfile.id,
+          full_name: assignedProfile.full_name,
+          role: assignedProfile.role,
+          phone: assignedProfile.phone || null,
+          email: assignedProfile.email || null,
+          is_active: assignedProfile.is_active !== false,
+          language: assignedProfile.language || 'uz',
+          avatar_url: assignedProfile.avatar_url || null,
+          created_at: assignedProfile.created_at || new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        } : undefined),
         notes: data.notes || null,
       })
 
@@ -314,18 +346,31 @@ export default function ClientsPage() {
             Xizmat turlari bo'yicha arizalarni qabul qilish va kassir orqali to'lovni tasdiqlash
           </p>
         </div>
-        <button
-          className="btn-primary flex items-center gap-2 shadow-sm hover:shadow"
-          onClick={() => {
-            const defaultSrv = dynamicServices[0] || SERVICES_LIST[0]
-            handleServiceChange(defaultSrv.name)
-            if (userId) form.setValue('assigned_to', userId)
-            setAddOpen(true)
-          }}
-        >
-          <Plus size={18} />
-          <span>Yangi ariza qo'shish</span>
-        </button>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {isAdmin && (
+            <button
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 flex items-center gap-1.5 transition-all shadow-sm"
+              onClick={() => setClearAllOpen(true)}
+              title="Bazadagi barcha mijozlarni o'chirish va 0 ga tenglashtirish"
+            >
+              <Trash2 size={15} className="text-rose-600" />
+              <span>Bazani 0 ga tenglashtirish</span>
+            </button>
+          )}
+
+          <button
+            className="btn-primary flex items-center gap-2 shadow-sm hover:shadow"
+            onClick={() => {
+              const defaultSrv = dynamicServices[0] || SERVICES_LIST[0]
+              handleServiceChange(defaultSrv.name)
+              if (userId) form.setValue('assigned_to', userId)
+              setAddOpen(true)
+            }}
+          >
+            <Plus size={18} />
+            <span>Yangi ariza qo'shish</span>
+          </button>
+        </div>
       </div>
 
       {/* Live Manager Banner */}
@@ -506,8 +551,8 @@ export default function ClientsPage() {
                       </td>
 
                       {/* Mas'ul hodim */}
-                      <td className="table-cell text-xs text-neutral-600">
-                        {client.creator_profile?.full_name || client.assigned_profile?.full_name || 'Menejer'}
+                      <td className="table-cell text-xs font-medium text-neutral-800">
+                        {client.manager_name || client.creator_name || client.creator_profile?.full_name || client.assigned_profile?.full_name || profiles?.find(p => p.id === client.assigned_to || p.id === client.created_by)?.full_name || 'Menejer'}
                       </td>
 
                       {/* Vaqt */}
@@ -878,6 +923,21 @@ export default function ClientsPage() {
         onConfirm={onDelete}
         loading={deleteClient.isPending}
         message={`"${deleteTarget?.first_name} ${deleteTarget?.last_name || ''}" arizasini o'chirmoqchimisiz?`}
+      />
+
+      {/* Clear all clients confirm dialog */}
+      <ConfirmDialog
+        open={clearAllOpen}
+        onClose={() => setClearAllOpen(false)}
+        onConfirm={async () => {
+          await clearAllClients.mutateAsync()
+          setClearAllOpen(false)
+        }}
+        loading={clearAllClients.isPending}
+        title="Barcha mijozlarni o'chirish (0 ga tenglashtirish)"
+        message="Haqiqatan ham bazadagi BARCHA mijozlar, kutilayotgan va bajarilgan arizalar ro'yxatini butunlay tozalab, 0 ga tenglashtirmoqchimisiz? Bu amal barcha xodimlar va kassa ekranlarida aks etadi."
+        confirmLabel="Ha, barchasini 0 ga tenglashtir"
+        variant="danger"
       />
     </div>
   )

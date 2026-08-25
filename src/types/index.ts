@@ -44,6 +44,9 @@ export interface Client {
   deleted_at: string | null
   created_at: string
   updated_at: string
+  creator_name?: string | null
+  manager_name?: string | null
+  manager_phone?: string | null
   assigned_profile?: Profile
   creator_profile?: Profile
   cashier_profile?: Profile

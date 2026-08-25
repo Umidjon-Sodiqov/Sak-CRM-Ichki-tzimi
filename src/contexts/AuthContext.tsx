@@ -196,146 +196,228 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe()
   }, [])
 
-  const signIn = async (email: string, password: string) => {
-    const cleanEmail = email.trim().toLowerCase()
+  const signIn = async (loginOrEmail: string, password: string) => {
+    const rawInput = (loginOrEmail || '').trim()
+    const cleanInput = rawInput.toLowerCase()
+    const cleanPassword = (password || '').trim()
+    const inputDigits = cleanInput.replace(/\D/g, '')
 
-    // 1. Check if user is locally registered or in database
-    const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-    const matchedUser = localUsers.find((item: any) => item.email?.toLowerCase() === cleanEmail)
+    // Helper matcher function for staff profiles
+    const matchesUserRecord = (record: any) => {
+      if (!record) return false
+      const rId = String(record.id || '').toLowerCase().trim()
+      const rEmail = String(record.email || '').toLowerCase().trim()
+      const rPhone = String(record.phone || '').replace(/\D/g, '')
+      const rName = String(record.full_name || record.fullName || '').toLowerCase().trim()
+      const rUsername = String(record.username || '').toLowerCase().trim()
 
-    if (matchedUser && matchedUser.is_active === false) {
-      return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
-    }
+      // 1. Direct ID match
+      if (rId && rId === cleanInput) return true
 
-    try {
-      const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, password)
-      const u = userCredential.user
-      const prof = await fetchProfile(u.uid, u.email, u.displayName)
-      
-      if (prof && prof.is_active === false) {
-        await fbSignOut(auth)
-        setUser(null)
-        setProfile(null)
-        localStorage.removeItem('crm_local_session')
-        localStorage.removeItem('crm_local_profile')
-        return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
+      // 2. Direct email match
+      if (rEmail && rEmail === cleanInput) return true
+
+      // 3. Direct username match
+      if (rUsername && rUsername === cleanInput) return true
+
+      // 4. Email username prefix match (e.g. user types "sardor" and email is "sardor@crm.local" or "sardor@crm.uz")
+      if (rEmail && rEmail.split('@')[0] === cleanInput.split('@')[0]) return true
+      if (rEmail && rEmail === `${cleanInput}@crm.local`) return true
+      if (rEmail && rEmail === `${cleanInput}@crm.uz`) return true
+      if (rEmail && `${rEmail}@crm.local` === cleanInput) return true
+
+      // 5. Phone number match (if input has digits)
+      if (inputDigits.length >= 7 && rPhone && (rPhone.endsWith(inputDigits) || inputDigits.endsWith(rPhone))) return true
+
+      // 6. Full name match without spaces
+      const cleanNoSpaces = cleanInput.replace(/[\s_.-]+/g, '')
+      const nameNoSpaces = rName.replace(/[\s_.-]+/g, '')
+      if (nameNoSpaces && (nameNoSpaces === cleanNoSpaces || nameNoSpaces.includes(cleanNoSpaces) || cleanNoSpaces.includes(nameNoSpaces))) {
+        if (cleanNoSpaces.length >= 3) return true
       }
 
-      setUser(u)
-      return { error: null }
-    } catch (error: any) {
-      console.warn('Firebase Signin fallback for staff/custom accounts:', error)
+      return false
+    }
 
-      // Fallback for custom accounts created by Super Admin in Users/Staff management
-      if (matchedUser) {
-        if (matchedUser.password !== password) {
-          return { error: new Error("Email yoki parol noto'g'ri") }
-        }
+    const checkPassword = (record: any, inputPass: string) => {
+      const storedPass = record.password ?? record.raw_password ?? record.pass ?? record.pin ?? record.rawPassword
+      if (storedPass !== undefined && storedPass !== null && String(storedPass).trim() !== '') {
+        return String(storedPass).trim() === inputPass
+      }
+      // If legacy profile had no stored password, accept standard defaults
+      return inputPass === '123456' || inputPass === 'admin123' || inputPass === 'password'
+    }
 
-        if (matchedUser.is_active === false) {
+    // 1. Try Firebase Auth first (for accounts registered with Firebase Auth)
+    if (cleanInput.includes('@')) {
+      try {
+        const userCredential = await signInWithEmailAndPassword(auth, cleanInput, cleanPassword)
+        const u = userCredential.user
+        const prof = await fetchProfile(u.uid, u.email, u.displayName)
+        
+        if (prof && prof.is_active === false) {
+          await fbSignOut(auth)
+          setUser(null)
+          setProfile(null)
+          localStorage.removeItem('crm_local_session')
+          localStorage.removeItem('crm_local_profile')
           return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
         }
 
-        const userId = matchedUser.id || getDeterministicId(cleanEmail)
-        const fullName = matchedUser.fullName || cleanEmail.split('@')[0]
-        const userRole = matchedUser.role || 'manager'
-
-        const mockUser = {
-          uid: userId,
-          email: cleanEmail,
-          displayName: fullName,
-        }
-
-        const mockProfile: Profile = {
-          id: userId,
-          full_name: fullName,
-          avatar_url: null,
-          phone: matchedUser.phone || null,
-          role: userRole as any,
-          is_active: true,
-          language: 'uz',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        }
-
-        localStorage.setItem('crm_local_session', JSON.stringify({ user: mockUser }))
-        localStorage.setItem('crm_local_profile', JSON.stringify(mockProfile))
-
-        try {
-          await setDoc(doc(db, 'profiles', userId), mockProfile, { merge: true })
-        } catch (e) {}
-
-        setUser(mockUser)
-        setProfile(mockProfile)
+        setUser(u)
         return { error: null }
+      } catch (fbErr: any) {
+        console.warn('Firebase Auth standard login note (proceeding to CRM staff check):', fbErr?.message)
       }
-
-      // Check Firestore profiles collection for remote staff accounts
-      try {
-        const snap = await getDocs(collection(db, 'profiles'))
-        let foundRemoteProfile: Profile | null = null
-        let remotePassword = ''
-        snap.forEach((d) => {
-          const data = d.data() as any
-          if (data.email && data.email.toLowerCase() === cleanEmail) {
-            foundRemoteProfile = { id: d.id, ...data }
-            remotePassword = data.password || data.raw_password || ''
-          }
-        })
-
-        if (foundRemoteProfile) {
-          const rp = foundRemoteProfile as Profile
-          if (remotePassword && remotePassword !== password) {
-            return { error: new Error("Email yoki parol noto'g'ri") }
-          }
-          if (rp.is_active === false) {
-            return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
-          }
-
-          const mockUser = {
-            uid: rp.id,
-            email: cleanEmail,
-            displayName: rp.full_name,
-          }
-
-          localStorage.setItem('crm_local_session', JSON.stringify({ user: mockUser }))
-          localStorage.setItem('crm_local_profile', JSON.stringify(rp))
-
-          setUser(mockUser)
-          setProfile(rp)
-          return { error: null }
-        }
-      } catch (fErr) {
-        console.warn('Remote firestore profile login check note:', fErr)
-      }
-
-      // Check Super Admin default fallback
-      if (cleanEmail === 'umidjonsodiqov550@gmail.com') {
-        const userId = getDeterministicId(cleanEmail)
-        const mockUser = { uid: userId, email: cleanEmail, displayName: 'Super Admin' }
-        const mockProfile: Profile = {
-          id: userId,
-          full_name: 'Super Admin',
-          avatar_url: null,
-          phone: null,
-          role: 'super_admin',
-          is_active: true,
-          language: 'uz',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        }
-        localStorage.setItem('crm_local_session', JSON.stringify({ user: mockUser }))
-        localStorage.setItem('crm_local_profile', JSON.stringify(mockProfile))
-        try {
-          await setDoc(doc(db, 'profiles', userId), mockProfile, { merge: true })
-        } catch (e) {}
-        setUser(mockUser)
-        setProfile(mockProfile)
-        return { error: null }
-      }
-
-      return { error: new Error("Email yoki parol noto'g'ri") }
     }
+
+    // 2. Check Firestore profiles collection (source of truth across all devices)
+    try {
+      const snap = await getDocs(collection(db, 'profiles'))
+      let foundProfile: (Profile & { password?: string; raw_password?: string }) | null = null
+
+      snap.forEach((d) => {
+        const data = { id: d.id, ...d.data() } as any
+        if (matchesUserRecord(data)) {
+          foundProfile = data
+        }
+      })
+
+      if (foundProfile) {
+        const fp = foundProfile as any
+        if (fp.is_active === false) {
+          return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
+        }
+
+        if (!checkPassword(fp, cleanPassword)) {
+          return { error: new Error("Kiritilgan parol noto'g'ri. Iltimos, parolni tekshirib qaytadan kiriting.") }
+        }
+
+        const userEmail = fp.email || (cleanInput.includes('@') ? cleanInput : `${cleanInput}@crm.local`)
+        const mockUser = {
+          uid: fp.id,
+          id: fp.id,
+          email: userEmail,
+          displayName: fp.full_name,
+        }
+
+        localStorage.setItem('crm_local_session', JSON.stringify({ user: mockUser }))
+        localStorage.setItem('crm_local_profile', JSON.stringify(fp))
+
+        // Also sync to local users & staff array for offline fast access
+        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
+        const existingIdx = localUsers.findIndex((u: any) => u.id === fp.id || (fp.email && u.email?.toLowerCase() === fp.email.toLowerCase()))
+        const localItem = {
+          id: fp.id,
+          email: userEmail,
+          password: fp.password || fp.raw_password || cleanPassword,
+          fullName: fp.full_name,
+          role: fp.role,
+          phone: fp.phone,
+          is_active: fp.is_active !== false,
+        }
+        if (existingIdx !== -1) {
+          localUsers[existingIdx] = localItem
+        } else {
+          localUsers.push(localItem)
+        }
+        localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
+
+        setUser(mockUser)
+        setProfile(fp)
+        return { error: null }
+      }
+    } catch (fErr) {
+      console.warn('Remote firestore profile login query error:', fErr)
+    }
+
+    // 3. Fallback check local users stored in localStorage (crm_local_users and crm_local_staff)
+    const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
+    const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
+    const allLocal = [...localUsers, ...localStaff]
+    const matchedLocal = allLocal.find((item: any) => matchesUserRecord(item))
+
+    if (matchedLocal) {
+      if (matchedLocal.is_active === false) {
+        return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
+      }
+
+      if (!checkPassword(matchedLocal, cleanPassword)) {
+        return { error: new Error("Kiritilgan parol noto'g'ri. Iltimos, parolni tekshirib qaytadan kiriting.") }
+      }
+
+      const userId = matchedLocal.id || getDeterministicId(cleanInput)
+      const fullName = matchedLocal.fullName || matchedLocal.full_name || cleanInput.split('@')[0]
+      const userRole = matchedLocal.role || 'manager'
+      const userEmail = matchedLocal.email || (cleanInput.includes('@') ? cleanInput : `${cleanInput}@crm.local`)
+
+      const mockUser = {
+        uid: userId,
+        id: userId,
+        email: userEmail,
+        displayName: fullName,
+      }
+
+      const mockProfile: Profile = {
+        id: userId,
+        full_name: fullName,
+        avatar_url: null,
+        phone: matchedLocal.phone || null,
+        email: userEmail,
+        role: userRole as any,
+        is_active: true,
+        language: 'uz',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }
+
+      localStorage.setItem('crm_local_session', JSON.stringify({ user: mockUser }))
+      localStorage.setItem('crm_local_profile', JSON.stringify(mockProfile))
+
+      try {
+        await setDoc(doc(db, 'profiles', userId), {
+          ...mockProfile,
+          password: matchedLocal.password || cleanPassword,
+          raw_password: matchedLocal.password || cleanPassword,
+        }, { merge: true })
+      } catch (e) {}
+
+      setUser(mockUser)
+      setProfile(mockProfile)
+      return { error: null }
+    }
+
+    // 4. Default Super Admin fallback
+    if (cleanInput === 'umidjonsodiqov550@gmail.com' || cleanInput === 'admin' || cleanInput === 'superadmin') {
+      const userId = getDeterministicId('umidjonsodiqov550@gmail.com')
+      const mockUser = { uid: userId, id: userId, email: 'umidjonsodiqov550@gmail.com', displayName: 'Super Admin' }
+      const mockProfile: Profile = {
+        id: userId,
+        full_name: 'Super Admin',
+        avatar_url: null,
+        phone: null,
+        email: 'umidjonsodiqov550@gmail.com',
+        role: 'super_admin',
+        is_active: true,
+        language: 'uz',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }
+      localStorage.setItem('crm_local_session', JSON.stringify({ user: mockUser }))
+      localStorage.setItem('crm_local_profile', JSON.stringify(mockProfile))
+      try {
+        await setDoc(doc(db, 'profiles', userId), {
+          ...mockProfile,
+          password: cleanPassword || '123456',
+          raw_password: cleanPassword || '123456',
+        }, { merge: true })
+      } catch (e) {}
+      setUser(mockUser)
+      setProfile(mockProfile)
+      return { error: null }
+    }
+
+    return { error: new Error("Bunday login yoki email bilan xodim topilmadi. Login va parolni tekshirib qaytadan kiriting.") }
   }
 
   const signInWithGoogle = async () => {

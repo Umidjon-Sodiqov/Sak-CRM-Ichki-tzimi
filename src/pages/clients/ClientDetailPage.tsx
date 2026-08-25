@@ -453,7 +453,7 @@ export default function ClientDetailPage() {
                       { icon: Phone, label: 'Telefon', value: client.phone },
                       { icon: Mail, label: 'Email', value: client.email || '-' },
                       { icon: Building2, label: 'Kompaniya', value: client.company || '-' },
-                      { icon: User, label: "Mas'ul", value: (client.assigned_profile as any)?.full_name || '-' },
+                      { icon: User, label: "Mas'ul", value: client.manager_name || client.creator_name || (client.assigned_profile as any)?.full_name || (client.creator_profile as any)?.full_name || profiles?.find(p => p.id === client.assigned_to || p.id === client.created_by)?.full_name || '-' },
                       { icon: Calendar, label: 'Tugash vaqti', value: client.end_time ? (
                         (() => {
                           const endTime = new Date(client.end_time);

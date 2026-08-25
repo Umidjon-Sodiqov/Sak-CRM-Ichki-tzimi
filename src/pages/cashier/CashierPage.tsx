@@ -3,14 +3,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   DollarSign, CheckCircle2, Clock, Users, ArrowUpRight, ArrowDownRight,
   TrendingUp, RefreshCw, Search, CreditCard, Banknote, Building, Check,
-  Volume2, VolumeX, Sparkles, Filter, ChevronRight, UserCheck, Printer, FileText
+  Volume2, VolumeX, Sparkles, Filter, ChevronRight, UserCheck, Printer, FileText,
+  Play, Music
 } from 'lucide-react'
 import { collection, doc, getDocs, updateDoc, addDoc, onSnapshot, query, orderBy } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
 import { useI18n } from '../../i18n'
 import { formatUzbekCurrency, findServiceByName } from '../../lib/services'
-import { soundNotifier } from '../../lib/sound'
+import { soundNotifier, SoundPreset } from '../../lib/sound'
 import Modal from '../../components/ui/Modal'
 import Badge from '../../components/ui/Badge'
 import ReceiptModal from '../../components/cashier/ReceiptModal'
@@ -19,20 +20,31 @@ import { EmptyState } from '../../components/ui/States'
 import { format, isToday, startOfDay, endOfDay } from 'date-fns'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
+import { useProfiles } from '../../hooks/useProfiles'
 import type { Client, PaymentType } from '../../types'
 
 export default function CashierPage() {
   const { user, profile } = useAuth()
+  const { data: profiles = [] } = useProfiles()
   const { t } = useI18n()
   const qc = useQueryClient()
 
   const [soundEnabled, setSoundEnabled] = useState(true)
+  const [soundPreset, setSoundPreset] = useState<SoundPreset>(soundNotifier.getPreset())
   const [filterTab, setFilterTab] = useState<'pending' | 'completed' | 'all'>('pending')
   const [search, setSearch] = useState('')
   const [selectedClient, setSelectedClient] = useState<Client | null>(null)
   const [paymentType, setPaymentType] = useState<PaymentType>('cash')
   const [processing, setProcessing] = useState(false)
   const previousPendingCount = useRef<number | null>(null)
+
+  // Manager details resolver
+  const getManager = (c: Client) => {
+    const matched = profiles.find((p) => p.id === c.assigned_to || p.id === c.created_by)
+    const name = c.manager_name || c.creator_name || c.creator_profile?.full_name || c.assigned_profile?.full_name || matched?.full_name || 'Menejer'
+    const phone = c.manager_phone || c.creator_profile?.phone || c.assigned_profile?.phone || matched?.phone || null
+    return { name, phone }
+  }
 
   // Receipt Modal State
   const [receiptModalOpen, setReceiptModalOpen] = useState(false)
@@ -85,12 +97,14 @@ export default function CashierPage() {
 
             if (newClient.status === 'pending' || newClient.payment_status === 'pending') {
               if (soundEnabled) soundNotifier.playNewOrderSound()
+              const mgrInfo = getManager(newClient)
               toast.custom((t) => (
                 <div id={`toast-order-${newClient.id}`} className={`${t.visible ? 'animate-enter' : 'animate-leave'} bg-amber-500 text-white p-4 rounded-xl shadow-lg flex items-center gap-3 border border-amber-400`}>
-                  <Sparkles size={20} className="animate-spin text-white" />
+                  <Sparkles size={20} className="animate-spin text-white flex-shrink-0" />
                   <div>
                     <p className="font-bold text-sm">Yangi ariza keldi!</p>
-                    <p className="text-xs text-amber-100">{newClient.first_name} {newClient.last_name || ''} · {newClient.service_type || 'Xizmat'}</p>
+                    <p className="text-xs text-amber-100 font-semibold">Menejer: {mgrInfo.name}</p>
+                    <p className="text-xs text-amber-50">{newClient.first_name} {newClient.last_name || ''} · {newClient.service_type || 'Xizmat'}</p>
                   </div>
                 </div>
               ), { duration: 6000 })
@@ -144,14 +158,14 @@ export default function CashierPage() {
   // Manager breakdown calculation
   const managerStatsMap = new Map<string, { name: string; count: number; completedCount: number; totalIncome: number }>()
   todayClients.forEach(c => {
-    const mgrName = c.creator_profile?.full_name || 'Menejer'
-    const existing = managerStatsMap.get(mgrName) || { name: mgrName, count: 0, completedCount: 0, totalIncome: 0 }
+    const mgr = getManager(c)
+    const existing = managerStatsMap.get(mgr.name) || { name: mgr.name, count: 0, completedCount: 0, totalIncome: 0 }
     existing.count += 1
     if (c.status === 'completed' || c.payment_status === 'completed' || c.status === 'active') {
       existing.completedCount += 1
       existing.totalIncome += Number(c.service_price || c.amount || 0)
     }
-    managerStatsMap.set(mgrName, existing)
+    managerStatsMap.set(mgr.name, existing)
   })
   const managerStats = Array.from(managerStatsMap.values())
 
@@ -168,7 +182,8 @@ export default function CashierPage() {
       const matchName = `${c.first_name} ${c.last_name || ''}`.toLowerCase().includes(q)
       const matchPhone = (c.phone || '').toLowerCase().includes(q)
       const matchService = (c.service_type || '').toLowerCase().includes(q)
-      const matchManager = (c.creator_profile?.full_name || '').toLowerCase().includes(q)
+      const mgr = getManager(c)
+      const matchManager = mgr.name.toLowerCase().includes(q) || (mgr.phone || '').includes(q)
       return matchName || matchPhone || matchService || matchManager
     }
     return true
@@ -275,12 +290,50 @@ export default function CashierPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {/* Sound preset selector */}
+          <div className="flex items-center bg-black/20 backdrop-blur-sm rounded-xl p-1 border border-white/10 text-xs">
+            <Music size={14} className="ml-2 text-emerald-200" />
+            <select
+              value={soundPreset}
+              onChange={(e) => {
+                const newPreset = e.target.value as SoundPreset
+                setSoundPreset(newPreset)
+                soundNotifier.setPreset(newPreset)
+                soundNotifier.playNewOrderSound(newPreset)
+                toast.success(`Ovoz o'zgartirildi: ${
+                  newPreset === 'luxury_chime' ? 'Premial Qo\'ng\'iroq' :
+                  newPreset === 'crystal_bell' ? 'Kristal Bell' :
+                  newPreset === 'marimba' ? 'Marimba' :
+                  newPreset === 'cash_register' ? 'Kassa Tanga' : 'Ding-Dong'
+                }`)
+              }}
+              className="bg-transparent text-white border-0 text-xs font-semibold focus:ring-0 cursor-pointer py-1 pl-2 pr-6"
+            >
+              <option value="luxury_chime" className="text-neutral-900">✨ Premial Qo'ng'iroq</option>
+              <option value="crystal_bell" className="text-neutral-900">🔔 Kristal Bell</option>
+              <option value="marimba" className="text-neutral-900">🎵 Marimba Melodiya</option>
+              <option value="cash_register" className="text-neutral-900">💰 Kassa & Tanga</option>
+              <option value="modern_ding" className="text-neutral-900">⚡ Ding-Dong</option>
+            </select>
+
+            <button
+              onClick={() => {
+                soundNotifier.playNewOrderSound(soundPreset)
+                toast.success('Ovoz eshittirildi')
+              }}
+              className="p-1.5 hover:bg-white/20 rounded-lg text-white transition-all ml-1"
+              title="Ovozni sinab ko'rish"
+            >
+              <Play size={13} fill="currentColor" />
+            </button>
+          </div>
+
           <button
             onClick={() => setSoundEnabled(!soundEnabled)}
             className={clsx(
-              'px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all',
-              soundEnabled ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-black/20 text-neutral-300 hover:bg-black/30'
+              'px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all border border-white/10',
+              soundEnabled ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-black/30 text-neutral-300 hover:bg-black/40'
             )}
             title={soundEnabled ? "Ovozli bildirishnoma yoqilgan" : "Ovozli bildirishnoma o'chirilgan"}
           >
@@ -290,7 +343,7 @@ export default function CashierPage() {
 
           <button
             onClick={() => refetch()}
-            className="p-2 bg-white/20 hover:bg-white/30 text-white rounded-xl transition-all"
+            className="p-2 bg-white/20 hover:bg-white/30 text-white rounded-xl transition-all border border-white/10"
             title="Yangilash"
           >
             <RefreshCw size={16} />
@@ -455,17 +508,31 @@ export default function CashierPage() {
                     >
                       {/* Menejer */}
                       <td className="table-cell">
-                        <div className="flex items-center gap-2">
-                          <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center flex-shrink-0">
-                            {client.creator_profile?.full_name?.charAt(0) || 'M'}
-                          </div>
-                          <div>
-                            <p className="text-sm font-semibold text-neutral-900 leading-none">
-                              {client.creator_profile?.full_name || 'Menejer'}
-                            </p>
-                            <span className="text-[10px] text-blue-600 font-medium">Menejer</span>
-                          </div>
-                        </div>
+                        {(() => {
+                          const mgr = getManager(client)
+                          return (
+                            <div className="flex items-center gap-2">
+                              <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center flex-shrink-0 border border-blue-200 shadow-xs">
+                                {mgr.name.charAt(0).toUpperCase() || 'M'}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-bold text-neutral-900 leading-tight truncate">
+                                  {mgr.name}
+                                </p>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <span className="text-[10px] text-blue-700 font-bold bg-blue-50 px-1.5 py-0.2 rounded border border-blue-200">
+                                    Menejer
+                                  </span>
+                                  {mgr.phone && (
+                                    <span className="text-[10px] text-neutral-400 font-mono hidden sm:inline">
+                                      {mgr.phone}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )
+                        })()}
                       </td>
 
                       {/* Mijoz */}
@@ -649,10 +716,13 @@ export default function CashierPage() {
                   )}
                 </div>
                 <div className="text-right">
-                  <span className="text-[11px] font-bold text-neutral-400 uppercase">Menejer</span>
-                  <p className="text-sm font-semibold text-blue-700">
-                    {selectedClient.creator_profile?.full_name || 'Menejer'}
+                  <span className="text-[11px] font-bold text-neutral-400 uppercase">Mas'ul Menejer</span>
+                  <p className="text-sm font-bold text-blue-700">
+                    {getManager(selectedClient).name}
                   </p>
+                  {getManager(selectedClient).phone && (
+                    <p className="text-[11px] text-neutral-500 font-mono mt-0.5">{getManager(selectedClient).phone}</p>
+                  )}
                 </div>
               </div>
 
@@ -747,6 +817,7 @@ export default function CashierPage() {
         onClose={() => setReceiptModalOpen(false)}
         client={receiptClient}
         cashierName={profile?.full_name || 'Kassir'}
+        managerName={receiptClient ? getManager(receiptClient).name : undefined}
         paymentMethod={receiptPaymentMethod}
         amount={receiptAmount}
       />

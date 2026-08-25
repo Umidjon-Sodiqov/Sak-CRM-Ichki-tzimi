@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext'
 import type { Notification } from '../types'
 import toast from 'react-hot-toast'
 import { Bell } from 'lucide-react'
+import { soundNotifier } from '../lib/sound'
 
 export function useRealtimeNotifications() {
   const { user } = useAuth()
@@ -30,6 +31,7 @@ export function useRealtimeNotifications() {
             const notification = { id: change.doc.id, ...change.doc.data() } as Notification
             qc.invalidateQueries({ queryKey: ['notifications'] })
             qc.invalidateQueries({ queryKey: ['notifications', 'unread-count'] })
+            soundNotifier.playNotificationSound()
 
             toast.custom(
               (t) => (

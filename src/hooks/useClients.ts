@@ -132,6 +132,11 @@ export function useCreateClient() {
         end_time: data.end_time || null,
         assigned_to: data.assigned_to || null,
         created_by: data.created_by || '',
+        manager_name: data.manager_name || null,
+        manager_phone: data.manager_phone || null,
+        creator_name: data.creator_name || null,
+        creator_profile: data.creator_profile || null,
+        assigned_profile: data.assigned_profile || null,
         notes: data.notes || null,
         tags: data.tags || [],
         amount: Number(data.amount || data.service_price) || 0,
@@ -356,3 +361,74 @@ export function useDeleteClientAttachment() {
     },
   })
 }
+
+// Reset and clear all clients from Firestore database and local storage (0 ga tenglashtirish)
+export function useClearAllClients() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async () => {
+      try {
+        // 1. Delete all documents in 'clients' collection in Firestore
+        const clientsSnap = await getDocs(collection(db, 'clients'))
+        const deletePromises = clientsSnap.docs.map((d) => deleteDoc(doc(db, 'clients', d.id)))
+        await Promise.allSettled(deletePromises)
+
+        // 2. Delete related client notes
+        try {
+          const notesSnap = await getDocs(collection(db, 'client_notes'))
+          const deleteNotesPromises = notesSnap.docs.map((d) => deleteDoc(doc(db, 'client_notes', d.id)))
+          await Promise.allSettled(deleteNotesPromises)
+        } catch (e) {}
+
+        // 3. Delete related client attachments
+        try {
+          const attachSnap = await getDocs(collection(db, 'client_attachments'))
+          const deleteAttachPromises = attachSnap.docs.map((d) => deleteDoc(doc(db, 'client_attachments', d.id)))
+          await Promise.allSettled(deleteAttachPromises)
+        } catch (e) {}
+
+        // 4. Delete related client payments
+        try {
+          const paymentsSnap = await getDocs(collection(db, 'payments'))
+          const deletePaymentsPromises = paymentsSnap.docs.map((d) => deleteDoc(doc(db, 'payments', d.id)))
+          await Promise.allSettled(deletePaymentsPromises)
+        } catch (e) {}
+      } catch (err) {
+        console.warn('Firestore clear error, clearing local storage:', err)
+      }
+
+      // Clear local storage clients and cache
+      localStorage.removeItem('crm_local_clients')
+      localStorage.setItem('crm_local_clients', '[]')
+
+      // Clear any cached notes/attachments
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i)
+          if (key && (key.startsWith('crm_notes_') || key.startsWith('crm_attachments_'))) {
+            localStorage.removeItem(key)
+          }
+        }
+      } catch (e) {}
+
+      // Cross-tab broadcast
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('crm_realtime_sync')
+          bc.postMessage({ type: 'ALL_CLIENTS_CLEARED' })
+          bc.close()
+        } catch (e) {}
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: ['payments'] })
+      qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+      qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+      toast.success("Barcha mijozlar bazadan to'liq o'chirildi va 0 ga tenglashtirildi")
+    },
+  })
+}
+

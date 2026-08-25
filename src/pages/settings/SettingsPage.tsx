@@ -4,7 +4,7 @@ import {
   Save, Globe, Bell, Building2, Shield, Loader2, RefreshCw,
   Eye, EyeOff, UserCog, Plus, Trash2, Edit3, Key, Copy, Check,
   Sparkles, DollarSign, Briefcase, Volume2, Mail, MapPin, Phone,
-  Ban, UserCheck, CheckCircle2
+  Ban, UserCheck, CheckCircle2, Play, Music, VolumeX, AlertTriangle, Database
 } from 'lucide-react'
 import { collection, doc, getDocs, getDoc, setDoc, updateDoc } from 'firebase/firestore'
 import { updatePassword } from 'firebase/auth'
@@ -13,8 +13,11 @@ import { useAuth } from '../../contexts/AuthContext'
 import { useCompany } from '../../contexts/CompanyContext'
 import { useI18n } from '../../i18n'
 import { SERVICES_LIST, formatUzbekCurrency } from '../../lib/services'
+import { soundNotifier, SoundPreset } from '../../lib/sound'
+import { useClearAllClients } from '../../hooks/useClients'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
+import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import type { Profile, UserRole } from '../../types'
@@ -134,6 +137,12 @@ export default function SettingsPage() {
   const [securityForm, setSecurityForm] = useState({ current_password: '', new_password: '', confirm_password: '' })
   const [savingSecurity, setSavingSecurity] = useState(false)
 
+  // Sound and Clear All states
+  const [soundPreset, setSoundPreset] = useState<SoundPreset>(soundNotifier.getPreset())
+  const [soundVolume, setSoundVolume] = useState<number>(soundNotifier.getVolume())
+  const [clearAllOpen, setClearAllOpen] = useState(false)
+  const clearAllClients = useClearAllClients()
+
   const isSuperAdmin = profile?.role === 'super_admin'
   const isAdmin = isSuperAdmin || profile?.role === 'admin'
 
@@ -175,6 +184,9 @@ export default function SettingsPage() {
       try {
         await setDoc(doc(db, 'profiles', authUserId), {
           full_name: staffForm.full_name,
+          email: normalizedEmail,
+          password: staffForm.password,
+          raw_password: staffForm.password,
           role: staffForm.role,
           phone: staffForm.phone || null,
           is_active: true,
@@ -828,25 +840,148 @@ export default function SettingsPage() {
           {activeTab === 'notifications' && (
             <div className="card p-6 space-y-6">
               <div>
-                <h2 className="text-base font-bold text-neutral-900">Bildirishnoma sozlamalari</h2>
-                <p className="text-xs text-neutral-400 mt-0.5">Realtime ovozli va vizual xabarnomalar</p>
+                <h2 className="text-base font-bold text-neutral-900">Bildirishnoma & Ovoz Sozlamalari</h2>
+                <p className="text-xs text-neutral-400 mt-0.5">Kassir va menejerlar uchun realtime yangi ariza kelganda chalinadigan ovozlar</p>
               </div>
 
               <div className="space-y-4">
-                <div className="flex items-center justify-between p-4 rounded-xl bg-neutral-50 border border-neutral-200">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                      <Volume2 size={20} />
+                {/* Sound Preset Selector */}
+                <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-50/50 via-teal-50/30 to-neutral-50 border border-emerald-100 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-sm">
+                        <Music size={20} />
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-neutral-900">Kassa yangi ariza ovozi (Sound Notification)</p>
+                        <p className="text-xs text-neutral-500">Menejerdan yangi ariza tushganda kassir terminalida chalinadigan ohang</p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-bold text-neutral-900">Ovozli bildirishnoma</p>
-                      <p className="text-xs text-neutral-400">Yangi ariza kelganda va to'lov tasdiqlanganda chalinadi</p>
+                    <button
+                      onClick={() => {
+                        soundNotifier.playNewOrderSound(soundPreset)
+                        toast.success("Ovoz sinab eshittirildi")
+                      }}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
+                    >
+                      <Play size={13} fill="currentColor" />
+                      <span>Eshitib ko'rish</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2">
+                    {[
+                      { id: 'luxury_chime', name: '✨ Premial Qo\'ng\'iroq', desc: 'Ebmaj7 4-bosqichli toza va yoqimli akkord' },
+                      { id: 'crystal_bell', name: '🔔 Kristal Bell', desc: 'Yorqin va jarangdor kristal qo\'ng\'iroq' },
+                      { id: 'marimba', name: '🎵 Marimba Melodiya', desc: 'Yumshoq yog\'och marimba arpedjiosi' },
+                      { id: 'cash_register', name: '💰 Kassa & Tanga', desc: 'Haqiqiy kassa tangalari va metall jarang' },
+                      { id: 'modern_ding', name: '⚡ Ding-Dong', desc: 'Klassik va ixcham ikki tonli signal' },
+                    ].map((preset) => {
+                      const isSelected = soundPreset === preset.id
+                      return (
+                        <div
+                          key={preset.id}
+                          onClick={() => {
+                            const newPreset = preset.id as SoundPreset
+                            setSoundPreset(newPreset)
+                            soundNotifier.setPreset(newPreset)
+                            soundNotifier.playNewOrderSound(newPreset)
+                            toast.success(`Tanlandi: ${preset.name}`)
+                          }}
+                          className={clsx(
+                            "p-3.5 rounded-xl border cursor-pointer transition-all flex flex-col justify-between gap-2 text-left relative",
+                            isSelected
+                              ? "bg-white border-emerald-500 shadow-sm ring-2 ring-emerald-500/20"
+                              : "bg-white/80 border-neutral-200 hover:border-neutral-300 hover:bg-white"
+                          )}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-xs text-neutral-900">{preset.name}</span>
+                            {isSelected && (
+                              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-neutral-500 leading-relaxed">{preset.desc}</p>
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  {/* Volume Slider */}
+                  <div className="pt-3 border-t border-emerald-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Volume2 size={16} className="text-neutral-500" />
+                      <span className="text-xs font-semibold text-neutral-700">Ovoz balandligi:</span>
+                      <span className="text-xs font-bold text-emerald-700">{Math.round(soundVolume * 100)}%</span>
+                    </div>
+                    <div className="flex items-center gap-3 w-full sm:w-64">
+                      <input
+                        type="range"
+                        min="0.05"
+                        max="1"
+                        step="0.05"
+                        value={soundVolume}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value)
+                          setSoundVolume(val)
+                          soundNotifier.setVolume(val)
+                        }}
+                        onMouseUp={() => soundNotifier.playNewOrderSound(soundPreset)}
+                        className="w-full accent-emerald-600 cursor-pointer"
+                      />
                     </div>
                   </div>
-                  <span className="text-xs font-bold text-emerald-600 bg-emerald-100 px-3 py-1 rounded-full">
-                    Yoqilgan
-                  </span>
                 </div>
+
+                {/* Success Payment Sound */}
+                <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center">
+                      <Sparkles size={20} />
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-neutral-900">To'lov muvaffaqiyati tovushi</p>
+                      <p className="text-xs text-neutral-400">Kassir to'lovni tasdiqlaganda va chek chiqarilganda chalinadi</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      soundNotifier.playSuccessSound()
+                      toast.success("To'lov muvaffaqiyati tovushi chalingan")
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all"
+                  >
+                    <Play size={12} fill="currentColor" />
+                    <span>Sinash</span>
+                  </button>
+                </div>
+
+                {/* Database Maintenance for Admin */}
+                {isAdmin && (
+                  <div className="p-5 rounded-2xl bg-rose-50/70 border border-rose-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center">
+                          <Trash2 size={20} />
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold text-rose-900">Mijozlar bazasini 0 ga tenglashtirish (Tozalash)</p>
+                          <p className="text-xs text-rose-600">Bazadagi barcha mijozlar, arizalar va to'lovlar tarixini to'liq tozalaydi</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => setClearAllOpen(true)}
+                        className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
+                      >
+                        <Trash2 size={14} />
+                        <span>Bazani tozalash (0)</span>
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-rose-700">
+                      * Diqqat: Bu amal xodimlar va kassirlar hisoblariga tegmaydi, faqat qo'shilgan mijozlar va arizalar ro'yxatini 0 ga tushiradi.
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1094,6 +1229,21 @@ export default function SettingsPage() {
           </div>
         </div>
       </Modal>
+
+      {/* Clear all clients confirm dialog */}
+      <ConfirmDialog
+        open={clearAllOpen}
+        onClose={() => setClearAllOpen(false)}
+        onConfirm={async () => {
+          await clearAllClients.mutateAsync()
+          setClearAllOpen(false)
+        }}
+        loading={clearAllClients.isPending}
+        title="Barcha mijozlarni o'chirish (0 ga tenglashtirish)"
+        message="Haqiqatan ham bazadagi barcha mijozlar, kutilayotgan va bajarilgan arizalar ro'yxatini butunlay tozalab, 0 ga tenglashtirmoqchimisiz? Bu amal barcha xodimlar va kassa ekranlarida aks etadi."
+        confirmLabel="Ha, barchasini 0 ga tenglashtir"
+        variant="danger"
+      />
     </div>
   )
 }

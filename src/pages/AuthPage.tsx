@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Building2, Eye, EyeOff, Loader2, ShieldCheck, ArrowLeft, Lock, Mail } from "lucide-react";
+import { Building2, Eye, EyeOff, Loader2, ShieldCheck, ArrowLeft, Lock, User, Mail } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
@@ -9,8 +9,8 @@ import { useCompany } from "../contexts/CompanyContext";
 import { useI18n } from "../i18n";
 
 const signInSchema = z.object({
-  email: z.string().email("Email noto'g'ri formatda"),
-  password: z.string().min(6, "Kamida 6 ta belgi"),
+  email: z.string().min(1, "Login yoki emailni kiriting"),
+  password: z.string().min(1, "Parolni kiriting"),
 });
 
 const resetRequestSchema = z.object({
@@ -149,15 +149,17 @@ export default function AuthPage() {
 
               <form onSubmit={signInForm.handleSubmit(onSignIn)} className="space-y-4">
                 <div>
-                  <label className="label font-bold text-slate-700">{t("email")} / Login</label>
+                  <label className="label font-bold text-slate-700">Login yoki Email</label>
                   <div className="relative">
                     <input
-                      type="email"
+                      type="text"
+                      autoCapitalize="none"
+                      autoCorrect="off"
                       className="input pl-10"
-                      placeholder="xodim@crm.uz"
+                      placeholder="Login yoki email (masalan: xodim@crm.uz)"
                       {...signInForm.register("email")}
                     />
-                    <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <User size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                   </div>
                   {signInForm.formState.errors.email && (
                     <p className="text-xs text-rose-500 font-medium mt-1">

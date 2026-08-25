@@ -11,6 +11,7 @@ interface ReceiptModalProps {
   client?: Client | null
   payment?: Payment | null
   cashierName?: string
+  managerName?: string
   paymentMethod?: string
   amount?: number
   receiptNumber?: string
@@ -22,6 +23,7 @@ export default function ReceiptModal({
   client,
   payment,
   cashierName = 'Kassir',
+  managerName,
   paymentMethod,
   amount,
   receiptNumber,
@@ -38,9 +40,10 @@ export default function ReceiptModal({
 
   const finalAmount = amount ?? payment?.amount ?? client?.service_cost ?? client?.amount ?? 0
   const finalMethod = paymentMethod ?? (payment?.payment_type === 'card' ? 'Plastik karta' : payment?.payment_type === 'transfer' ? "O'tkazma" : 'Naqd pul')
-  const clientName = client ? `${client.first_name} ${client.last_name}` : 'Mijoz'
+  const clientName = client ? `${client.first_name} ${client.last_name || ''}`.trim() : 'Mijoz'
   const serviceName = client?.service_type || payment?.description || 'Turizm va viza xizmati'
   const clientPhone = client?.phone || payment?.client?.phone || '—'
+  const finalManagerName = managerName || client?.manager_name || client?.creator_name || client?.creator_profile?.full_name || client?.assigned_profile?.full_name || 'Menejer'
   const finalDate = payment?.payment_date ? new Date(payment.payment_date) : (client?.cashier_confirmed_at ? new Date(client.cashier_confirmed_at) : new Date())
   
   const generatedReceiptNo = receiptNumber || (payment?.id ? `SAK-${payment.id.substring(0, 8).toUpperCase()}` : (client?.id ? `SAK-${client.id.substring(0, 8).toUpperCase()}` : `SAK-${Date.now().toString().slice(-6)}`))
@@ -171,6 +174,10 @@ export default function ReceiptModal({
               <span class="val">${serviceName}</span>
             </div>
             <div class="row">
+              <span class="label">Mas'ul menejer:</span>
+              <span class="val font-bold" style="color: #2563eb;">${finalManagerName}</span>
+            </div>
+            <div class="row">
               <span class="label">To'lov usuli:</span>
               <span class="val font-bold">${finalMethod}</span>
             </div>
@@ -223,6 +230,7 @@ Sana: ${format(finalDate, 'dd.MM.yyyy HH:mm')}
 Mijoz: ${clientName}
 Tel: ${clientPhone}
 Xizmat: ${serviceName}
+Mas'ul menejer: ${finalManagerName}
 To'lov usuli: ${finalMethod}
 ------------------------------
 JAMI SUMMA: ${finalAmount.toLocaleString()} UZS
@@ -297,6 +305,10 @@ ${compName} xizmatlaridan foydalanganingiz uchun tashakkur!`
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-neutral-500">Xizmat turi:</span>
                 <span className="font-semibold text-neutral-800 text-right max-w-[180px] truncate">{serviceName}</span>
+              </div>
+              <div className="flex justify-between items-center py-0.5">
+                <span className="text-neutral-500">Mas'ul menejer:</span>
+                <span className="font-semibold text-blue-700 text-right">{finalManagerName}</span>
               </div>
               <div className="flex justify-between items-center py-0.5">
                 <span className="text-neutral-500">To'lov turi:</span>
