@@ -27,11 +27,14 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
 
   const isAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
   const isCashier = profile?.role === 'cashier'
+  const canAccessCashier = isCashier || isAdmin
   const pendingCount = (clients || []).filter(c => c.status === 'pending' || c.payment_status === 'pending').length
 
   const navItems = [
     { key: 'dashboard', path: '/', icon: LayoutDashboard, end: true, label: 'Dashboard' },
-    { key: 'cashier', path: '/cashier', icon: CreditCard, label: 'Kassa Terminali', badgeCount: pendingCount, highlight: true },
+    ...(canAccessCashier ? [
+      { key: 'cashier', path: '/cashier', icon: CreditCard, label: 'Kassa Terminali', badgeCount: pendingCount, highlight: true }
+    ] : []),
     { key: 'clients', path: '/clients', icon: Users, label: 'Mijozlar & Arizalar' },
     { key: 'tasks', path: '/tasks', icon: CheckSquare, label: 'Vazifalar' },
     { key: 'reports', path: '/reports', icon: BarChart2, label: 'Hisobotlar' },

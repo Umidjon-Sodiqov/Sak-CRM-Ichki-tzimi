@@ -3,6 +3,7 @@ import {
   DollarSign, BarChart2, CreditCard, Sparkles
 } from 'lucide-react'
 import { useI18n } from '../i18n'
+import { useAuth } from '../contexts/AuthContext'
 import { useDashboardStats, useExpiringClients, useRecentActivity, useTodayTasks } from '../hooks/useDashboard'
 import { useRevenueStats, useRevenueChart, useRecentPayments } from '../hooks/usePayments'
 import { useClients } from '../hooks/useClients'
@@ -85,6 +86,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 
 export default function Dashboard() {
   const { t, language } = useI18n()
+  const { profile } = useAuth()
   const { data: stats, isLoading: statsLoading } = useDashboardStats()
   const { data: revenue, isLoading: revenueLoading } = useRevenueStats()
   const { data: chartData, isLoading: chartLoading } = useRevenueChart()
@@ -93,6 +95,10 @@ export default function Dashboard() {
   const { data: todayTasks, isLoading: tasksLoading } = useTodayTasks()
   const { data: recentPayments, isLoading: paymentsLoading } = useRecentPayments(15)
   const { data: allClients } = useClients()
+
+  const isAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  const isCashier = profile?.role === 'cashier'
+  const canAccessCashier = isCashier || isAdmin
 
   const pendingCashierCount = (allClients || []).filter(c => c.status === 'pending' || c.payment_status === 'pending').length
 
@@ -114,7 +120,7 @@ export default function Dashboard() {
         ) : (
           <>
             <StatCard icon={Users} label="Jami mijozlar" value={stats?.total_clients ?? 0} color="bg-primary-600" sublabel={`${stats?.active_clients} faol`} to="/clients" />
-            <StatCard icon={CreditCard} label="Kassada kutilmoqda" value={pendingCashierCount} color="bg-amber-500" sublabel="To'lov kutilmoqda" to="/cashier" />
+            <StatCard icon={CreditCard} label="Kassada kutilmoqda" value={pendingCashierCount} color="bg-amber-500" sublabel="To'lov kutilmoqda" to={canAccessCashier ? "/cashier" : "/clients"} />
             <StatCard icon={CheckSquare} label="Kutilayotgan vazifalar" value={stats?.pending_tasks ?? 0} color="bg-secondary-600" sublabel={`${stats?.overdue_tasks} muddati o'tgan`} to="/tasks" />
             <StatCard icon={AlertCircle} label="Muddati yaqin" value={stats?.expiring_soon ?? 0} color="bg-warning-500" sublabel="7 kun ichida" to="/clients" />
           </>

@@ -78,6 +78,7 @@ function AppRoutes() {
 
   const isAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
   const isCashier = profile?.role === 'cashier'
+  const canAccessCashier = isCashier || isAdmin
 
   return (
     <Routes>
@@ -96,7 +97,7 @@ function AppRoutes() {
         <Route index element={isCashier ? <Navigate to="/cashier" replace /> : <Dashboard />} />
         <Route path="clients" element={<ClientsPage />} />
         <Route path="clients/:id" element={<ClientDetailPage />} />
-        <Route path="cashier" element={<CashierPage />} />
+        <Route path="cashier" element={canAccessCashier ? <CashierPage /> : <Navigate to="/" replace />} />
         <Route path="tasks" element={<TasksPage />} />
         <Route path="drive" element={<MyDrivePage />} />
         <Route path="documents" element={<DocumentsPage />} />
