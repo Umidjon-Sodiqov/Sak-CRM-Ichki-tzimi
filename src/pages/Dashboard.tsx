@@ -1,17 +1,19 @@
 import {
   Users, CheckSquare, Clock, TrendingUp, AlertCircle, Calendar,
-  DollarSign, BarChart2, CreditCard, Sparkles
+  DollarSign, BarChart2, CreditCard, Sparkles, ArrowDownRight, ArrowUpRight,
+  Wallet, PieChart as PieChartIcon
 } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { useAuth } from '../contexts/AuthContext'
 import { useDashboardStats, useExpiringClients, useRecentActivity, useTodayTasks } from '../hooks/useDashboard'
-import { useRevenueStats, useRevenueChart, useRecentPayments } from '../hooks/usePayments'
+import { useRevenueStats, useRevenueChart, useRecentPayments, usePayments } from '../hooks/usePayments'
 import { useClients } from '../hooks/useClients'
 import { CardSkeleton, TableSkeleton } from '../components/ui/Skeleton'
 import { EmptyState } from '../components/ui/States'
 import Badge from '../components/ui/Badge'
-import { formatDistanceToNow, format, differenceInDays } from 'date-fns'
+import { formatDistanceToNow, format, differenceInDays, isToday, startOfMonth, endOfMonth } from 'date-fns'
 import { Link } from 'react-router-dom'
+import { useMemo, useState } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
 } from 'recharts'
@@ -55,19 +57,42 @@ function StatCard({
   return to ? <Link to={to}>{inner}</Link> : inner
 }
 
-function RevenueCard({
-  label, amount, count, color, icon: Icon,
-}: { label: string; amount: number; count: number; color: string; icon: React.ElementType }) {
+function FinanceCard({
+  label,
+  amount,
+  sublabel,
+  color,
+  badgeBg,
+  icon: Icon,
+  badgeText,
+}: {
+  label: string
+  amount: number
+  sublabel?: string
+  color: string
+  badgeBg?: string
+  icon: React.ElementType
+  badgeText?: string
+}) {
   return (
-    <div className="card p-5">
+    <div className="card p-5 relative overflow-hidden group hover:shadow-card-hover transition-all">
       <div className="flex items-start justify-between mb-3">
-        <p className="text-sm text-neutral-500 font-medium">{label}</p>
-        <div className={clsx('w-8 h-8 rounded-lg flex items-center justify-center', color)}>
-          <Icon size={16} className="text-white" />
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wider text-neutral-500">{label}</p>
+          {badgeText && (
+            <span className={clsx("text-[10px] font-bold px-2 py-0.5 rounded-full mt-1 inline-block", badgeBg || "bg-neutral-100 text-neutral-700")}>
+              {badgeText}
+            </span>
+          )}
+        </div>
+        <div className={clsx('w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 shadow-xs', color)}>
+          <Icon size={18} className="text-white" />
         </div>
       </div>
-      <p className="text-xl font-bold text-neutral-900">{formatCurrency(amount)}</p>
-      <p className="text-xs text-neutral-400 mt-1">{count} ta to'lov</p>
+      <p className="text-2xl font-black text-neutral-900 leading-tight">
+        {formatCurrency(amount)}
+      </p>
+      {sublabel && <p className="text-xs text-neutral-500 mt-1.5 font-medium">{sublabel}</p>}
     </div>
   )
 }
@@ -94,13 +119,80 @@ export default function Dashboard() {
   const { data: recentActivity, isLoading: activityLoading } = useRecentActivity()
   const { data: todayTasks, isLoading: tasksLoading } = useTodayTasks()
   const { data: recentPayments, isLoading: paymentsLoading } = useRecentPayments(15)
-  const { data: allClients } = useClients()
+  const { data: allPayments } = usePayments()
+  const { data: allClients, isLoading: clientsLoading } = useClients()
+
+  const [financePeriod, setFinancePeriod] = useState<'today' | 'month' | 'all'>('today')
 
   const isAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
   const isCashier = profile?.role === 'cashier'
   const canAccessCashier = isCashier || isAdmin
 
   const pendingCashierCount = (allClients || []).filter(c => c.status === 'pending' || c.payment_status === 'pending').length
+
+  // Financial calculations: Kirim, Chiqim, Sof Foyda
+  const financialStats = useMemo(() => {
+    const clientsList = allClients || []
+    const paymentsList = allPayments || []
+
+    const isClientPaid = (c: any) =>
+      !c.deleted_at && (c.status === 'completed' || c.payment_status === 'completed' || c.status === 'active')
+
+    const paidClients = clientsList.filter(isClientPaid)
+
+    // Today calculations
+    const todayClients = paidClients.filter(c => {
+      const dateStr = c.cashier_confirmed_at || c.updated_at || c.created_at
+      return dateStr ? isToday(new Date(dateStr)) : false
+    })
+
+    const todayIncomeFromClients = todayClients.reduce((sum, c) => sum + (Number(c.service_price || c.amount) || 0), 0)
+    const todayIncome = Math.max(todayIncomeFromClients, revenue?.daily || 0)
+    const todayExpense = todayClients.reduce((sum, c) => sum + (Number(c.service_cost) || 0), 0)
+    const todayProfit = todayIncome - todayExpense
+    const todayCount = Math.max(todayClients.length, revenue?.daily_count || 0)
+
+    // Month calculations
+    const now = new Date()
+    const mStart = startOfMonth(now)
+    const mEnd = endOfMonth(now)
+
+    const monthClients = paidClients.filter(c => {
+      const dateStr = c.cashier_confirmed_at || c.updated_at || c.created_at
+      if (!dateStr) return false
+      const d = new Date(dateStr)
+      return d >= mStart && d <= mEnd
+    })
+
+    const monthIncomeFromClients = monthClients.reduce((sum, c) => sum + (Number(c.service_price || c.amount) || 0), 0)
+    const monthIncome = Math.max(monthIncomeFromClients, revenue?.monthly || 0)
+    const monthExpense = monthClients.reduce((sum, c) => sum + (Number(c.service_cost) || 0), 0)
+    const monthProfit = monthIncome - monthExpense
+    const monthCount = Math.max(monthClients.length, revenue?.monthly_count || 0)
+
+    // Total (Jami) calculations
+    const totalIncomeFromClients = paidClients.reduce((sum, c) => sum + (Number(c.service_price || c.amount) || 0), 0)
+    const totalIncomeFromPayments = paymentsList.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+    const totalIncome = Math.max(totalIncomeFromClients, totalIncomeFromPayments)
+    const totalExpense = paidClients.reduce((sum, c) => sum + (Number(c.service_cost) || 0), 0)
+    const totalNetProfit = totalIncome - totalExpense
+    const totalCount = paidClients.length
+
+    return {
+      todayIncome,
+      todayExpense,
+      todayProfit,
+      todayCount,
+      monthIncome,
+      monthExpense,
+      monthProfit,
+      monthCount,
+      totalIncome,
+      totalExpense,
+      totalNetProfit,
+      totalCount,
+    }
+  }, [allClients, allPayments, revenue])
 
   const chartRows = chartData ?? []
   const maxChartValue = Math.max(...(chartRows.map(d => d.amount) ?? [1]))
@@ -127,21 +219,94 @@ export default function Dashboard() {
         )}
       </div>
 
-      {/* Revenue cards */}
-      <div>
-        <div className="flex items-center gap-2 mb-3">
-          <DollarSign size={16} className="text-neutral-400" />
-          <h2 className="text-sm font-semibold text-neutral-700">Tushumlar</h2>
-          <Link to="/reports" className="ml-auto text-xs text-primary-600 hover:text-primary-700 font-medium">Hisobot →</Link>
+      {/* Main Financial Overview (Kirim, Chiqim, Sof Foyda) */}
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+              <DollarSign size={15} />
+            </div>
+            <h2 className="text-base font-bold text-neutral-900">Moliyaviy ko'rsatkichlar & Foyda</h2>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="bg-neutral-100 p-0.5 rounded-xl flex items-center text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setFinancePeriod('today')}
+                className={clsx(
+                  "px-3 py-1.5 rounded-lg transition-all",
+                  financePeriod === 'today' ? "bg-white text-neutral-900 shadow-xs font-bold" : "text-neutral-500 hover:text-neutral-900"
+                )}
+              >
+                Bugun
+              </button>
+              <button
+                type="button"
+                onClick={() => setFinancePeriod('month')}
+                className={clsx(
+                  "px-3 py-1.5 rounded-lg transition-all",
+                  financePeriod === 'month' ? "bg-white text-neutral-900 shadow-xs font-bold" : "text-neutral-500 hover:text-neutral-900"
+                )}
+              >
+                Bu oy
+              </button>
+              <button
+                type="button"
+                onClick={() => setFinancePeriod('all')}
+                className={clsx(
+                  "px-3 py-1.5 rounded-lg transition-all",
+                  financePeriod === 'all' ? "bg-white text-neutral-900 shadow-xs font-bold" : "text-neutral-500 hover:text-neutral-900"
+                )}
+              >
+                Jami davr
+              </button>
+            </div>
+
+            <Link to="/reports" className="text-xs text-primary-600 hover:text-primary-700 font-bold ml-1">
+              Barcha hisobotlar →
+            </Link>
+          </div>
         </div>
+
+        {/* Financial Cards Grid (3 cards: Kirim, Chiqim, Sof Foyda) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {revenueLoading ? (
-            [1,2,3].map(i => <CardSkeleton key={i} />)
+          {revenueLoading || clientsLoading ? (
+            [1, 2, 3].map(i => <CardSkeleton key={i} />)
           ) : (
             <>
-              <RevenueCard label="Bugungi tushum" amount={revenue?.daily ?? 0} count={revenue?.daily_count ?? 0} color="bg-success-600" icon={TrendingUp} />
-              <RevenueCard label="Haftalik tushum" amount={revenue?.weekly ?? 0} count={revenue?.weekly_count ?? 0} color="bg-primary-600" icon={BarChart2} />
-              <RevenueCard label="Oylik tushum" amount={revenue?.monthly ?? 0} count={revenue?.monthly_count ?? 0} color="bg-accent-500" icon={DollarSign} />
+              {/* 1. Tushum (Kirim) - Yashil */}
+              <FinanceCard
+                label={financePeriod === 'today' ? "Bugungi Tushum (Kirim)" : financePeriod === 'month' ? "Oylik Tushum (Kirim)" : "Jami Tushum (Kirim)"}
+                amount={financePeriod === 'today' ? financialStats.todayIncome : financePeriod === 'month' ? financialStats.monthIncome : financialStats.totalIncome}
+                badgeText={financePeriod === 'today' ? `${financialStats.todayCount} ta to'lov` : financePeriod === 'month' ? `${financialStats.monthCount} ta to'lov` : `${financialStats.totalCount} ta mijoz`}
+                badgeBg="bg-emerald-50 text-emerald-700"
+                sublabel="Mijozlardan qabul qilingan summa"
+                color="bg-emerald-600"
+                icon={TrendingUp}
+              />
+
+              {/* 2. Chiqim (Xarajatlar / Tannarx) - Qizil */}
+              <FinanceCard
+                label={financePeriod === 'today' ? "Bugungi Chiqim" : financePeriod === 'month' ? "Oylik Chiqim" : "Jami Chiqim"}
+                amount={financePeriod === 'today' ? financialStats.todayExpense : financePeriod === 'month' ? financialStats.monthExpense : financialStats.totalExpense}
+                badgeText="Xarajat & Tannarx"
+                badgeBg="bg-rose-50 text-rose-700"
+                sublabel="Bojlar va xizmat xarajatlari"
+                color="bg-rose-600"
+                icon={ArrowDownRight}
+              />
+
+              {/* 3. Sof Foyda - 1 ta yagona card */}
+              <FinanceCard
+                label={financePeriod === 'today' ? "Bugungi Sof Foyda" : financePeriod === 'month' ? "Oylik Sof Foyda" : "Jami Sof Foyda"}
+                amount={financePeriod === 'today' ? financialStats.todayProfit : financePeriod === 'month' ? financialStats.monthProfit : financialStats.totalNetProfit}
+                badgeText="Kirim - Chiqim"
+                badgeBg="bg-teal-50 text-teal-800"
+                sublabel="Chiqimlar ayirilgandan keyingi sof daromad"
+                color="bg-teal-600"
+                icon={Sparkles}
+              />
             </>
           )}
         </div>
