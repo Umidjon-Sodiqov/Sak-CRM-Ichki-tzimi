@@ -6,7 +6,7 @@ import {
   Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle, Plane, Smartphone,
   Radio, Ticket, Globe, Compass
 } from 'lucide-react'
-import { useClients, useCreateClient, useDeleteClient, useClearAllClients } from '../../hooks/useClients'
+import { useClients, useCreateClient, useDeleteClient } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
 import { useServices, useCreateService } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
@@ -28,6 +28,7 @@ import { db } from '../../lib/firebase'
 import { buildStoragePath } from '../../lib/storage'
 import { SERVICES_LIST, formatUzbekCurrency, ServiceDefinition, findServiceByName } from '../../lib/services'
 import { FlightDatePicker } from '../../components/ui/FlightDatePicker'
+import { ServiceSelector } from '../../components/ui/ServiceSelector'
 import clsx from 'clsx'
 
 const clientSchema = z.object({
@@ -67,7 +68,6 @@ export default function ClientsPage() {
   const [statusFilter, setStatusFilter] = useState('all')
   const [addOpen, setAddOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Client | null>(null)
-  const [clearAllOpen, setClearAllOpen] = useState(false)
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
   const [uploading, setUploading] = useState(false)
 
@@ -104,7 +104,6 @@ export default function ClientsPage() {
   const createServiceMutation = useCreateService()
   const createClient = useCreateClient()
   const deleteClient = useDeleteClient()
-  const clearAllClients = useClearAllClients()
 
   const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
   const isAdmin = profile?.role === 'admin' || profile?.role === 'super_admin'
@@ -394,17 +393,6 @@ export default function ClientsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2.5 flex-wrap">
-          {isAdmin && (
-            <button
-              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 flex items-center gap-1.5 transition-all shadow-sm"
-              onClick={() => setClearAllOpen(true)}
-              title="Bazadagi barcha mijozlarni o'chirish va 0 ga tenglashtirish"
-            >
-              <Trash2 size={15} className="text-rose-600" />
-              <span>Bazani 0 ga tenglashtirish</span>
-            </button>
-          )}
-
           <button
             className="btn-primary flex items-center gap-2 shadow-sm hover:shadow"
             onClick={() => {
@@ -684,7 +672,7 @@ export default function ClientsPage() {
           setPendingFiles([])
         }}
         title="Yangi ariza qo'shish"
-        size="lg"
+        size="2xl"
         footer={
           <>
             <button
@@ -741,32 +729,14 @@ export default function ClientsPage() {
             </div>
           </div>
 
-          {/* Section: Service Selection & Dynamic Service Add */}
+          {/* Section: Modern Service Selection */}
           <div className="pt-2 border-t border-neutral-100">
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="label font-bold text-neutral-800 mb-0">Xizmat turini tanlang *</label>
-              <button
-                type="button"
-                onClick={() => setAddServiceOpen(true)}
-                className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 hover:text-primary-700 bg-primary-50 hover:bg-primary-100 px-2.5 py-1 rounded-lg transition-colors border border-primary-200"
-              >
-                <Plus size={13} />
-                <span>Davlat xizmati qo'shish</span>
-              </button>
-            </div>
-
-            {/* Service dropdown */}
-            <select
-              className="input text-sm font-medium bg-white"
-              value={selectedServiceName}
-              onChange={(e) => handleServiceChange(e.target.value)}
-            >
-              {dynamicServices.map((srv) => (
-                <option key={srv.id} value={srv.name}>
-                  {srv.name} {srv.isGov ? '(Davlat to\'lovi)' : srv.serviceKind === 'flight' ? '✈️ (Avia bilet)' : srv.serviceKind === 'sim' ? '📱 (Sim karta)' : ''}
-                </option>
-              ))}
-            </select>
+            <ServiceSelector
+              services={dynamicServices}
+              selectedServiceName={selectedServiceName}
+              onSelectService={handleServiceChange}
+              onOpenAddModal={() => setAddServiceOpen(true)}
+            />
           </div>
 
           {/* DEDICATED AVIA BILET FORM PANEL */}
@@ -1173,21 +1143,6 @@ export default function ClientsPage() {
         onConfirm={onDelete}
         loading={deleteClient.isPending}
         message={`"${deleteTarget?.first_name} ${deleteTarget?.last_name || ''}" arizasini o'chirmoqchimisiz?`}
-      />
-
-      {/* Clear all clients confirm dialog */}
-      <ConfirmDialog
-        open={clearAllOpen}
-        onClose={() => setClearAllOpen(false)}
-        onConfirm={async () => {
-          await clearAllClients.mutateAsync()
-          setClearAllOpen(false)
-        }}
-        loading={clearAllClients.isPending}
-        title="Barcha mijozlarni o'chirish (0 ga tenglashtirish)"
-        message="Haqiqatan ham bazadagi BARCHA mijozlar, kutilayotgan va bajarilgan arizalar ro'yxatini butunlay tozalab, 0 ga tenglashtirmoqchimisiz? Bu amal barcha xodimlar va kassa ekranlarida aks etadi."
-        confirmLabel="Ha, barchasini 0 ga tenglashtir"
-        variant="danger"
       />
     </div>
   )
