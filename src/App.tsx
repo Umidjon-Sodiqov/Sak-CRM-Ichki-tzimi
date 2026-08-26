@@ -11,7 +11,7 @@ import Dashboard from './pages/Dashboard'
 import ClientsPage from './pages/clients/ClientsPage'
 import ClientDetailPage from './pages/clients/ClientDetailPage'
 import CashierPage from './pages/cashier/CashierPage'
-import TasksPage from './pages/tasks/TasksPage'
+import ArchivePage from './pages/archive/ArchivePage'
 import MyDrivePage from './pages/drive/MyDrivePage'
 import DocumentsPage from './pages/documents/DocumentsPage'
 import NotificationsPage from './pages/notifications/NotificationsPage'
@@ -98,7 +98,8 @@ function AppRoutes() {
         <Route path="clients" element={<ClientsPage />} />
         <Route path="clients/:id" element={<ClientDetailPage />} />
         <Route path="cashier" element={canAccessCashier ? <CashierPage /> : <Navigate to="/" replace />} />
-        <Route path="tasks" element={<TasksPage />} />
+        <Route path="archive" element={<ArchivePage />} />
+        <Route path="tasks" element={<Navigate to="/archive" replace />} />
         <Route path="drive" element={<MyDrivePage />} />
         <Route path="documents" element={<DocumentsPage />} />
         <Route path="notifications" element={<NotificationsPage />} />

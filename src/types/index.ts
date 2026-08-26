@@ -67,6 +67,8 @@ export interface Client {
   cashier_profile?: Profile
   flight_details?: FlightDetails | null
   sim_details?: SimDetails | null
+  is_archived?: boolean | null
+  archived_at?: string | null
 }
 
 export interface ClientNote {

@@ -4,9 +4,9 @@ import {
   Plus, Search, RefreshCw, Phone, Calendar, Paperclip, Loader2,
   Clock, CheckCircle2, DollarSign, TrendingUp, Sparkles, User, Briefcase,
   Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle, Plane, Smartphone,
-  Radio, Ticket, Globe, Compass
+  Radio, Ticket, Globe, Compass, Archive, ArrowRight
 } from 'lucide-react'
-import { useClients, useCreateClient, useDeleteClient } from '../../hooks/useClients'
+import { useClients, useCreateClient, useDeleteClient, useArchiveClient, useArchiveDayClients } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
 import { useServices, useCreateService } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
@@ -66,7 +66,9 @@ export default function ClientsPage() {
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
+  const [scopeFilter, setScopeFilter] = useState<'today' | 'pending' | 'all'>('today')
   const [addOpen, setAddOpen] = useState(false)
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Client | null>(null)
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
   const [uploading, setUploading] = useState(false)
@@ -95,7 +97,7 @@ export default function ClientsPage() {
   const [newServiceChiqim, setNewServiceChiqim] = useState<number | string>('')
   const [creatingService, setCreatingService] = useState(false)
 
-  const { data: clients, isLoading, error, refetch } = useClients({
+  const { data: rawClients = [], isLoading, error, refetch } = useClients({
     status: statusFilter,
     search: search || undefined,
   })
@@ -104,6 +106,42 @@ export default function ClientsPage() {
   const createServiceMutation = useCreateService()
   const createClient = useCreateClient()
   const deleteClient = useDeleteClient()
+  const archiveClientMutation = useArchiveClient()
+  const archiveDayMutation = useArchiveDayClients()
+
+  // Format full Uzbek date & time (day-month-year, hour:minute)
+  const formatUzDateTime = (dateStr?: string | null) => {
+    if (!dateStr) return '-'
+    try {
+      const d = new Date(dateStr)
+      const monthsUz = [
+        'yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun',
+        'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'
+      ]
+      const day = d.getDate()
+      const month = monthsUz[d.getMonth()]
+      const year = d.getFullYear()
+      const hours = String(d.getHours()).padStart(2, '0')
+      const minutes = String(d.getMinutes()).padStart(2, '0')
+      return `${day}-${month}, ${year} • ${hours}:${minutes}`
+    } catch {
+      return dateStr
+    }
+  }
+
+  // Filter clients based on scope (Today by default so next day is clean)
+  const clients = rawClients.filter((c) => {
+    // If explicitly archived, hide from active daily view
+    if (c.is_archived) return false
+
+    if (scopeFilter === 'today') {
+      return c.created_at ? isToday(new Date(c.created_at)) : true
+    }
+    if (scopeFilter === 'pending') {
+      return c.status === 'pending' || c.payment_status === 'pending'
+    }
+    return true
+  })
 
   const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
   const isAdmin = profile?.role === 'admin' || profile?.role === 'super_admin'
@@ -389,10 +427,30 @@ export default function ClientsPage() {
         <div>
           <h1 className="text-2xl font-black text-neutral-900 tracking-tight">Mijozlar & Arizalar</h1>
           <p className="text-sm text-neutral-500 mt-1">
-            Xizmat turlari bo'yicha arizalarni qabul qilish va kassir orqali to'lovni tasdiqlash
+            Kunlik arizalarni qabul qilish, to'lovni tasdiqlash va arxivga muhrlash
           </p>
         </div>
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Archive Day Button */}
+          <button
+            onClick={() => setArchiveConfirmOpen(true)}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 flex items-center gap-1.5 transition-all shadow-2xs hover:shadow-xs"
+            title="Bugungi arizalarni arxivga muhrlash"
+          >
+            <Archive size={15} className="text-amber-700" />
+            <span>Kunni yakunlash & Arxivlash</span>
+          </button>
+
+          {/* Go to Archive Page */}
+          <button
+            onClick={() => navigate('/archive')}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200 flex items-center gap-1.5 transition-all"
+          >
+            <span>Arxivga o'tish</span>
+            <ArrowRight size={14} />
+          </button>
+
+          {/* New Client Button */}
           <button
             className="btn-primary flex items-center gap-2 shadow-sm hover:shadow"
             onClick={() => {
@@ -437,60 +495,119 @@ export default function ClientsPage() {
             <CheckCircle2 size={24} />
           </div>
           <div>
-            <p className="text-xs font-semibold text-neutral-400 uppercase">Jami arizalar</p>
-            <p className="text-xl font-black text-neutral-900">{clients?.length ?? 0} ta</p>
-            <p className="text-[11px] text-neutral-400 mt-0.5">Tizimdagi umumiy soni</p>
+            <p className="text-xs font-semibold text-neutral-400 uppercase">
+              {scopeFilter === 'today' ? 'Bugungi faol arizalar' : 'Jami arizalar'}
+            </p>
+            <p className="text-xl font-black text-neutral-900">{clients.length} ta</p>
+            <p className="text-[11px] text-neutral-400 mt-0.5">
+              {scopeFilter === 'today' ? 'Yangi kun boshlanganda toza boshlanadi' : 'Tizimdagi umumiy soni'}
+            </p>
           </div>
         </div>
       </div>
 
-      {/* Filters and Search Bar */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1 max-w-sm">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-          <input
-            type="text"
-            className="input pl-9 text-sm"
-            placeholder="Ism, telefon yoki xizmat turi bo'yicha qidiruv..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+      {/* Scope and Status Filters */}
+      <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
+        {/* Daily Scope Tabs */}
+        <div className="flex items-center gap-1.5 p-1 bg-neutral-100 rounded-xl border border-neutral-200/80">
+          <button
+            onClick={() => setScopeFilter('today')}
+            className={clsx(
+              'px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5',
+              scopeFilter === 'today'
+                ? 'bg-white text-neutral-900 shadow-2xs'
+                : 'text-neutral-600 hover:text-neutral-900'
+            )}
+          >
+            <Calendar size={13} className={scopeFilter === 'today' ? 'text-primary-600' : 'text-neutral-400'} />
+            <span>Bugungi arizalar (Joriy kun)</span>
+          </button>
+          <button
+            onClick={() => setScopeFilter('pending')}
+            className={clsx(
+              'px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5',
+              scopeFilter === 'pending'
+                ? 'bg-white text-amber-900 shadow-2xs'
+                : 'text-neutral-600 hover:text-neutral-900'
+            )}
+          >
+            <Clock size={13} className={scopeFilter === 'pending' ? 'text-amber-600' : 'text-neutral-400'} />
+            <span>Barcha kutilayotganlar</span>
+          </button>
+          <button
+            onClick={() => setScopeFilter('all')}
+            className={clsx(
+              'px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5',
+              scopeFilter === 'all'
+                ? 'bg-white text-neutral-900 shadow-2xs'
+                : 'text-neutral-600 hover:text-neutral-900'
+            )}
+          >
+            <Layers size={13} className={scopeFilter === 'all' ? 'text-primary-600' : 'text-neutral-400'} />
+            <span>Barcha faol arizalar</span>
+          </button>
         </div>
-        <div className="flex gap-2 flex-wrap">
-          {statuses.map((s) => (
-            <button
-              key={s.value}
-              onClick={() => setStatusFilter(s.value)}
-              className={clsx(
-                'px-3.5 py-1.5 text-xs font-bold rounded-xl border transition-all',
-                statusFilter === s.value
-                  ? 'bg-primary-600 text-white border-primary-600 shadow-sm'
-                  : 'bg-white text-neutral-600 border-neutral-200 hover:border-primary-300'
-              )}
-            >
-              {s.label}
-            </button>
-          ))}
+
+        {/* Search and Status Dropdown */}
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-64">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+            <input
+              type="text"
+              className="input pl-9 text-xs"
+              placeholder="Ism, telefon yoki xizmat..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="input text-xs w-auto"
+          >
+            {statuses.map((s) => (
+              <option key={s.value} value={s.value}>{s.label}</option>
+            ))}
+          </select>
+          <button className="btn-ghost btn-sm" onClick={() => refetch()} title="Yangilash">
+            <RefreshCw size={15} />
+          </button>
         </div>
-        <button className="btn-ghost btn-sm ml-auto" onClick={() => refetch()} title="Yangilash">
-          <RefreshCw size={15} />
-        </button>
       </div>
 
       {/* Table of Clients */}
       <div className="card overflow-hidden">
         {isLoading ? (
-          <TableSkeleton rows={8} cols={7} />
+          <TableSkeleton rows={8} cols={8} />
         ) : !clients?.length ? (
           <EmptyState
             icon={<Briefcase size={28} className="text-neutral-400" />}
-            title={search ? 'Mijoz topilmadi' : "Hali bu bo'limda ma'lumot yo'q"}
-            description={search ? 'Qidiruv shartini o\'zgartiring' : 'Birinchi arizani qo\'shing'}
-            action={!search ? (
-              <button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
-                <Plus size={14} /> Yangi ariza qo'shish
-              </button>
-            ) : undefined}
+            title={
+              search
+                ? 'Mijoz topilmadi'
+                : scopeFilter === 'today'
+                ? 'Bugun hali yangi ariza kiritilmagan'
+                : "Hali bu bo'limda ma'lumot yo'q"
+            }
+            description={
+              search
+                ? 'Qidiruv shartini o\'zgartiring'
+                : scopeFilter === 'today'
+                ? 'Yangi kun boshlandi. Kechagi barcha arizalar avtomatik Arxiv bo\'limiga joylashtirilgan. Yangi ariza qo\'shing!'
+                : 'Birinchi arizani qo\'shing'
+            }
+            action={
+              !search ? (
+                <div className="flex items-center gap-2 justify-center">
+                  <button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
+                    <Plus size={14} /> Yangi ariza qo'shish
+                  </button>
+                  <button className="btn-secondary btn-sm" onClick={() => navigate('/archive')}>
+                    <Archive size={14} /> Arxivni ko'rish
+                  </button>
+                </div>
+              ) : undefined
+            }
           />
         ) : (
           <div className="overflow-x-auto">
@@ -504,8 +621,8 @@ export default function ClientsPage() {
                   <th className="table-header text-right">Chiqim</th>
                   <th className="table-header text-center">Status</th>
                   <th className="table-header text-left">Mas'ul / Menejer</th>
-                  <th className="table-header text-center">Vaqt</th>
-                  <th className="table-header w-16 text-right">Amal</th>
+                  <th className="table-header text-left">Sana & Vaqt</th>
+                  <th className="table-header w-24 text-right">Amallar</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100">
@@ -638,22 +755,36 @@ export default function ClientsPage() {
                         {client.manager_name || client.creator_name || client.creator_profile?.full_name || client.assigned_profile?.full_name || profiles?.find(p => p.id === client.assigned_to || p.id === client.created_by)?.full_name || 'Menejer'}
                       </td>
 
-                      {/* Vaqt */}
-                      <td className="table-cell text-center text-xs text-neutral-400 whitespace-nowrap">
-                        {format(new Date(client.created_at), 'HH:mm · dd.MM')}
+                      {/* Vaqt (Oy, sana, yil, soat va daqiqa) */}
+                      <td className="table-cell text-left text-xs font-bold text-neutral-700 whitespace-nowrap">
+                        <div className="flex items-center gap-1">
+                          <Clock size={12} className="text-amber-500 shrink-0" />
+                          <span>{formatUzDateTime(client.created_at)}</span>
+                        </div>
                       </td>
 
-                      {/* Delete */}
+                      {/* Actions: Archive + Delete */}
                       <td className="table-cell text-right" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          className="p-1.5 rounded-lg hover:bg-neutral-100 text-neutral-400 hover:text-danger-500 transition-colors"
-                          onClick={() => setDeleteTarget(client)}
-                          title={t('delete')}
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/>
-                          </svg>
-                        </button>
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            className="p-1.5 rounded-lg hover:bg-amber-50 text-neutral-400 hover:text-amber-600 transition-colors"
+                            onClick={async () => {
+                              if (confirm('Ushbu arizani arxivga o\'tkazmoqchimisiz?')) {
+                                await archiveClientMutation.mutateAsync({ id: client.id, is_archived: true })
+                              }
+                            }}
+                            title="Arxivga o'tkazish"
+                          >
+                            <Archive size={14} />
+                          </button>
+                          <button
+                            className="p-1.5 rounded-lg hover:bg-neutral-100 text-neutral-400 hover:text-danger-500 transition-colors"
+                            onClick={() => setDeleteTarget(client)}
+                            title={t('delete')}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -663,6 +794,28 @@ export default function ClientsPage() {
           </div>
         )}
       </div>
+
+      {/* Bulk Archive Day Confirmation Modal */}
+      {archiveConfirmOpen && (
+        <ConfirmDialog
+          open={archiveConfirmOpen}
+          onClose={() => setArchiveConfirmOpen(false)}
+          onConfirm={async () => {
+            const idsToArchive = clients.map((c) => c.id)
+            if (idsToArchive.length === 0) {
+              toast.error('Arxivlash uchun faol arizalar mavjud emas')
+              setArchiveConfirmOpen(false)
+              return
+            }
+            await archiveDayMutation.mutateAsync(idsToArchive)
+            setArchiveConfirmOpen(false)
+          }}
+          title="Kunni yakunlash va arizalarni arxivga muhrlash"
+          message={`Joriy kundagi barcha (${clients.length} ta) arizalar to'liq sanasi, oyi, yili va soati bilan Arxiv bo'limiga muhrlanadi. Ertangi yangi kun toza ro'yxat bilan ochiladi. Davom ettirasizmi?`}
+          confirmLabel="Ha, arxivga muhrlash"
+          variant="warning"
+        />
+      )}
 
       {/* Add Client Modal */}
       <Modal

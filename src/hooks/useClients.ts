@@ -19,6 +19,9 @@ export function useClients(filters?: {
   status?: string
   search?: string
   assignedTo?: string
+  includeArchived?: boolean
+  onlyArchived?: boolean
+  onlyToday?: boolean
 }) {
   return useQuery({
     queryKey: ['clients', filters],
@@ -358,6 +361,72 @@ export function useDeleteClientAttachment() {
       } else {
         qc.invalidateQueries({ queryKey: ['client-attachments'] })
       }
+    },
+  })
+}
+
+// Toggle archive single client
+export function useArchiveClient() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, is_archived = true }: { id: string; is_archived?: boolean }) => {
+      const now = new Date().toISOString()
+      const updates = {
+        is_archived,
+        archived_at: is_archived ? now : null,
+        updated_at: now,
+      }
+      try {
+        await updateDoc(doc(db, 'clients', id), updates)
+      } catch (err) {
+        console.warn('Firestore archive client error:', err)
+      }
+
+      const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+      const updated = localClients.map((c: any) =>
+        c.id === id ? { ...c, ...updates } : c
+      )
+      localStorage.setItem('crm_local_clients', JSON.stringify(updated))
+    },
+    onSuccess: (_, { is_archived }) => {
+      qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+      toast.success(is_archived ? "Ariza arxivga o'tkazildi" : "Ariza arxivdan qaytarildi")
+    },
+  })
+}
+
+// Bulk archive clients by IDs or day
+export function useArchiveDayClients() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (clientIds: string[]) => {
+      const now = new Date().toISOString()
+      const updates = {
+        is_archived: true,
+        archived_at: now,
+        updated_at: now,
+      }
+
+      try {
+        const promises = clientIds.map((id) =>
+          updateDoc(doc(db, 'clients', id), updates)
+        )
+        await Promise.allSettled(promises)
+      } catch (err) {
+        console.warn('Firestore bulk archive error:', err)
+      }
+
+      const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+      const updated = localClients.map((c: any) =>
+        clientIds.includes(c.id) ? { ...c, ...updates } : c
+      )
+      localStorage.setItem('crm_local_clients', JSON.stringify(updated))
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+      toast.success("Kunlik arizalar arxivga muhrlandi")
     },
   })
 }

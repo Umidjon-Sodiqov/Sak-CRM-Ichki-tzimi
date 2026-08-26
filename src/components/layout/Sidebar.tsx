@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, Users, CheckSquare, FolderOpen, FileText,
+  LayoutDashboard, Users, Archive, FolderOpen, FileText,
   Bell, Settings, UserCog, Shield, X, ChevronLeft,
   Building2, BarChart2, CreditCard, Sparkles, Plane
 } from 'lucide-react'
@@ -36,7 +36,7 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
       { key: 'cashier', path: '/cashier', icon: CreditCard, label: 'Kassa Terminali', badgeCount: pendingCount, highlight: true }
     ] : []),
     { key: 'clients', path: '/clients', icon: Users, label: 'Mijozlar & Arizalar' },
-    { key: 'tasks', path: '/tasks', icon: CheckSquare, label: 'Vazifalar' },
+    { key: 'archive', path: '/archive', icon: Archive, label: 'Arxiv' },
     { key: 'reports', path: '/reports', icon: BarChart2, label: 'Hisobotlar' },
     { key: 'my_drive', path: '/drive', icon: FolderOpen, label: 'Fayllar' },
     { key: 'documents', path: '/documents', icon: FileText, label: 'Hujjatlar' },
