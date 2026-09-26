@@ -18,6 +18,7 @@ import { useServices, useCreateService, useDeleteService } from '../../hooks/use
 import { soundNotifier, SoundPreset } from '../../lib/sound'
 import { useClearAllClients, useClients } from '../../hooks/useClients'
 import { computeManagerCommissions } from '../../lib/commission'
+import { getRegisteredPassword, saveRegisteredPassword } from '../../hooks/useProfiles'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
@@ -73,11 +74,13 @@ export default function SettingsPage() {
         
         const merged = list.map((p) => {
           const matchedUser = localUsers.find((u: any) => u.id === p.id || (p.email && u.email?.toLowerCase() === p.email.toLowerCase()))
+          const regPass = getRegisteredPassword(p.id, p.email, undefined, p.full_name)
+          const resolvedPass = p.password || p.raw_password || regPass || matchedUser?.password || '123456'
           return {
             ...p,
             email: p.email || matchedUser?.email || null,
-            password: p.password || p.raw_password || matchedUser?.password || null,
-            raw_password: p.raw_password || p.password || matchedUser?.password || null,
+            password: resolvedPass,
+            raw_password: resolvedPass,
             is_active: p.is_active !== false,
           }
         })
@@ -85,11 +88,13 @@ export default function SettingsPage() {
         local.forEach((ls: any) => {
           if (!merged.some((m) => m.id === ls.id)) {
             const matchedUser = localUsers.find((u: any) => u.id === ls.id || (ls.email && u.email?.toLowerCase() === ls.email.toLowerCase()))
+            const regPass = getRegisteredPassword(ls.id, ls.email, undefined, ls.full_name)
+            const resolvedPass = ls.password || ls.raw_password || regPass || matchedUser?.password || '123456'
             merged.push({
               ...ls,
               email: ls.email || matchedUser?.email || null,
-              password: ls.password || matchedUser?.password || null,
-              raw_password: ls.raw_password || ls.password || matchedUser?.password || null,
+              password: resolvedPass,
+              raw_password: resolvedPass,
               is_active: ls.is_active !== false,
             })
           }
@@ -296,6 +301,8 @@ export default function SettingsPage() {
       })
       localStorage.setItem('crm_local_staff', JSON.stringify(localStaff))
 
+      saveRegisteredPassword(authUserId, normalizedEmail, staffForm.password, staffForm.full_name)
+
       setCreatedStaffCreds({
         email: normalizedEmail,
         pass: staffForm.password,
@@ -329,8 +336,10 @@ export default function SettingsPage() {
         payload.email = editStaffTarget.email
       }
       if (editStaffTarget.password || editStaffTarget.raw_password) {
-        payload.password = editStaffTarget.password || editStaffTarget.raw_password
-        payload.raw_password = editStaffTarget.password || editStaffTarget.raw_password
+        const pass = String(editStaffTarget.password || editStaffTarget.raw_password).trim()
+        payload.password = pass
+        payload.raw_password = pass
+        saveRegisteredPassword(editStaffTarget.id, editStaffTarget.email, pass, editStaffTarget.full_name)
       }
 
       await setDoc(doc(db, 'profiles', editStaffTarget.id), payload, { merge: true })

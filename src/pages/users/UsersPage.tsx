@@ -4,7 +4,13 @@ import {
   Copy, Check, UserPlus, Sparkles, Phone, Mail, Lock, Trash2, Ban, ShieldAlert,
   AlertTriangle, Search, RefreshCw, CheckCircle2
 } from 'lucide-react'
-import { useProfiles, useUpdateProfile, useDeleteProfile } from '../../hooks/useProfiles'
+import {
+  useProfiles,
+  useUpdateProfile,
+  useDeleteProfile,
+  getRegisteredPassword,
+  saveRegisteredPassword
+} from '../../hooks/useProfiles'
 import { useI18n } from '../../i18n'
 import { useAuth } from '../../contexts/AuthContext'
 import Badge from '../../components/ui/Badge'
@@ -97,14 +103,25 @@ export default function UsersPage() {
   }, [profiles])
 
   const openEdit = (p: Profile) => {
-    const userPass = p.raw_password || p.password || '123456'
+    const isSuperAdminEmail =
+      p.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' || (p.role === 'super_admin' && !p.email)
+    const displayEmail =
+      p.email ||
+      (isSuperAdminEmail
+        ? 'umidjonsodiqov550@gmail.com'
+        : `${p.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
+    const userPass =
+      getRegisteredPassword(p.id, p.email, displayEmail, p.full_name) ||
+      p.raw_password ||
+      p.password ||
+      '123456'
     setEditTarget(p)
     setFormData({
       role: p.role,
       is_active: p.is_active !== false,
       full_name: p.full_name,
       phone: p.phone || '',
-      email: p.email || '',
+      email: displayEmail,
       password: userPass,
     })
   }
@@ -112,20 +129,32 @@ export default function UsersPage() {
   const saveEdit = async () => {
     if (!editTarget) return
     try {
+      const isSuperAdminEmail =
+        editTarget.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' || (editTarget.role === 'super_admin' && !editTarget.email)
+      const cleanEmail =
+        formData.email.trim().toLowerCase() ||
+        editTarget.email ||
+        (isSuperAdminEmail
+          ? 'umidjonsodiqov550@gmail.com'
+          : `${editTarget.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
+
+      const cleanPass = formData.password?.trim()
+
       const payload: Partial<Profile> = {
         full_name: formData.full_name.trim(),
         role: formData.role,
         is_active: formData.is_active,
         phone: formData.phone.trim() || null,
-        email: formData.email.trim().toLowerCase() || editTarget.email,
+        email: cleanEmail,
       }
-      if (formData.password?.trim()) {
-        payload.password = formData.password.trim()
-        payload.raw_password = formData.password.trim()
+      if (cleanPass) {
+        payload.password = cleanPass
+        payload.raw_password = cleanPass
+        saveRegisteredPassword(editTarget.id, cleanEmail, cleanPass, formData.full_name.trim())
       }
 
       await updateProfile.mutateAsync({ id: editTarget.id, data: payload })
-      toast.success('Xodim ma\'lumotlari va paroli yangilandi')
+      toast.success('Xodim ma\'lumotlari va paroli muvaffaqiyatli saqlandi!')
       setEditTarget(null)
       refetch()
     } catch (err: any) {
@@ -135,7 +164,19 @@ export default function UsersPage() {
 
   const openPasswordModal = (p: Profile) => {
     setPasswordModalTarget(p)
-    setNewPasswordValue(p.raw_password || p.password || '123456')
+    const isSuperAdminEmail =
+      p.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' || (p.role === 'super_admin' && !p.email)
+    const displayEmail =
+      p.email ||
+      (isSuperAdminEmail
+        ? 'umidjonsodiqov550@gmail.com'
+        : `${p.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
+    const currentPass =
+      getRegisteredPassword(p.id, p.email, displayEmail, p.full_name) ||
+      p.raw_password ||
+      p.password ||
+      '123456'
+    setNewPasswordValue(currentPass)
   }
 
   const saveNewPassword = async () => {
@@ -143,16 +184,33 @@ export default function UsersPage() {
       toast.error('Yangi parolni kiriting')
       return
     }
+    const cleanPass = newPasswordValue.trim()
     setSavingPassword(true)
     try {
+      const isSuperAdminEmail =
+        passwordModalTarget.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' ||
+        (passwordModalTarget.role === 'super_admin' && !passwordModalTarget.email)
+      const targetEmail =
+        passwordModalTarget.email ||
+        (isSuperAdminEmail
+          ? 'umidjonsodiqov550@gmail.com'
+          : `${passwordModalTarget.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
+
+      saveRegisteredPassword(passwordModalTarget.id, targetEmail, cleanPass, passwordModalTarget.full_name)
+
       await updateProfile.mutateAsync({
         id: passwordModalTarget.id,
         data: {
-          password: newPasswordValue.trim(),
-          raw_password: newPasswordValue.trim(),
+          password: cleanPass,
+          raw_password: cleanPass,
+          email: targetEmail,
+          full_name: passwordModalTarget.full_name,
+          role: passwordModalTarget.role,
+          is_active: passwordModalTarget.is_active !== false,
+          phone: passwordModalTarget.phone || null,
         }
       })
-      toast.success(`${passwordModalTarget.full_name} paroli muvaffaqiyatli o'zgartirildi!`, {
+      toast.success(`${passwordModalTarget.full_name} yangi paroli muvaffaqiyatli saqlandi!`, {
         icon: '🔑',
         duration: 4000
       })
@@ -272,6 +330,7 @@ export default function UsersPage() {
     const newUserId = crypto.randomUUID()
 
     try {
+      saveRegisteredPassword(newUserId, normalizedEmail, newUserData.password.trim())
       // 1. Insert into profiles in Firestore with email and password
       const authUserId = newUserId
       try {
@@ -542,7 +601,11 @@ export default function UsersPage() {
                     (isSuperAdminEmail
                       ? 'umidjonsodiqov550@gmail.com'
                       : `${p.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
-                  const displayPassword = p.raw_password || p.password || (isSuperAdminEmail ? '123456' : '123456')
+                  const displayPassword =
+                    getRegisteredPassword(p.id, p.email, displayEmail, p.full_name) ||
+                    p.raw_password ||
+                    p.password ||
+                    '123456'
                   const isPassVisible = showAllPasswords || visiblePasswords[p.id]
 
                   return (

@@ -12,6 +12,7 @@ import {
 import { doc, getDoc, getDocs, collection, setDoc, updateDoc, onSnapshot, query, where } from 'firebase/firestore'
 import { auth, db } from '../lib/firebase'
 import { cloudSyncManager } from '../lib/syncManager'
+import { getRegisteredPassword, saveRegisteredPassword } from '../hooks/useProfiles'
 import type { Profile } from '../types'
 import toast from 'react-hot-toast'
 
@@ -240,12 +241,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const checkPassword = (record: any, inputPass: string) => {
-      const storedPass = record.password ?? record.raw_password ?? record.pass ?? record.pin ?? record.rawPassword
-      if (storedPass !== undefined && storedPass !== null && String(storedPass).trim() !== '') {
-        return String(storedPass).trim() === inputPass
+      // 1. Check persistent password registry
+      const regPass = getRegisteredPassword(
+        record?.id,
+        record?.email,
+        cleanInput,
+        record?.full_name || record?.fullName
+      )
+      if (regPass !== undefined && regPass !== null && String(regPass).trim() !== '') {
+        if (String(regPass).trim() === inputPass) return true
       }
-      // If legacy profile had no stored password, accept standard defaults
-      return inputPass === '123456' || inputPass === 'admin123' || inputPass === 'password'
+
+      // 2. Check record fields
+      const storedPass = record?.password ?? record?.raw_password ?? record?.pass ?? record?.pin ?? record?.rawPassword
+      if (storedPass !== undefined && storedPass !== null && String(storedPass).trim() !== '') {
+        if (String(storedPass).trim() === inputPass) return true
+      }
+
+      // 3. If legacy profile had no stored password, accept standard defaults
+      if (!storedPass && !regPass) {
+        return inputPass === '123456' || inputPass === 'admin123' || inputPass === 'password'
+      }
+
+      return false
     }
 
     // 1. Try Firebase Auth first (for accounts registered with Firebase Auth)
@@ -270,6 +288,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         console.warn('Firebase Auth standard login note (proceeding to CRM staff check):', fbErr?.message)
       }
     }
+
+    // Sync latest cloud passwords registry from Firestore
+    try {
+      const regSnap = await getDoc(doc(db, 'system_metadata', 'passwords_registry'))
+      if (regSnap.exists()) {
+        const cloudReg = regSnap.data() as Record<string, string>
+        const localReg = JSON.parse(localStorage.getItem('crm_passwords_registry') || '{}')
+        localStorage.setItem('crm_passwords_registry', JSON.stringify({ ...cloudReg, ...localReg }))
+      }
+    } catch (e) {}
 
     // 2. Check Firestore profiles collection (source of truth across all devices)
     try {
@@ -558,6 +586,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localUsers[userIdx].password = newPassword
       localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
     }
+
+    saveRegisteredPassword(null, cleanEmail, newPassword)
 
     try {
       await sendPasswordResetEmail(auth, cleanEmail)
