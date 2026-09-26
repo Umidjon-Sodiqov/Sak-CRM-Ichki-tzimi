@@ -468,13 +468,48 @@ export function useClearAllClients() {
           const deletePaymentsPromises = paymentsSnap.docs.map((d) => deleteDoc(doc(db, 'payments', d.id)))
           await Promise.allSettled(deletePaymentsPromises)
         } catch (e) {}
+
+        // 5. Delete flight tickets
+        try {
+          const ticketsSnap = await getDocs(collection(db, 'flight_tickets'))
+          const deleteTicketsPromises = ticketsSnap.docs.map((d) => deleteDoc(doc(db, 'flight_tickets', d.id)))
+          await Promise.allSettled(deleteTicketsPromises)
+        } catch (e) {}
+
+        // 6. Delete client/payment related activity logs
+        try {
+          const logsSnap = await getDocs(collection(db, 'activity_logs'))
+          const deleteLogsPromises = logsSnap.docs
+            .filter((d) => {
+              const data = d.data()
+              return !data.entity_type || data.entity_type === 'client' || data.entity_type === 'payment' || data.entity_type === 'order'
+            })
+            .map((d) => deleteDoc(doc(db, 'activity_logs', d.id)))
+          await Promise.allSettled(deleteLogsPromises)
+        } catch (e) {}
+
+        // 7. Reset all manager commissions in profiles to 0
+        try {
+          const profSnap = await getDocs(collection(db, 'profiles'))
+          const profPromises = profSnap.docs.map((p) =>
+            updateDoc(doc(db, 'profiles', p.id), {
+              daily_commission: 0,
+              total_commission: 0,
+              clients_count: 0,
+              updated_at: new Date().toISOString(),
+            })
+          )
+          await Promise.allSettled(profPromises)
+        } catch (e) {}
       } catch (err) {
         console.warn('Firestore clear error, clearing local storage:', err)
       }
 
-      // Clear local storage clients and cache
+      // Clear local storage clients, payments and cache
       localStorage.removeItem('crm_local_clients')
       localStorage.setItem('crm_local_clients', '[]')
+      localStorage.removeItem('crm_local_payments')
+      localStorage.setItem('crm_local_payments', '[]')
 
       // Clear any cached notes/attachments
       try {
@@ -500,8 +535,11 @@ export function useClearAllClients() {
       qc.invalidateQueries({ queryKey: ['cashier-clients'] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       qc.invalidateQueries({ queryKey: ['payments'] })
+      qc.invalidateQueries({ queryKey: ['recent-payments'] })
       qc.invalidateQueries({ queryKey: ['revenue-stats'] })
       qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+      qc.invalidateQueries({ queryKey: ['flight_tickets'] })
+      qc.invalidateQueries({ queryKey: ['profiles'] })
       toast.success("Barcha mijozlar bazadan to'liq o'chirildi va 0 ga tenglashtirildi")
     },
   })

@@ -6,7 +6,7 @@ import {
   Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle, Plane, Smartphone,
   Radio, Ticket, Globe, Compass, Archive, ArrowRight
 } from 'lucide-react'
-import { useClients, useCreateClient, useDeleteClient, useArchiveClient, useArchiveDayClients } from '../../hooks/useClients'
+import { useClients, useCreateClient, useDeleteClient, useArchiveClient, useArchiveDayClients, useClearAllClients } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
 import { useServices, useCreateService } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
@@ -130,6 +130,9 @@ export default function ClientsPage() {
   const deleteClient = useDeleteClient()
   const archiveClientMutation = useArchiveClient()
   const archiveDayMutation = useArchiveDayClients()
+  const clearAllClients = useClearAllClients()
+  const [clearAllOpen, setClearAllOpen] = useState(false)
+  const isSuperAdminOrAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
 
   // Format full Uzbek date & time (day-month-year, hour:minute)
   const formatUzDateTime = (dateStr?: string | null) => {
@@ -556,6 +559,18 @@ export default function ClientsPage() {
             <Sparkles size={16} className="text-emerald-700" />
             <span>Mening 40% Ulushim ({formatUzbekCurrency(myStats.todayCommission)})</span>
           </button>
+
+          {/* Clear Database button for Super Admin / Admin */}
+          {isSuperAdminOrAdmin && (
+            <button
+              onClick={() => setClearAllOpen(true)}
+              className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-danger-50 hover:bg-danger-100 text-danger-700 border border-danger-200 flex items-center gap-1.5 transition-all shadow-2xs hover:shadow-xs"
+              title="Barcha mijozlarni o'chirish va bazani 0 ga tenglashtirish"
+            >
+              <Trash2 size={15} className="text-danger-600" />
+              <span>Bazani tozalash (0 ga)</span>
+            </button>
+          )}
 
           {/* New Client Button */}
           <button
@@ -1619,6 +1634,21 @@ export default function ClientsPage() {
         onConfirm={onDelete}
         loading={deleteClient.isPending}
         message={`"${deleteTarget?.first_name} ${deleteTarget?.last_name || ''}" arizasini o'chirmoqchimisiz?`}
+      />
+
+      {/* Clear all clients confirm dialog */}
+      <ConfirmDialog
+        open={clearAllOpen}
+        onClose={() => setClearAllOpen(false)}
+        onConfirm={async () => {
+          await clearAllClients.mutateAsync()
+          setClearAllOpen(false)
+        }}
+        loading={clearAllClients.isPending}
+        title="Barcha mijozlarni o'chirish (0 ga tenglashtirish)"
+        message="Haqiqatan ham bazadagi barcha mijozlar, arizalar va ularning to'lovlarini butunlay tozalab, 0 ga tenglashtirmoqchimisiz? Ushbu amal ortga qaytarilmaydi."
+        confirmLabel="Ha, barchasini 0 ga tenglashtir"
+        variant="danger"
       />
     </div>
   )
