@@ -18,6 +18,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
 } from 'recharts'
 import clsx from 'clsx'
+import SuperAdminManagerCommissions from '../components/dashboard/SuperAdminManagerCommissions'
 
 function formatCurrency(amount: number): string {
   if (amount >= 1_000_000_000) return `${(amount / 1_000_000_000).toFixed(1)} mlrd so'm`
@@ -269,10 +270,10 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Financial Cards Grid (3 cards: Kirim, Chiqim, Sof Foyda) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {/* Financial Cards Grid (4 cards: Kirim, Chiqim, Sof Foyda, Menejer Ulushi 40%) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {revenueLoading || clientsLoading ? (
-            [1, 2, 3].map(i => <CardSkeleton key={i} />)
+            [1, 2, 3, 4].map(i => <CardSkeleton key={i} />)
           ) : (
             <>
               {/* 1. Tushum (Kirim) - Yashil */}
@@ -307,10 +308,26 @@ export default function Dashboard() {
                 color="bg-teal-600"
                 icon={Sparkles}
               />
+
+              {/* 4. Menejerlar Ulushi (40% Sof Foyda) */}
+              <FinanceCard
+                label={financePeriod === 'today' ? "Bugungi Ulush (40%)" : financePeriod === 'month' ? "Oylik Ulush (40%)" : "Jami Ulush (40%)"}
+                amount={Math.round((financePeriod === 'today' ? financialStats.todayProfit : financePeriod === 'month' ? financialStats.monthProfit : financialStats.totalNetProfit) * 0.40)}
+                badgeText="40% Ulush"
+                badgeBg="bg-indigo-50 text-indigo-700"
+                sublabel="Menejerlarga sof foydadan ajratilgan ulush"
+                color="bg-indigo-600"
+                icon={DollarSign}
+              />
             </>
           )}
         </div>
       </div>
+
+      {/* Super Admin / Admin: Menejerlarning Kunlik 40% Ulushlari Nazorati */}
+      {isAdmin && (
+        <SuperAdminManagerCommissions currentUserId={profile?.id} />
+      )}
 
       {/* Revenue chart — last 30 days */}
       <div className="card p-5">

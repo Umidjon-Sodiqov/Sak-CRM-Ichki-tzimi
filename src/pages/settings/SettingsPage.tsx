@@ -16,7 +16,9 @@ import { useI18n } from '../../i18n'
 import { SERVICES_LIST, formatUzbekCurrency, ServiceDefinition } from '../../lib/services'
 import { useServices, useCreateService, useDeleteService } from '../../hooks/useServices'
 import { soundNotifier, SoundPreset } from '../../lib/sound'
-import { useClearAllClients } from '../../hooks/useClients'
+import { useClearAllClients, useClients } from '../../hooks/useClients'
+import { computeManagerCommissions } from '../../lib/commission'
+import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
@@ -41,6 +43,8 @@ export default function SettingsPage() {
   const { company, updateCompany, loading: companyLoading } = useCompany()
   const qc = useQueryClient()
   const [activeTab, setActiveTab] = useState<Tab>('general')
+  const [selectedManagerId, setSelectedManagerId] = useState<string | null>(null)
+  const { data: allClients = [] } = useClients({ status: 'all' })
 
   // User preferences
   const { data: prefs, refetch: refetchPrefs } = useQuery({
@@ -510,6 +514,52 @@ export default function SettingsPage() {
                 </div>
               </div>
 
+              {/* My Profile & 40% Commission Summary */}
+              {(() => {
+                const myStats = computeManagerCommissions(profile?.id || '', profile?.full_name || '', allClients)
+                return (
+                  <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-500/10 via-teal-50/60 to-emerald-50 border border-emerald-300/80 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <span className="text-[10px] font-black text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
+                          <Sparkles size={14} className="text-emerald-600" />
+                          <span>Sizning Shaxsiy Profilingiz & 40% Ulushingiz</span>
+                        </span>
+                        <h3 className="text-lg font-black text-neutral-900 mt-1">{profile?.full_name}</h3>
+                        <p className="text-xs text-neutral-500">
+                          Roli: <strong className="text-neutral-700">{profile?.role}</strong> · Telefon: {profile?.phone || 'Kiritilmagan'}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => setSelectedManagerId(profile?.id || null)}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 w-fit"
+                      >
+                        <Sparkles size={14} />
+                        <span>To'liq 40% hisobot & Tarix</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-emerald-200/60">
+                      <div className="bg-white/80 rounded-xl p-3 border border-emerald-100">
+                        <p className="text-[11px] font-bold text-emerald-800 uppercase">Bugungi 40% Ulushingiz</p>
+                        <p className="text-xl font-black text-emerald-700 mt-0.5">+{formatUzbekCurrency(myStats.todayCommission)}</p>
+                        <p className="text-[10px] text-neutral-400 mt-0.5">{myStats.todayClientsCount} ta arizadan</p>
+                      </div>
+                      <div className="bg-white/80 rounded-xl p-3 border border-emerald-100">
+                        <p className="text-[11px] font-bold text-primary-900 uppercase">Jami Jamg'arilgan Ulush</p>
+                        <p className="text-xl font-black text-primary-900 mt-0.5">{formatUzbekCurrency(myStats.totalCommission)}</p>
+                        <p className="text-[10px] text-neutral-400 mt-0.5">{myStats.totalClientsCount} ta arizadan</p>
+                      </div>
+                      <div className="bg-white/80 rounded-xl p-3 border border-emerald-100">
+                        <p className="text-[11px] font-bold text-neutral-600 uppercase">Ulush Foizi</p>
+                        <p className="text-xl font-black text-neutral-900 mt-0.5">40% Sof Foyda</p>
+                        <p className="text-[10px] text-neutral-400 mt-0.5">Tizim tomonidan kafolatlangan</p>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })()}
+
               <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200">
                 <p className="text-xs font-bold text-neutral-700">Realtime Tizim holati</p>
                 <div className="flex items-center gap-2 mt-1">
@@ -718,6 +768,7 @@ export default function SettingsPage() {
                       <th className="table-header text-left">Rol</th>
                       <th className="table-header text-left min-w-[220px]">Login & Parol (Super Admin)</th>
                       <th className="table-header text-left">Telefon</th>
+                      <th className="table-header text-left min-w-[190px]">40% Sof Foyda Ulushi</th>
                       <th className="table-header text-center">Holat</th>
                       {isAdmin && <th className="table-header text-right">Boshqaruv (Amallar)</th>}
                     </tr>
@@ -795,6 +846,30 @@ export default function SettingsPage() {
                           </td>
 
                           <td className="table-cell text-xs font-mono text-neutral-600">{s.phone || '—'}</td>
+
+                          {/* 40% Commission */}
+                          <td className="table-cell">
+                            {(() => {
+                              const stats = computeManagerCommissions(s.id, s.full_name, allClients)
+                              return (
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="text-xs font-black text-emerald-700">
+                                    Bugun: +{formatUzbekCurrency(stats.todayCommission)}
+                                  </span>
+                                  <span className="text-[11px] text-neutral-500 font-medium">
+                                    Jami: {formatUzbekCurrency(stats.totalCommission)} ({stats.totalClientsCount} ta)
+                                  </span>
+                                  <button
+                                    onClick={() => setSelectedManagerId(s.id)}
+                                    className="text-[10px] text-primary-600 hover:text-primary-800 font-bold flex items-center gap-1 mt-0.5 text-left w-fit"
+                                  >
+                                    <Sparkles size={11} className="text-amber-500" />
+                                    <span>Hisobotni ko'rish</span>
+                                  </button>
+                                </div>
+                              )
+                            })()}
+                          </td>
 
                           <td className="table-cell text-center">
                             <span
@@ -1498,6 +1573,13 @@ export default function SettingsPage() {
         message="Haqiqatan ham bazadagi barcha mijozlar, kutilayotgan va bajarilgan arizalar ro'yxatini butunlay tozalab, 0 ga tenglashtirmoqchimisiz? Bu amal barcha xodimlar va kassa ekranlarida aks etadi."
         confirmLabel="Ha, barchasini 0 ga tenglashtir"
         variant="danger"
+      />
+
+      {/* Manager Profile & 40% Commissions Modal */}
+      <ManagerProfileModal
+        open={!!selectedManagerId}
+        onClose={() => setSelectedManagerId(null)}
+        targetProfileId={selectedManagerId || undefined}
       />
     </div>
   )

@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Plus, Search, RefreshCw, Phone, Calendar, Paperclip, Loader2,
@@ -29,6 +29,9 @@ import { buildStoragePath } from '../../lib/storage'
 import { SERVICES_LIST, formatUzbekCurrency, ServiceDefinition, findServiceByName } from '../../lib/services'
 import { FlightDatePicker } from '../../components/ui/FlightDatePicker'
 import { ServiceSelector } from '../../components/ui/ServiceSelector'
+import { computeManagerCommissions, persistManagerCommission, calculateClientFinancials } from '../../lib/commission'
+import { showManagerCommissionToast } from '../../components/notifications/ManagerCommissionToast'
+import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import clsx from 'clsx'
 
 const clientSchema = z.object({
@@ -68,7 +71,8 @@ export default function ClientsPage() {
   const [statusFilter, setStatusFilter] = useState('all')
   const [scopeFilter, setScopeFilter] = useState<'today' | 'pending' | 'all'>('today')
   const [addOpen, setAddOpen] = useState(false)
-  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false)
+  const [profileModalOpen, setProfileModalOpen] = useState(false)
+  const [selectedManagerId, setSelectedManagerId] = useState<string | undefined>(undefined)
   const [deleteTarget, setDeleteTarget] = useState<Client | null>(null)
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
   const [uploading, setUploading] = useState(false)
@@ -271,6 +275,11 @@ export default function ClientsPage() {
   const todayTotalIncome = todayCompleted.reduce((sum, c) => sum + Number(c.service_price || c.amount || 0), 0)
   const todayPendingCount = todayClients.filter((c) => c.status === 'pending').length
 
+  // Dynamic 40% commission calculation for current user/manager
+  const myStats = useMemo(() => {
+    return computeManagerCommissions(userId, profile?.full_name || '', rawClients)
+  }, [userId, profile?.full_name, rawClients])
+
   const handleFileAdd = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
     setPendingFiles((prev) => [
@@ -314,14 +323,23 @@ export default function ClientsPage() {
       const managerFullName = assignedProfile?.full_name || profile?.full_name || user?.displayName || 'Menejer'
       const managerPhone = assignedProfile?.phone || profile?.phone || null
 
+      const price = Number(data.service_price) || 0
+      const cost = Number(data.service_cost) || 0
+      const netProfit = Math.max(0, price - cost)
+      const managerCommission = Math.round(netProfit * 0.40)
+
       const result = await createClient.mutateAsync({
         first_name: data.first_name,
         last_name: data.last_name || '',
         phone: data.phone || null,
         service_type: data.service_type,
-        service_cost: Number(data.service_cost) || 0,
-        service_price: Number(data.service_price) || 0,
-        amount: Number(data.service_price) || 0,
+        service_cost: cost,
+        service_price: price,
+        amount: price,
+        net_profit: netProfit,
+        manager_commission_rate: 40,
+        manager_commission_amount: managerCommission,
+        manager_commission_status: 'earned',
         status: data.status || 'pending',
         payment_status: 'pending',
         assigned_to: assignedManagerId,
@@ -360,20 +378,48 @@ export default function ClientsPage() {
 
       await uploadFiles(result.id)
 
+      // Persist 40% commission to manager's profile
+      const commissionResult = await persistManagerCommission(assignedManagerId, {
+        clientId: result.id,
+        clientName: `${data.first_name} ${data.last_name || ''}`.trim(),
+        serviceType: data.service_type,
+        revenue: price,
+        cost: cost,
+        netProfit: netProfit,
+        commission: managerCommission,
+      })
+
+      // Pop Toastify-style rich notification showing manager's 40% share
+      showManagerCommissionToast({
+        clientName: `${data.first_name} ${data.last_name || ''}`.trim(),
+        serviceType: data.service_type,
+        revenue: price,
+        cost: cost,
+        netProfit: netProfit,
+        commission: managerCommission,
+        dailyTotal: commissionResult?.updatedDailyCommission,
+        onViewDetails: () => {
+          setSelectedManagerId(assignedManagerId)
+          setProfileModalOpen(true)
+        },
+      })
+
       try {
         await addDoc(collection(db, 'activity_logs'), {
           user_id: userId,
           action: 'create',
           entity_type: 'client',
           entity_id: result.id,
-          description: `Yangi ariza: ${data.first_name} ${data.last_name} (${data.service_type}${isFlightService && flightDetails.iata_route ? ` - ${flightDetails.iata_route}` : ''})`,
+          description: `Yangi ariza: ${data.first_name} ${data.last_name} (${data.service_type}) | Sof foyda: ${netProfit} so'm, Menejer ulushi (40%): ${managerCommission} so'm`,
           created_at: new Date().toISOString(),
         })
       } catch (e) {}
 
-      toast.success('Ariza kassa terminaliga yuborildi (Kutilmoqda)')
+      toast.success('Ariza kassa terminaliga yuborildi')
       qc.invalidateQueries({ queryKey: ['clients'] })
       qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+      qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
       setAddOpen(false)
 
       setFlightDetails({
@@ -427,27 +473,21 @@ export default function ClientsPage() {
         <div>
           <h1 className="text-2xl font-black text-neutral-900 tracking-tight">Mijozlar & Arizalar</h1>
           <p className="text-sm text-neutral-500 mt-1">
-            Kunlik arizalarni qabul qilish, to'lovni tasdiqlash va arxivga muhrlash
+            Kunlik mijozlar arizalarini qabul qilish va xizmat ko'rsatish
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Archive Day Button */}
+          {/* Manager 40% Commission Profile Button */}
           <button
-            onClick={() => setArchiveConfirmOpen(true)}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 flex items-center gap-1.5 transition-all shadow-2xs hover:shadow-xs"
-            title="Bugungi arizalarni arxivga muhrlash"
+            onClick={() => {
+              setSelectedManagerId(userId)
+              setProfileModalOpen(true)
+            }}
+            className="px-4 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-100 hover:from-emerald-100 hover:to-teal-200 text-emerald-950 border border-emerald-300 flex items-center gap-2 transition-all shadow-xs hover:shadow"
+            title="Mening 40% ulushlarim va profilingiz"
           >
-            <Archive size={15} className="text-amber-700" />
-            <span>Kunni yakunlash & Arxivlash</span>
-          </button>
-
-          {/* Go to Archive Page */}
-          <button
-            onClick={() => navigate('/archive')}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border border-neutral-200 flex items-center gap-1.5 transition-all"
-          >
-            <span>Arxivga o'tish</span>
-            <ArrowRight size={14} />
+            <Sparkles size={16} className="text-emerald-700" />
+            <span>Mening 40% Ulushim ({formatUzbekCurrency(myStats.todayCommission)})</span>
           </button>
 
           {/* New Client Button */}
@@ -466,43 +506,104 @@ export default function ClientsPage() {
         </div>
       </div>
 
-      {/* Live Manager Banner */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="card p-4 bg-white flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-primary-50 text-primary-600 flex items-center justify-center flex-shrink-0">
-            <DollarSign size={24} />
+      {/* Live Manager Commission & Financial Stats */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Card 1: Today's 40% Commission for Manager */}
+        <div
+          onClick={() => {
+            setSelectedManagerId(userId)
+            setProfileModalOpen(true)
+          }}
+          className="card p-4 bg-gradient-to-br from-emerald-500/10 via-emerald-50/60 to-teal-50 border border-emerald-300/80 rounded-2xl cursor-pointer hover:shadow-card-hover transition-all group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-bold text-emerald-900 uppercase tracking-wider">
+              Bugungi 40% Ulushingiz
+            </span>
+            <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+              <Sparkles size={16} />
+            </div>
           </div>
-          <div>
-            <p className="text-xs font-semibold text-neutral-400 uppercase">Bugungi jami tushum</p>
-            <p className="text-xl font-black text-neutral-900">{formatUzbekCurrency(todayTotalIncome)}</p>
-            <p className="text-[11px] text-emerald-600 font-medium mt-0.5">{todayCompleted.length} ta to'langan ariza</p>
+          <p className="text-2xl font-black text-emerald-800 tracking-tight">
+            +{formatUzbekCurrency(myStats.todayCommission)}
+          </p>
+          <div className="mt-2 text-xs text-emerald-700 font-medium flex items-center justify-between">
+            <span>Bugungi arizalaringiz:</span>
+            <span className="font-bold">{myStats.todayClientsCount} ta</span>
           </div>
+          <p className="text-[11px] text-emerald-600/90 mt-1 font-semibold flex items-center gap-1">
+            <span>Batafsil hisobotni ko'rish</span>
+            <ArrowRight size={11} />
+          </p>
         </div>
 
-        <div className="card p-4 bg-white flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
-            <Clock size={24} className="animate-pulse" />
+        {/* Card 2: Total Accumulated 40% Commission */}
+        <div
+          onClick={() => {
+            setSelectedManagerId(userId)
+            setProfileModalOpen(true)
+          }}
+          className="card p-4 bg-gradient-to-br from-primary-500/10 via-indigo-50/60 to-blue-50 border border-primary-300/80 rounded-2xl cursor-pointer hover:shadow-card-hover transition-all group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-bold text-primary-950 uppercase tracking-wider">
+              Umumiy Jamg'arma Ulushingiz
+            </span>
+            <div className="w-8 h-8 rounded-xl bg-primary-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+              <DollarSign size={16} />
+            </div>
           </div>
-          <div>
-            <p className="text-xs font-semibold text-neutral-400 uppercase">Kassada kutilmoqda</p>
-            <p className="text-xl font-black text-amber-600">{todayPendingCount} ta ariza</p>
-            <p className="text-[11px] text-neutral-400 mt-0.5">Kassir to'lovni kutmoqda</p>
+          <p className="text-2xl font-black text-primary-900 tracking-tight">
+            {formatUzbekCurrency(myStats.totalCommission)}
+          </p>
+          <div className="mt-2 text-xs text-primary-800 font-medium flex items-center justify-between">
+            <span>Jami mijozlaringiz:</span>
+            <span className="font-bold">{myStats.totalClientsCount} ta</span>
           </div>
+          <p className="text-[11px] text-primary-600/90 mt-1 font-semibold flex items-center gap-1">
+            <span>Profil tarixini ko'rish</span>
+            <ArrowRight size={11} />
+          </p>
         </div>
 
-        <div className="card p-4 bg-white flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
-            <CheckCircle2 size={24} />
+        {/* Card 3: Today's Total Income */}
+        <div className="card p-4 bg-white border border-neutral-200/80 rounded-2xl flex flex-col justify-between">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-bold text-neutral-500 uppercase tracking-wider">
+              Bugungi Jami Tushum
+            </span>
+            <div className="w-8 h-8 rounded-xl bg-neutral-900 text-white flex items-center justify-center shadow-xs">
+              <TrendingUp size={16} />
+            </div>
           </div>
-          <div>
-            <p className="text-xs font-semibold text-neutral-400 uppercase">
-              {scopeFilter === 'today' ? 'Bugungi faol arizalar' : 'Jami arizalar'}
-            </p>
-            <p className="text-xl font-black text-neutral-900">{clients.length} ta</p>
-            <p className="text-[11px] text-neutral-400 mt-0.5">
-              {scopeFilter === 'today' ? 'Yangi kun boshlanganda toza boshlanadi' : 'Tizimdagi umumiy soni'}
-            </p>
+          <p className="text-2xl font-black text-neutral-900 tracking-tight">
+            {formatUzbekCurrency(todayTotalIncome)}
+          </p>
+          <div className="mt-2 text-xs text-neutral-500 flex items-center justify-between">
+            <span>To'langan arizalar:</span>
+            <span className="font-bold text-emerald-600">{todayCompleted.length} ta</span>
           </div>
+          <p className="text-[11px] text-neutral-400 mt-1 font-medium">Ofis bo'yicha jami kirim</p>
+        </div>
+
+        {/* Card 4: Pending Cashier Count */}
+        <div className="card p-4 bg-white border border-neutral-200/80 rounded-2xl flex flex-col justify-between">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">
+              Kassada Kutilmoqda
+            </span>
+            <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
+              <Clock size={16} className="animate-pulse" />
+            </div>
+          </div>
+          <p className="text-2xl font-black text-amber-600 tracking-tight">
+            {todayPendingCount} ta ariza
+          </p>
+          <div className="mt-2 text-xs text-neutral-500 flex items-center justify-between">
+            <span>To'lov kutilmoqda:</span>
+            <span className="font-bold text-amber-600">{todayPendingCount} ta</span>
+          </div>
+          <p className="text-[11px] text-neutral-400 mt-1 font-medium">Kassir to'lovni kutmoqda</p>
         </div>
       </div>
 
@@ -619,10 +720,12 @@ export default function ClientsPage() {
                   <th className="table-header text-left">Xizmat & Detallar</th>
                   <th className="table-header text-right">Kirim (To'lov)</th>
                   <th className="table-header text-right">Chiqim</th>
+                  <th className="table-header text-right">Sof Foyda</th>
+                  <th className="table-header text-right">Ulush (40%)</th>
                   <th className="table-header text-center">Status</th>
                   <th className="table-header text-left">Mas'ul / Menejer</th>
                   <th className="table-header text-left">Sana & Vaqt</th>
-                  <th className="table-header w-24 text-right">Amallar</th>
+                  <th className="table-header w-20 text-right">Amallar</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100">
@@ -731,7 +834,19 @@ export default function ClientsPage() {
                       {/* Chiqim */}
                       <td className="table-cell text-right">
                         <span className="text-xs text-neutral-500">
-                          {formatUzbekCurrency(cost)}
+                          {cost > 0 ? `-${formatUzbekCurrency(cost)}` : '0 so\'m'}
+                        </span>
+                      </td>
+
+                      {/* Sof Foyda */}
+                      <td className="table-cell text-right font-bold text-neutral-900 text-xs">
+                        {formatUzbekCurrency(Math.max(0, price - cost))}
+                      </td>
+
+                      {/* Menejer Ulushi (40%) */}
+                      <td className="table-cell text-right">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-black bg-emerald-100 text-emerald-800">
+                          +{formatUzbekCurrency(Math.round(Math.max(0, price - cost) * 0.40))}
                         </span>
                       </td>
 
@@ -751,8 +866,18 @@ export default function ClientsPage() {
                       </td>
 
                       {/* Mas'ul hodim */}
-                      <td className="table-cell text-xs font-medium text-neutral-800">
-                        {client.manager_name || client.creator_name || client.creator_profile?.full_name || client.assigned_profile?.full_name || profiles?.find(p => p.id === client.assigned_to || p.id === client.created_by)?.full_name || 'Menejer'}
+                      <td className="table-cell text-xs font-medium text-neutral-800" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          onClick={() => {
+                            setSelectedManagerId(client.assigned_to || client.created_by || undefined)
+                            setProfileModalOpen(true)
+                          }}
+                          className="hover:text-primary-600 hover:underline text-left font-semibold flex items-center gap-1 group/m"
+                          title="Menejer profilingiz va ulushini ko'rish"
+                        >
+                          <span>{client.manager_name || client.creator_name || client.creator_profile?.full_name || client.assigned_profile?.full_name || profiles?.find(p => p.id === client.assigned_to || p.id === client.created_by)?.full_name || 'Menejer'}</span>
+                          <Sparkles size={11} className="text-amber-500 opacity-0 group-hover/m:opacity-100 transition-opacity" />
+                        </button>
                       </td>
 
                       {/* Vaqt (Oy, sana, yil, soat va daqiqa) */}
@@ -795,27 +920,12 @@ export default function ClientsPage() {
         )}
       </div>
 
-      {/* Bulk Archive Day Confirmation Modal */}
-      {archiveConfirmOpen && (
-        <ConfirmDialog
-          open={archiveConfirmOpen}
-          onClose={() => setArchiveConfirmOpen(false)}
-          onConfirm={async () => {
-            const idsToArchive = clients.map((c) => c.id)
-            if (idsToArchive.length === 0) {
-              toast.error('Arxivlash uchun faol arizalar mavjud emas')
-              setArchiveConfirmOpen(false)
-              return
-            }
-            await archiveDayMutation.mutateAsync(idsToArchive)
-            setArchiveConfirmOpen(false)
-          }}
-          title="Kunni yakunlash va arizalarni arxivga muhrlash"
-          message={`Joriy kundagi barcha (${clients.length} ta) arizalar to'liq sanasi, oyi, yili va soati bilan Arxiv bo'limiga muhrlanadi. Ertangi yangi kun toza ro'yxat bilan ochiladi. Davom ettirasizmi?`}
-          confirmLabel="Ha, arxivga muhrlash"
-          variant="warning"
-        />
-      )}
+      {/* Manager Profile & 40% Commissions Modal */}
+      <ManagerProfileModal
+        open={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        targetProfileId={selectedManagerId}
+      />
 
       {/* Add Client Modal */}
       <Modal
@@ -1020,9 +1130,13 @@ export default function ClientsPage() {
           <div className="p-4 bg-emerald-50/70 rounded-2xl border border-emerald-200 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-black text-emerald-950 uppercase tracking-wider">
-                Moliyaviy Hisob-Kitob & Sof Foyda
+                Moliyaviy Hisob-Kitob & 40% Ulush Taqsimoti
               </span>
-              {isGovService ? (
+              {currentCost === 0 ? (
+                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded">
+                  ✨ Chiqimsiz (100% Sof foyda)
+                </span>
+              ) : isGovService ? (
                 <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded">
                   🏛️ Davlat to'lovi (Qat'iy stavka)
                 </span>
@@ -1040,32 +1154,75 @@ export default function ClientsPage() {
                 </label>
                 <input
                   type="number"
+                  min="0"
+                  step="1000"
                   className="input font-bold text-emerald-700 bg-white"
                   placeholder="0"
                   {...form.register('service_price', { valueAsNumber: true })}
                 />
-                <p className="text-[10px] text-emerald-800 mt-1">Mijozdan olinadigan jami to'lov</p>
+                <p className="text-[10px] text-emerald-800 mt-1">Mijozdan olinadigan jami summa</p>
               </div>
 
               <div>
-                <label className="text-xs font-bold text-neutral-800 block mb-1">
-                  Tannarx (Chiqim)
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-neutral-800">
+                    Tannarx (Chiqim)
+                  </label>
+                  {currentCost > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => form.setValue('service_cost', 0)}
+                      className="text-[10px] text-emerald-600 hover:underline font-bold"
+                    >
+                      Chiqimsiz qilish (0)
+                    </button>
+                  )}
+                </div>
                 <input
                   type="number"
+                  min="0"
+                  step="1000"
                   className="input font-semibold text-neutral-700 bg-white"
-                  placeholder="0"
+                  placeholder="0 (agar chiqim bo'lmasa 0 qoldiring)"
                   {...form.register('service_cost', { valueAsNumber: true })}
                 />
-                <p className="text-[10px] text-neutral-600 mt-1">Avia/xizmat tannarxi yoki davlat boji</p>
+                <p className="text-[10px] text-neutral-600 mt-1">
+                  {currentCost > 0 ? "Avia/xizmat tannarxi yoki davlat boji" : "Davlat to'lovi/chiqim yo'q bo'lsa 0 so'm"}
+                </p>
               </div>
             </div>
 
-            <div className="pt-2 border-t border-emerald-200 flex items-center justify-between bg-emerald-100/60 p-3 rounded-xl">
-              <span className="text-xs font-bold text-emerald-950">Sof Foyda (Daromad):</span>
-              <span className="text-base font-black text-emerald-700">
-                +{formatUzbekCurrency(currentProfit)}
-              </span>
+            {/* Live Profit & 40% Share Calculation Box */}
+            <div className="pt-2 border-t border-emerald-200 space-y-2 bg-emerald-100/70 p-3 rounded-xl">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-emerald-950">
+                  Sof Foyda ({currentCost > 0 ? "Kirim - Chiqim" : "Chiqimsiz to'liq kirim"}):
+                </span>
+                <span className="text-sm font-black text-emerald-800">
+                  +{formatUzbekCurrency(Math.max(0, currentProfit))}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between pt-1 border-t border-emerald-200/70">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles size={14} className="text-amber-500 shrink-0" />
+                  <span className="text-xs font-black text-neutral-900">
+                    Menejerning 40% Ulushi:
+                  </span>
+                </div>
+                <span className="text-sm font-black text-emerald-700 bg-white px-2.5 py-0.5 rounded-lg border border-emerald-300 shadow-xs">
+                  +{formatUzbekCurrency(Math.round(Math.max(0, currentProfit) * 0.40))}
+                </span>
+              </div>
+
+              {currentCost === 0 && currentPrice > 0 && (
+                <div className="text-[10.5px] text-emerald-800 bg-white/80 p-2 rounded-lg border border-emerald-200 flex items-start gap-1.5">
+                  <span className="text-emerald-600 font-bold shrink-0">✓</span>
+                  <span>
+                    <strong>Chiqim (davlat to'lovi) mavjud emas:</strong> Kiritilgan to'liq summa (<span className="font-bold">{formatUzbekCurrency(currentPrice)}</span>) sof foyda deb hisoblandi va uning <strong>40% ulushi ({formatUzbekCurrency(Math.round(currentPrice * 0.40))})</strong> menejerga ajratiladi!
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 

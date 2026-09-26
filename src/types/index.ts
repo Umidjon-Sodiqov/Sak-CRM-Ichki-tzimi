@@ -19,6 +19,13 @@ export interface Profile {
   language: string
   created_at: string
   updated_at: string
+  daily_commission?: number
+  total_commission?: number
+  commission_rate?: number
+  clients_count?: number
+  daily_clients_count?: number
+  last_commission_date?: string
+  commissions_by_date?: Record<string, { count: number; net_profit: number; commission: number; revenue: number; cost: number }>
 }
 
 export interface FlightDetails {
@@ -69,6 +76,10 @@ export interface Client {
   sim_details?: SimDetails | null
   is_archived?: boolean | null
   archived_at?: string | null
+  net_profit?: number | null
+  manager_commission_rate?: number | null
+  manager_commission_amount?: number | null
+  manager_commission_status?: string | null
 }
 
 export interface ClientNote {

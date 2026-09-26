@@ -15,6 +15,10 @@ import { format } from 'date-fns'
 import toast from 'react-hot-toast'
 import { collection, doc, setDoc, addDoc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
+import { useClients } from '../../hooks/useClients'
+import { computeManagerCommissions } from '../../lib/commission'
+import { formatUzbekCurrency } from '../../lib/services'
+import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import type { Profile, UserRole } from '../../types'
 import clsx from 'clsx'
 
@@ -22,12 +26,14 @@ export default function UsersPage() {
   const { t, language } = useI18n()
   const { profile: currentProfile, user: currentUser } = useAuth()
   const { data: profiles, isLoading, error, refetch } = useProfiles()
+  const { data: allClients = [] } = useClients({ status: 'all' })
   const updateProfile = useUpdateProfile()
   const deleteProfile = useDeleteProfile()
 
   const [searchQuery, setSearchQuery] = useState('')
   const [editTarget, setEditTarget] = useState<Profile | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
+  const [selectedManagerId, setSelectedManagerId] = useState<string | null>(null)
   const [passwordModalTarget, setPasswordModalTarget] = useState<Profile | null>(null)
   const [newPasswordValue, setNewPasswordValue] = useState('')
   const [savingPassword, setSavingPassword] = useState(false)
@@ -520,6 +526,7 @@ export default function UsersPage() {
                     </div>
                   </th>
                   <th className="table-header text-left">Telefon</th>
+                  <th className="table-header text-left min-w-[190px]">40% Sof Foyda Ulushi</th>
                   <th className="table-header text-center">Holat</th>
                   <th className="table-header text-center">Qo'shilgan</th>
                   <th className="table-header min-w-[160px] text-right">Boshqaruv (Amallar)</th>
@@ -669,6 +676,30 @@ export default function UsersPage() {
 
                       {/* Phone */}
                       <td className="table-cell text-neutral-600 text-xs font-mono">{p.phone || '—'}</td>
+
+                      {/* 40% Commission */}
+                      <td className="table-cell">
+                        {(() => {
+                          const stats = computeManagerCommissions(p.id, p.full_name, allClients)
+                          return (
+                            <div className="flex flex-col gap-0.5">
+                              <span className="text-xs font-black text-emerald-700">
+                                Bugun: +{formatUzbekCurrency(stats.todayCommission)}
+                              </span>
+                              <span className="text-[11px] text-neutral-500 font-medium">
+                                Jami: {formatUzbekCurrency(stats.totalCommission)} ({stats.totalClientsCount} ta)
+                              </span>
+                              <button
+                                onClick={() => setSelectedManagerId(p.id)}
+                                className="text-[10px] text-primary-600 hover:text-primary-800 font-bold flex items-center gap-1 mt-0.5 text-left w-fit"
+                              >
+                                <Sparkles size={11} className="text-amber-500" />
+                                <span>Batafsil hisobot</span>
+                              </button>
+                            </div>
+                          )
+                        })()}
+                      </td>
 
                       {/* Status */}
                       <td className="table-cell text-center">
@@ -1020,6 +1051,13 @@ export default function UsersPage() {
           </div>
         </div>
       </Modal>
+
+      {/* Manager Profile & 40% Commissions Modal */}
+      <ManagerProfileModal
+        open={!!selectedManagerId}
+        onClose={() => setSelectedManagerId(null)}
+        targetProfileId={selectedManagerId || undefined}
+      />
     </div>
   )
 }

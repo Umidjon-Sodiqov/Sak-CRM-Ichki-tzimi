@@ -396,7 +396,7 @@ export default function ArchivePage() {
                 Arxivlangan kunlik bo'limlar topilmadi
               </h3>
               <p className="text-xs text-neutral-500 mt-1 max-w-md mx-auto">
-                Tanlangan qidiruv yoki davr filtri bo'yicha hech qanday kun mavjud emas. Yangi kun boshlanganda yoki "Kunni yakunlash & Arxivlash" tugmasi bosilganda bu yerda yangi kunlik bo'lim paydo bo'ladi.
+                Tanlangan qidiruv yoki davr filtri bo'yicha hech qanday kun mavjud emas. Yangi kun boshlanganda yoki arizalar arxivlanganda bu yerda yangi kunlik bo'lim avtomatik paydo bo'ladi.
               </p>
             </div>
           ) : (

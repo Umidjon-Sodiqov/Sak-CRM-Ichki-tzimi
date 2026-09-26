@@ -9,6 +9,10 @@ import { useAuth } from '../../contexts/AuthContext'
 import { useCompany } from '../../contexts/CompanyContext'
 import { useUnreadCount } from '../../hooks/useNotifications'
 import { useClients } from '../../hooks/useClients'
+import { computeManagerCommissions } from '../../lib/commission'
+import { formatUzbekCurrency } from '../../lib/services'
+import ManagerProfileModal from '../modals/ManagerProfileModal'
+import { useMemo, useState } from 'react'
 import clsx from 'clsx'
 
 interface SidebarProps {
@@ -19,11 +23,18 @@ interface SidebarProps {
 
 export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProps) {
   const { t } = useI18n()
-  const { profile } = useAuth()
+  const { profile, user } = useAuth()
   const { company } = useCompany()
   const { data: unreadCount } = useUnreadCount()
   const { data: clients } = useClients({ status: 'pending' })
+  const { data: allClients = [] } = useClients({ status: 'all' })
   const navigate = useNavigate()
+  const [profileModalOpen, setProfileModalOpen] = useState(false)
+
+  const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
+  const myStats = useMemo(() => {
+    return computeManagerCommissions(userId, profile?.full_name || '', allClients)
+  }, [userId, profile?.full_name, allClients])
 
   const isSuperAdmin = profile?.role === 'super_admin'
   const isCashier = profile?.role === 'cashier'
@@ -130,8 +141,37 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
         )}
       </nav>
 
+      {/* Manager 40% Commission Widget */}
+      <div className="px-3 pt-2">
+        <button
+          onClick={() => {
+            onCloseMobile()
+            setProfileModalOpen(true)
+          }}
+          className="w-full text-left p-3 rounded-2xl bg-gradient-to-br from-emerald-500/10 via-teal-50 to-emerald-50 border border-emerald-200/80 hover:border-emerald-300 transition-all shadow-2xs group"
+          title="Mening 40% ulushim: Profil va hisobot"
+        >
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-black text-emerald-800 uppercase tracking-wider flex items-center gap-1">
+              <Sparkles size={12} className="text-emerald-600" />
+              <span>Ulushim (40%)</span>
+            </span>
+            <span className="text-[10px] font-bold px-1.5 py-0.2 bg-emerald-600 text-white rounded-md">
+              Bugun
+            </span>
+          </div>
+          <p className="text-sm font-black text-emerald-900 truncate">
+            +{formatUzbekCurrency(myStats.todayCommission)}
+          </p>
+          <div className="text-[10px] text-emerald-700/80 mt-1 flex items-center justify-between font-medium">
+            <span>Jami jamg'arma:</span>
+            <span className="font-bold text-neutral-800">{formatUzbekCurrency(myStats.totalCommission)}</span>
+          </div>
+        </button>
+      </div>
+
       {/* Settings at bottom */}
-      <div className="px-3 py-4 border-t border-neutral-100">
+      <div className="px-3 py-3 border-t border-neutral-100">
         <NavLink
           to="/settings"
           onClick={onCloseMobile}
@@ -178,6 +218,13 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
         </button>
         {sidebarContent}
       </aside>
+
+      {/* Manager Profile & 40% Commissions Modal */}
+      <ManagerProfileModal
+        open={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        targetProfileId={userId}
+      />
     </>
   )
 }

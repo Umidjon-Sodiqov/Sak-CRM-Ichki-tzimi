@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import { useI18n } from '../../i18n'
 import { formatUzbekCurrency, findServiceByName } from '../../lib/services'
 import { soundNotifier, SoundPreset } from '../../lib/sound'
+import { persistManagerCommission } from '../../lib/commission'
 import Modal from '../../components/ui/Modal'
 import Badge from '../../components/ui/Badge'
 import ReceiptModal from '../../components/cashier/ReceiptModal'
@@ -238,14 +239,31 @@ export default function CashierPage() {
         localStorage.setItem('crm_local_clients', JSON.stringify(local))
       }
 
-      // 4. Broadcast to other tabs/devices
+      // 4. Update manager 40% commission records
+      const netProfit = Math.max(0, (selectedClient.service_price || amount) - (selectedClient.service_cost || 0))
+      const commission = Math.round(netProfit * 0.40)
+      const mgrId = selectedClient.assigned_to || selectedClient.created_by
+      if (mgrId) {
+        persistManagerCommission(mgrId, {
+          clientId: selectedClient.id,
+          clientName: `${selectedClient.first_name} ${selectedClient.last_name || ''}`.trim(),
+          serviceType: selectedClient.service_type || 'Xizmat',
+          revenue: selectedClient.service_price || amount,
+          cost: selectedClient.service_cost || 0,
+          netProfit: netProfit,
+          commission: commission,
+          dateStr: format(new Date(), 'yyyy-MM-dd')
+        }).catch((err) => console.warn('Manager commission update err:', err))
+      }
+
+      // 5. Broadcast to other tabs/devices
       if (typeof BroadcastChannel !== 'undefined') {
         const bc = new BroadcastChannel('crm_realtime_sync')
         bc.postMessage({ type: 'PAYMENT_CONFIRMED', clientId: selectedClient.id })
         bc.close()
       }
 
-      // 5. Sound & feedback
+      // 6. Sound & feedback
       if (soundEnabled) soundNotifier.playSuccessSound()
       toast.success(`To'lov qabul qilindi: ${formatUzbekCurrency(amount)}`)
 

@@ -126,9 +126,9 @@ export default function ArchiveDayCard({
         </div>
 
         {/* Spacious Financial Blocks */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3.5 rounded-xl bg-neutral-50 border border-neutral-200/80 group-hover:border-amber-200/80 transition-colors my-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-xl bg-neutral-50 border border-neutral-200/80 group-hover:border-amber-200/80 transition-colors my-2">
           <div className="space-y-1">
-            <span className="text-[11px] font-bold text-neutral-500 uppercase tracking-wider block">
+            <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">
               Jami Kirim
             </span>
             <span className="text-sm font-black text-blue-950 block">
@@ -136,8 +136,8 @@ export default function ArchiveDayCard({
             </span>
           </div>
 
-          <div className="space-y-1 border-t sm:border-t-0 sm:border-l border-neutral-200/80 pt-2 sm:pt-0 sm:pl-3">
-            <span className="text-[11px] font-bold text-neutral-500 uppercase tracking-wider block">
+          <div className="space-y-1 border-l border-neutral-200/80 pl-2.5">
+            <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">
               Davlat boji
             </span>
             <span className="text-sm font-bold text-rose-950 block">
@@ -145,12 +145,21 @@ export default function ArchiveDayCard({
             </span>
           </div>
 
-          <div className="space-y-1 border-t sm:border-t-0 sm:border-l border-neutral-200/80 pt-2 sm:pt-0 sm:pl-3">
-            <span className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider block">
+          <div className="space-y-1 border-t sm:border-t-0 sm:border-l border-neutral-200/80 pt-2 sm:pt-0 sm:pl-2.5">
+            <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">
               Sof Foyda
             </span>
             <span className="text-sm font-black text-emerald-700 block">
               +{formatUzbekCurrency(stats.totalProfit)}
+            </span>
+          </div>
+
+          <div className="space-y-1 border-t sm:border-t-0 sm:border-l border-neutral-200/80 pt-2 sm:pt-0 sm:pl-2.5">
+            <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
+              Ulush (40%)
+            </span>
+            <span className="text-sm font-black text-emerald-800 block">
+              +{formatUzbekCurrency(Math.round(Math.max(0, stats.totalProfit) * 0.40))}
             </span>
           </div>
         </div>

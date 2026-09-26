@@ -129,6 +129,12 @@ export function useCreateClient() {
         service_type: data.service_type || null,
         service_cost: Number(data.service_cost) || 0,
         service_price: Number(data.service_price) || 0,
+        net_profit: data.net_profit !== undefined ? data.net_profit : Math.max(0, (Number(data.service_price) || 0) - (Number(data.service_cost) || 0)),
+        manager_commission_rate: data.manager_commission_rate || 40,
+        manager_commission_amount: data.manager_commission_amount !== undefined
+          ? data.manager_commission_amount
+          : Math.round(Math.max(0, (Number(data.service_price) || 0) - (Number(data.service_cost) || 0)) * 0.40),
+        manager_commission_status: data.manager_commission_status || 'earned',
         payment_status: data.payment_status || 'pending',
         cashier_id: data.cashier_id || null,
         cashier_confirmed_at: data.cashier_confirmed_at || null,

@@ -86,7 +86,7 @@ export default function ArchiveDayRow({
       </div>
 
       {/* Center financial metrics: Spacious with clear columns */}
-      <div className="grid grid-cols-3 gap-3 sm:gap-6 bg-neutral-50/80 group-hover:bg-white rounded-xl p-3 sm:px-5 sm:py-2.5 border border-neutral-100 group-hover:border-amber-200 transition-colors flex-1 max-w-xl">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 bg-neutral-50/80 group-hover:bg-white rounded-xl p-3 sm:px-5 sm:py-2.5 border border-neutral-100 group-hover:border-amber-200 transition-colors flex-1 max-w-2xl">
         {/* Kirim */}
         <div>
           <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block">
@@ -114,6 +114,16 @@ export default function ArchiveDayRow({
           </span>
           <span className="text-sm sm:text-base font-black text-emerald-700 block mt-0.5">
             +{formatUzbekCurrency(stats.totalProfit)}
+          </span>
+        </div>
+
+        {/* Menejer Ulushi 40% */}
+        <div>
+          <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
+            Ulush (40%)
+          </span>
+          <span className="text-sm sm:text-base font-black text-emerald-800 block mt-0.5">
+            +{formatUzbekCurrency(Math.round(Math.max(0, stats.totalProfit) * 0.40))}
           </span>
         </div>
       </div>

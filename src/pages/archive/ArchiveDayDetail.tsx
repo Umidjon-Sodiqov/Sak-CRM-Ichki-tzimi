@@ -284,7 +284,10 @@ export default function ArchiveDayDetail({
               +{formatUzbekCurrency(stats.totalProfit)}
             </span>
           </div>
-          <p className="text-[11px] text-emerald-600 mt-0.5 font-medium">Tashkilot sof daromadi</p>
+          <p className="text-[11px] text-emerald-600 mt-0.5 font-medium flex items-center justify-between">
+            <span>Tashkilot daromadi</span>
+            <span className="font-bold text-emerald-800">40% ulush: +{formatUzbekCurrency(Math.round(Math.max(0, stats.totalProfit) * 0.40))}</span>
+          </p>
         </div>
       </div>
 
@@ -444,6 +447,9 @@ export default function ArchiveDayDetail({
                           <span className="text-emerald-700 font-bold">
                             Foyda: +{formatUzbekCurrency(profit)}
                           </span>
+                        </div>
+                        <div className="text-[10px] font-black text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded w-fit mt-1">
+                          Ulush (40%): +{formatUzbekCurrency(Math.round(Math.max(0, profit) * 0.40))}
                         </div>
                       </td>
 

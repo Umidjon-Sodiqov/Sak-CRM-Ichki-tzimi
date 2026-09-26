@@ -218,6 +218,11 @@ class SoundNotifier {
       console.warn('Could not play success sound:', e)
     }
   }
+
+  // Play cash register & reward celebration sound for commission and payment
+  playPaymentConfirmedSound() {
+    this.playNewOrderSound('cash_register')
+  }
 }
 
 export const soundNotifier = new SoundNotifier()
