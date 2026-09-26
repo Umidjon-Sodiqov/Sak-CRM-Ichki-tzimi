@@ -51,7 +51,7 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
     { key: 'reports', path: '/reports', icon: BarChart2, label: 'Hisobotlar' },
     { key: 'my_drive', path: '/drive', icon: FolderOpen, label: 'Fayllar' },
     { key: 'documents', path: '/documents', icon: FileText, label: 'Hujjatlar' },
-    { key: 'notifications', path: '/notifications', icon: Bell, label: 'Bildirishnomalar', badge: true },
+    { key: 'flights', path: '/flights', icon: Plane, label: 'Aviabiletlar' },
   ]
 
   const adminNavItems = [
@@ -106,7 +106,7 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
                 {item.badgeCount}
               </span>
             ) : null}
-            {item.badge && unreadCount && unreadCount > 0 ? (
+            {(item as any).badge && unreadCount && unreadCount > 0 ? (
               <span className="ml-auto min-w-[20px] h-5 bg-danger-500 text-white text-xs rounded-full flex items-center justify-center px-1">
                 {unreadCount > 99 ? '99+' : unreadCount}
               </span>

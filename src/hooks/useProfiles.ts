@@ -15,15 +15,20 @@ export function useProfiles() {
   return useQuery({
     queryKey: ['profiles'],
     queryFn: async () => {
+      const deletedIds: string[] = JSON.parse(localStorage.getItem('crm_deleted_user_ids') || '[]')
       try {
         const snapshot = await getDocs(collection(db, 'profiles'))
-        const list: Profile[] = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        } as Profile))
+        const list: Profile[] = snapshot.docs
+          .map((d) => ({
+            id: d.id,
+            ...d.data(),
+          } as Profile))
+          .filter((p) => !deletedIds.includes(p.id))
 
-        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-        const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
+        const localUsers = (JSON.parse(localStorage.getItem('crm_local_users') || '[]') as any[])
+          .filter((u) => !deletedIds.includes(u.id))
+        const localStaff = (JSON.parse(localStorage.getItem('crm_local_staff') || '[]') as any[])
+          .filter((s) => !deletedIds.includes(s.id))
         
         // Enrich Firestore profiles with passwords if available locally
         const merged = list.map((p) => {
@@ -197,9 +202,20 @@ export function useDeleteProfile() {
       const filteredUsers = localUsers.filter((u: any) => u.id !== id)
       localStorage.setItem('crm_local_users', JSON.stringify(filteredUsers))
 
+      // Track deleted profile IDs so it never reappears
+      const deletedIds = JSON.parse(localStorage.getItem('crm_deleted_user_ids') || '[]')
+      if (!deletedIds.includes(id)) {
+        deletedIds.push(id)
+        localStorage.setItem('crm_deleted_user_ids', JSON.stringify(deletedIds))
+      }
+
       return id
     },
-    onSuccess: () => {
+    onSuccess: (deletedId) => {
+      qc.setQueryData(['profiles'], (old: Profile[] | undefined) => {
+        if (!old) return []
+        return old.filter((p) => p.id !== deletedId)
+      })
       qc.invalidateQueries({ queryKey: ['profiles'] })
       qc.invalidateQueries({ queryKey: ['staff'] })
     },

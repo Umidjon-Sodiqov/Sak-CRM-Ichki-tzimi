@@ -9,6 +9,7 @@ import { useI18n } from '../../i18n'
 import { useAuth } from '../../contexts/AuthContext'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
+import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import { TableSkeleton } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { format } from 'date-fns'
@@ -526,7 +527,6 @@ export default function UsersPage() {
                     </div>
                   </th>
                   <th className="table-header text-left">Telefon</th>
-                  <th className="table-header text-left min-w-[190px]">40% Sof Foyda Ulushi</th>
                   <th className="table-header text-center">Holat</th>
                   <th className="table-header text-center">Qo'shilgan</th>
                   <th className="table-header min-w-[160px] text-right">Boshqaruv (Amallar)</th>
@@ -676,30 +676,6 @@ export default function UsersPage() {
 
                       {/* Phone */}
                       <td className="table-cell text-neutral-600 text-xs font-mono">{p.phone || '—'}</td>
-
-                      {/* 40% Commission */}
-                      <td className="table-cell">
-                        {(() => {
-                          const stats = computeManagerCommissions(p.id, p.full_name, allClients)
-                          return (
-                            <div className="flex flex-col gap-0.5">
-                              <span className="text-xs font-black text-emerald-700">
-                                Bugun: +{formatUzbekCurrency(stats.todayCommission)}
-                              </span>
-                              <span className="text-[11px] text-neutral-500 font-medium">
-                                Jami: {formatUzbekCurrency(stats.totalCommission)} ({stats.totalClientsCount} ta)
-                              </span>
-                              <button
-                                onClick={() => setSelectedManagerId(p.id)}
-                                className="text-[10px] text-primary-600 hover:text-primary-800 font-bold flex items-center gap-1 mt-0.5 text-left w-fit"
-                              >
-                                <Sparkles size={11} className="text-amber-500" />
-                                <span>Batafsil hisobot</span>
-                              </button>
-                            </div>
-                          )
-                        })()}
-                      </td>
 
                       {/* Status */}
                       <td className="table-cell text-center">
@@ -1057,6 +1033,18 @@ export default function UsersPage() {
         open={!!selectedManagerId}
         onClose={() => setSelectedManagerId(null)}
         targetProfileId={selectedManagerId || undefined}
+      />
+
+      {/* Confirm Delete Employee Dialog */}
+      <ConfirmDialog
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteUser}
+        loading={deleting || deleteProfile.isPending}
+        title="Xodimni tizimdan o'chirish"
+        message={`Rostdan ham "${deleteTarget?.full_name}" (${deleteTarget?.email || 'xodim'}) xodimini butunlay o'chirib tashlamoqchimisiz? Ushbu xodim tizimdan butunlay o'chiriladi.`}
+        confirmLabel="Ha, butunlay o'chirilsin"
+        variant="danger"
       />
     </div>
   )

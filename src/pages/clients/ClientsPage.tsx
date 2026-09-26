@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Plus, Search, RefreshCw, Phone, Calendar, Paperclip, Loader2,
-  Clock, CheckCircle2, DollarSign, TrendingUp, Sparkles, User, Briefcase,
+  Clock, CheckCircle2, DollarSign, TrendingUp, Sparkles, User, Users, Briefcase,
   Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle, Plane, Smartphone,
   Radio, Ticket, Globe, Compass, Archive, ArrowRight
 } from 'lucide-react'
@@ -81,11 +81,29 @@ export default function ClientsPage() {
   const [flightDetails, setFlightDetails] = useState<FlightDetails>({
     iata_route: '',
     flight_date: '',
+    flight_time: '08:30',
     airline: '',
     flight_number: '',
     pnr: '',
     ticket_number: '',
   })
+  const [passengerCount, setPassengerCount] = useState<number>(1)
+  const [passengersList, setPassengersList] = useState<Array<{ name: string; passport?: string; phone?: string }>>([
+    { name: '', passport: '', phone: '' }
+  ])
+
+  // Helpers for comma formatted money inputs (e.g. 1,000,000)
+  const formatCommaNum = (val: number | string | undefined | null): string => {
+    if (val === undefined || val === null || val === '') return ''
+    const numStr = String(val).replace(/\D/g, '')
+    if (!numStr) return ''
+    return Number(numStr).toLocaleString('en-US')
+  }
+
+  const parseDigitsNum = (val: string): number => {
+    const digits = val.replace(/\D/g, '')
+    return digits ? parseInt(digits, 10) : 0
+  }
 
   // SIM card specific details state
   const [simDetails, setSimDetails] = useState<SimDetails>({
@@ -328,6 +346,23 @@ export default function ClientsPage() {
       const netProfit = Math.max(0, price - cost)
       const managerCommission = Math.round(netProfit * 0.40)
 
+      const finalPassengers: Array<{ name: string; passport?: string; phone?: string }> = passengerCount >= 2
+        ? passengersList.slice(0, passengerCount).map((p, idx) => ({
+            name: p?.name?.trim() || (idx === 0 ? `${data.first_name} ${data.last_name || ''}`.trim() : `Yo'lovchi ${idx + 1}`),
+            passport: p?.passport?.trim() || undefined,
+            phone: p?.phone?.trim() || (idx === 0 ? (data.phone || undefined) : undefined),
+          }))
+        : [{
+            name: `${data.first_name} ${data.last_name || ''}`.trim(),
+            phone: data.phone || undefined,
+          }]
+
+      const enrichedFlightDetails: FlightDetails | null = isFlightService ? {
+        ...flightDetails,
+        passenger_count: passengerCount,
+        passengers: finalPassengers,
+      } : null
+
       const result = await createClient.mutateAsync({
         first_name: data.first_name,
         last_name: data.last_name || '',
@@ -372,9 +407,41 @@ export default function ClientsPage() {
           updated_at: new Date().toISOString(),
         } : undefined),
         notes: data.notes || null,
-        flight_details: isFlightService ? flightDetails : null,
+        flight_details: enrichedFlightDetails,
         sim_details: isSimService ? simDetails : null,
       })
+
+      // Sync with dedicated Aviabiletlar (flight_tickets) collection
+      if (isFlightService) {
+        try {
+          await addDoc(collection(db, 'flight_tickets'), {
+            client_id: result.id,
+            client_name: `${data.first_name} ${data.last_name || ''}`.trim(),
+            client_phone: data.phone || null,
+            airline: flightDetails.airline || 'Aviakompaniya',
+            flight_number: flightDetails.flight_number || null,
+            iata_route: flightDetails.iata_route || 'TAS - DXB',
+            flight_date: flightDetails.flight_date || new Date().toISOString().split('T')[0],
+            flight_time: flightDetails.flight_time || '08:30',
+            pnr: flightDetails.pnr || null,
+            ticket_number: flightDetails.ticket_number || null,
+            passenger_count: passengerCount,
+            passengers: finalPassengers,
+            price: price,
+            cost: cost,
+            net_profit: netProfit,
+            manager_id: assignedManagerId,
+            manager_name: managerFullName,
+            status: 'confirmed',
+            notes: data.notes || null,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          qc.invalidateQueries({ queryKey: ['flight_tickets'] })
+        } catch (fErr) {
+          console.warn('Could not sync flight_tickets collection:', fErr)
+        }
+      }
 
       await uploadFiles(result.id)
 
@@ -1033,11 +1100,25 @@ export default function ClientsPage() {
                   <p className="text-[10px] text-sky-700 mt-1">Shahar / Aeroport IATA kodlari (TAS, DXB, IST, JED, MOW)</p>
                 </div>
 
-                <div>
-                  <FlightDatePicker
-                    value={flightDetails.flight_date || ''}
-                    onChange={(dateStr) => setFlightDetails(d => ({ ...d, flight_date: dateStr }))}
-                  />
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <FlightDatePicker
+                      value={flightDetails.flight_date || ''}
+                      onChange={(dateStr) => setFlightDetails(d => ({ ...d, flight_date: dateStr }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-sky-900 flex items-center gap-1 mb-1">
+                      <Clock size={12} className="text-sky-600" />
+                      Parvoz Soati
+                    </label>
+                    <input
+                      type="time"
+                      className="input text-xs font-mono font-bold bg-white"
+                      value={flightDetails.flight_time || '08:30'}
+                      onChange={(e) => setFlightDetails(d => ({ ...d, flight_time: e.target.value }))}
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -1067,6 +1148,105 @@ export default function ClientsPage() {
                     onChange={(e) => setFlightDetails(d => ({ ...d, pnr: e.target.value.toUpperCase() }))}
                   />
                 </div>
+              </div>
+
+              {/* Passenger count and multiple passengers */}
+              <div className="p-3 bg-white/90 rounded-xl border border-sky-200/80 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-sky-950">
+                    <Users size={14} className="text-sky-600" />
+                    <span>Yo'lovchilar soni</span>
+                  </div>
+                  <div className="flex items-center gap-2 bg-sky-50 px-2 py-1 rounded-xl border border-sky-200">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = Math.max(1, passengerCount - 1)
+                        setPassengerCount(next)
+                        setPassengersList(prev => prev.slice(0, next))
+                      }}
+                      disabled={passengerCount <= 1}
+                      className="w-6 h-6 rounded-lg bg-white hover:bg-sky-100 text-sky-900 font-bold text-xs flex items-center justify-center disabled:opacity-30 border border-sky-200"
+                    >
+                      -
+                    </button>
+                    <span className="text-xs font-black text-sky-900 min-w-[20px] text-center">
+                      {passengerCount} kishi
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = passengerCount + 1
+                        setPassengerCount(next)
+                        setPassengersList(prev => {
+                          const copy = [...prev]
+                          while (copy.length < next) copy.push({ name: '', passport: '', phone: '' })
+                          return copy
+                        })
+                      }}
+                      className="w-6 h-6 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs flex items-center justify-center"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {passengerCount >= 2 && (
+                  <div className="space-y-2 pt-1 border-t border-sky-100">
+                    <p className="text-[11px] font-bold text-sky-900">
+                      Barcha yo'lovchilar ma'lumotlari ({passengerCount} nafar):
+                    </p>
+                    {Array.from({ length: passengerCount }).map((_, idx) => (
+                      <div key={idx} className="p-2.5 bg-sky-50/50 rounded-lg border border-sky-200/60 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          className="input text-xs bg-white"
+                          placeholder={`${idx + 1}-yo'lovchi F.I.O`}
+                          value={passengersList[idx]?.name || ''}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            setPassengersList(prev => {
+                              const copy = [...prev]
+                              if (!copy[idx]) copy[idx] = { name: '' }
+                              copy[idx].name = val
+                              return copy
+                            })
+                          }}
+                        />
+                        <input
+                          type="text"
+                          className="input text-xs uppercase font-mono bg-white"
+                          placeholder="Pasport №"
+                          value={passengersList[idx]?.passport || ''}
+                          onChange={(e) => {
+                            const val = e.target.value.toUpperCase()
+                            setPassengersList(prev => {
+                              const copy = [...prev]
+                              if (!copy[idx]) copy[idx] = { name: '' }
+                              copy[idx].passport = val
+                              return copy
+                            })
+                          }}
+                        />
+                        <input
+                          type="tel"
+                          className="input text-xs font-mono bg-white"
+                          placeholder="Telefon (ixtiyoriy)"
+                          value={passengersList[idx]?.phone || ''}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            setPassengersList(prev => {
+                              const copy = [...prev]
+                              if (!copy[idx]) copy[idx] = { name: '' }
+                              copy[idx].phone = val
+                              return copy
+                            })
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <p className="text-[11px] text-sky-800 italic bg-sky-100/60 p-2 rounded-lg">
@@ -1128,38 +1308,26 @@ export default function ClientsPage() {
 
           {/* FINANCIALS & LIVE PROFIT CALCULATION */}
           <div className="p-4 bg-emerald-50/70 rounded-2xl border border-emerald-200 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-emerald-950 uppercase tracking-wider">
-                Moliyaviy Hisob-Kitob & 40% Ulush Taqsimoti
-              </span>
-              {currentCost === 0 ? (
-                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded">
-                  ✨ Chiqimsiz (100% Sof foyda)
-                </span>
-              ) : isGovService ? (
-                <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded">
-                  🏛️ Davlat to'lovi (Qat'iy stavka)
-                </span>
-              ) : (
-                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">
-                  Erkin / Dinamik narx
-                </span>
-              )}
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-bold text-emerald-900 block mb-1">
                   Mijoz to'lovi (Kirim) *
                 </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1000"
-                  className="input font-bold text-emerald-700 bg-white"
-                  placeholder="0"
-                  {...form.register('service_price', { valueAsNumber: true })}
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    className="input font-bold text-emerald-700 bg-white pr-14"
+                    placeholder="1,000,000"
+                    value={formatCommaNum(currentPrice)}
+                    onChange={(e) => {
+                      const num = parseDigitsNum(e.target.value)
+                      form.setValue('service_price', num, { shouldValidate: true })
+                    }}
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-400 font-bold">
+                    so'm
+                  </span>
+                </div>
                 <p className="text-[10px] text-emerald-800 mt-1">Mijozdan olinadigan jami summa</p>
               </div>
 
@@ -1178,14 +1346,21 @@ export default function ClientsPage() {
                     </button>
                   )}
                 </div>
-                <input
-                  type="number"
-                  min="0"
-                  step="1000"
-                  className="input font-semibold text-neutral-700 bg-white"
-                  placeholder="0 (agar chiqim bo'lmasa 0 qoldiring)"
-                  {...form.register('service_cost', { valueAsNumber: true })}
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    className="input font-semibold text-neutral-700 bg-white pr-14"
+                    placeholder="0"
+                    value={formatCommaNum(currentCost)}
+                    onChange={(e) => {
+                      const num = parseDigitsNum(e.target.value)
+                      form.setValue('service_cost', num, { shouldValidate: true })
+                    }}
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-400 font-bold">
+                    so'm
+                  </span>
+                </div>
                 <p className="text-[10px] text-neutral-600 mt-1">
                   {currentCost > 0 ? "Avia/xizmat tannarxi yoki davlat boji" : "Davlat to'lovi/chiqim yo'q bo'lsa 0 so'm"}
                 </p>
@@ -1196,7 +1371,7 @@ export default function ClientsPage() {
             <div className="pt-2 border-t border-emerald-200 space-y-2 bg-emerald-100/70 p-3 rounded-xl">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-emerald-950">
-                  Sof Foyda ({currentCost > 0 ? "Kirim - Chiqim" : "Chiqimsiz to'liq kirim"}):
+                  Sof Foyda:
                 </span>
                 <span className="text-sm font-black text-emerald-800">
                   +{formatUzbekCurrency(Math.max(0, currentProfit))}
@@ -1214,15 +1389,6 @@ export default function ClientsPage() {
                   +{formatUzbekCurrency(Math.round(Math.max(0, currentProfit) * 0.40))}
                 </span>
               </div>
-
-              {currentCost === 0 && currentPrice > 0 && (
-                <div className="text-[10.5px] text-emerald-800 bg-white/80 p-2 rounded-lg border border-emerald-200 flex items-start gap-1.5">
-                  <span className="text-emerald-600 font-bold shrink-0">✓</span>
-                  <span>
-                    <strong>Chiqim (davlat to'lovi) mavjud emas:</strong> Kiritilgan to'liq summa (<span className="font-bold">{formatUzbekCurrency(currentPrice)}</span>) sof foyda deb hisoblandi va uning <strong>40% ulushi ({formatUzbekCurrency(Math.round(currentPrice * 0.40))})</strong> menejerga ajratiladi!
-                  </span>
-                </div>
-              )}
             </div>
           </div>
 

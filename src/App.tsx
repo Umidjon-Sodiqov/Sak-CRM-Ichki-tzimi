@@ -14,7 +14,7 @@ import CashierPage from './pages/cashier/CashierPage'
 import ArchivePage from './pages/archive/ArchivePage'
 import MyDrivePage from './pages/drive/MyDrivePage'
 import DocumentsPage from './pages/documents/DocumentsPage'
-import NotificationsPage from './pages/notifications/NotificationsPage'
+import FlightsPage from './pages/flights/FlightsPage'
 import UsersPage from './pages/users/UsersPage'
 import SettingsPage from './pages/settings/SettingsPage'
 import AuditLogsPage from './pages/AuditLogsPage'
@@ -102,7 +102,8 @@ function AppRoutes() {
         <Route path="tasks" element={<Navigate to="/archive" replace />} />
         <Route path="drive" element={<MyDrivePage />} />
         <Route path="documents" element={<DocumentsPage />} />
-        <Route path="notifications" element={<NotificationsPage />} />
+        <Route path="flights" element={<FlightsPage />} />
+        <Route path="notifications" element={<FlightsPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="users" element={isSuperAdmin ? <UsersPage /> : <Navigate to="/" replace />} />

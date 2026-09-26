@@ -28,14 +28,59 @@ export interface Profile {
   commissions_by_date?: Record<string, { count: number; net_profit: number; commission: number; revenue: number; cost: number }>
 }
 
+export interface Passenger {
+  name: string
+  passport?: string
+  phone?: string
+  ticket_number?: string
+  seat?: string
+}
+
 export interface FlightDetails {
   iata_route?: string // Masalan: "TAS - DXB", "TAS - IST", "SKD - JED"
   flight_date?: string // Masalan: "2026-09-15"
+  flight_time?: string // Masalan: "14:30"
   airline?: string // Masalan: "Uzbekistan Airways", "Flydubai", "Turkish Airlines"
   flight_number?: string // Masalan: "HY-101", "FZ-762"
   pnr?: string // Masalan: "ABC123" (Bron kodi)
   ticket_number?: string // Masalan: "250-1234567890"
   passenger_count?: number
+  passengers?: Passenger[]
+  departure_city?: string
+  arrival_city?: string
+  trip_type?: 'one_way' | 'round_trip'
+  return_flight_date?: string
+  return_flight_time?: string
+}
+
+export interface FlightTicket {
+  id: string
+  client_id?: string | null
+  client_name: string
+  client_phone?: string | null
+  airline: string
+  flight_number?: string | null
+  iata_route: string
+  departure_city?: string
+  arrival_city?: string
+  trip_type?: 'one_way' | 'round_trip'
+  flight_date: string // YYYY-MM-DD
+  flight_time?: string // HH:mm
+  return_flight_date?: string | null
+  return_flight_time?: string | null
+  pnr?: string | null
+  ticket_number?: string | null
+  passenger_count: number
+  passengers: Passenger[]
+  price: number
+  cost: number
+  net_profit: number
+  manager_id?: string | null
+  manager_name?: string | null
+  status: 'confirmed' | 'pending' | 'flown' | 'cancelled'
+  notes?: string | null
+  created_at: string
+  updated_at: string
 }
 
 export interface SimDetails {
