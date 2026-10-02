@@ -12,12 +12,17 @@ import ManagerProfileModal from '../modals/ManagerProfileModal'
 import { format, isToday, isYesterday, subDays } from 'date-fns'
 import clsx from 'clsx'
 import type { Profile, Client } from '../../types'
+import { useAuth } from '../../contexts/AuthContext'
 
 interface SuperAdminManagerCommissionsProps {
   currentUserId?: string
 }
 
 export default function SuperAdminManagerCommissions({ currentUserId }: SuperAdminManagerCommissionsProps) {
+  const { profile } = useAuth()
+  const isSuperAdminOrAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  if (!isSuperAdminOrAdmin) return null
+
   const { data: profiles = [], isLoading: profilesLoading } = useProfiles()
   const { data: clients = [], isLoading: clientsLoading } = useClients()
 

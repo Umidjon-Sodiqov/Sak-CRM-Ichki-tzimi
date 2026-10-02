@@ -12,6 +12,7 @@ import { parseISO, format } from 'date-fns'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import type { Client, Profile } from '../../types'
+import { useAuth } from '../../contexts/AuthContext'
 
 interface ArchiveDayDetailProps {
   dayKey: string // "YYYY-MM-DD"
@@ -36,6 +37,10 @@ export default function ArchiveDayDetail({
   const [serviceFilter, setServiceFilter] = useState('all')
   const [paymentFilter, setPaymentFilter] = useState('all')
   const [managerFilter, setManagerFilter] = useState('all')
+
+  const { profile, user } = useAuth()
+  const isSuperAdminOrAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  const currentUserId = profile?.id || user?.id
 
   const dayInfo = getDayTitleUz(dayKey)
 
@@ -285,8 +290,14 @@ export default function ArchiveDayDetail({
             </span>
           </div>
           <p className="text-[11px] text-emerald-600 mt-0.5 font-medium flex items-center justify-between">
-            <span>Tashkilot daromadi</span>
-            <span className="font-bold text-emerald-800">40% ulush: +{formatUzbekCurrency(Math.round(Math.max(0, stats.totalProfit) * 0.40))}</span>
+            <span>{isSuperAdminOrAdmin ? "Tashkilot daromadi" : "Ofis jami"}</span>
+            {isSuperAdminOrAdmin ? (
+              <span className="font-bold text-emerald-800">40% ulush: +{formatUzbekCurrency(Math.round(Math.max(0, stats.totalProfit) * 0.40))}</span>
+            ) : (
+              <span className="font-bold text-emerald-800">
+                Sizning ulushingiz: +{formatUzbekCurrency(Math.round(Math.max(0, clients.filter(c => c.assigned_to === currentUserId || c.created_by === currentUserId).reduce((sum, c) => sum + Math.max(0, (Number(c.service_price || c.amount) || 0) - (Number(c.service_cost) || 0)), 0)) * 0.40))}
+              </span>
+            )}
           </p>
         </div>
       </div>
@@ -445,12 +456,20 @@ export default function ArchiveDayDetail({
                           <span>Boj: {formatUzbekCurrency(chiqim)}</span>
                           <span>•</span>
                           <span className="text-emerald-700 font-bold">
-                            Foyda: +{formatUzbekCurrency(profit)}
+                            Foyda: {isSuperAdminOrAdmin || client.assigned_to === currentUserId || client.created_by === currentUserId
+                              ? `+${formatUzbekCurrency(profit)}`
+                              : '—'}
                           </span>
                         </div>
-                        <div className="text-[10px] font-black text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded w-fit mt-1">
-                          Ulush (40%): +{formatUzbekCurrency(Math.round(Math.max(0, profit) * 0.40))}
-                        </div>
+                        {(isSuperAdminOrAdmin || client.assigned_to === currentUserId || client.created_by === currentUserId) ? (
+                          <div className="text-[10px] font-black text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded w-fit mt-1">
+                            Ulush (40%): +{formatUzbekCurrency(Math.round(Math.max(0, profit) * 0.40))}
+                          </div>
+                        ) : (
+                          <div className="text-[10px] text-neutral-400 font-medium mt-1 select-none">
+                            Ulush: Maxfiy
+                          </div>
+                        )}
                       </td>
 
                       {/* To'lov holati */}

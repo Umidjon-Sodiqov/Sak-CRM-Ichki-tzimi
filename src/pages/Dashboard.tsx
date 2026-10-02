@@ -112,7 +112,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 
 export default function Dashboard() {
   const { t, language } = useI18n()
-  const { profile } = useAuth()
+  const { profile, user } = useAuth()
   const { data: stats, isLoading: statsLoading } = useDashboardStats()
   const { data: revenue, isLoading: revenueLoading } = useRevenueStats()
   const { data: chartData, isLoading: chartLoading } = useRevenueChart()
@@ -194,6 +194,63 @@ export default function Dashboard() {
       totalCount,
     }
   }, [allClients, allPayments, revenue])
+
+  // Current manager's personal 40% commission & personal net profit
+  const currentUserId = profile?.id || user?.id
+  const myFinancialStats = useMemo(() => {
+    const clientsList = allClients || []
+    const myClients = clientsList.filter(c => c.assigned_to === currentUserId || c.created_by === currentUserId)
+    const paidMyClients = myClients.filter(c => c.payment_status === 'paid' || c.status === 'completed' || c.cashier_confirmed_at)
+    
+    // Today
+    const todayMy = paidMyClients.filter(c => {
+      const dateStr = c.cashier_confirmed_at || c.updated_at || c.created_at
+      return dateStr ? isToday(new Date(dateStr)) : false
+    })
+    const todayMyProfit = Math.max(0, todayMy.reduce((sum, c) => {
+      const p = Number(c.service_price || c.amount) || 0
+      const cost = Number(c.service_cost) || 0
+      return sum + Math.max(0, p - cost)
+    }, 0))
+    const todayMyCommission = Math.round(todayMyProfit * 0.40)
+
+    // Month
+    const now = new Date()
+    const mStart = startOfMonth(now)
+    const mEnd = endOfMonth(now)
+    const monthMy = paidMyClients.filter(c => {
+      const dateStr = c.cashier_confirmed_at || c.updated_at || c.created_at
+      if (!dateStr) return false
+      const d = new Date(dateStr)
+      return d >= mStart && d <= mEnd
+    })
+    const monthMyProfit = Math.max(0, monthMy.reduce((sum, c) => {
+      const p = Number(c.service_price || c.amount) || 0
+      const cost = Number(c.service_cost) || 0
+      return sum + Math.max(0, p - cost)
+    }, 0))
+    const monthMyCommission = Math.round(monthMyProfit * 0.40)
+
+    // Total
+    const totalMyProfit = Math.max(0, paidMyClients.reduce((sum, c) => {
+      const p = Number(c.service_price || c.amount) || 0
+      const cost = Number(c.service_cost) || 0
+      return sum + Math.max(0, p - cost)
+    }, 0))
+    const totalMyCommission = Math.round(totalMyProfit * 0.40)
+
+    return {
+      todayMyProfit,
+      todayMyCommission,
+      todayMyCount: todayMy.length,
+      monthMyProfit,
+      monthMyCommission,
+      monthMyCount: monthMy.length,
+      totalMyProfit,
+      totalMyCommission,
+      totalMyCount: paidMyClients.length,
+    }
+  }, [allClients, currentUserId])
 
   const chartRows = chartData ?? []
   const maxChartValue = Math.max(...(chartRows.map(d => d.amount) ?? [1]))
@@ -300,22 +357,30 @@ export default function Dashboard() {
 
               {/* 3. Sof Foyda - 1 ta yagona card */}
               <FinanceCard
-                label={financePeriod === 'today' ? "Bugungi Sof Foyda" : financePeriod === 'month' ? "Oylik Sof Foyda" : "Jami Sof Foyda"}
-                amount={financePeriod === 'today' ? financialStats.todayProfit : financePeriod === 'month' ? financialStats.monthProfit : financialStats.totalNetProfit}
-                badgeText="Kirim - Chiqim"
+                label={!isAdmin
+                  ? (financePeriod === 'today' ? "Sizning Bugungi Sof Foydangiz" : financePeriod === 'month' ? "Sizning Oylik Sof Foydangiz" : "Sizning Jami Sof Foydangiz")
+                  : (financePeriod === 'today' ? "Bugungi Sof Foyda" : financePeriod === 'month' ? "Oylik Sof Foyda" : "Jami Sof Foyda")}
+                amount={!isAdmin
+                  ? (financePeriod === 'today' ? myFinancialStats.todayMyProfit : financePeriod === 'month' ? myFinancialStats.monthMyProfit : myFinancialStats.totalMyProfit)
+                  : (financePeriod === 'today' ? financialStats.todayProfit : financePeriod === 'month' ? financialStats.monthProfit : financialStats.totalNetProfit)}
+                badgeText={!isAdmin ? "Shaxsiy foyda" : "Kirim - Chiqim"}
                 badgeBg="bg-teal-50 text-teal-800"
-                sublabel="Chiqimlar ayirilgandan keyingi sof daromad"
+                sublabel={!isAdmin ? "Sizning arizalaringizdan sof daromad" : "Chiqimlar ayirilgandan keyingi sof daromad"}
                 color="bg-teal-600"
                 icon={Sparkles}
               />
 
               {/* 4. Menejerlar Ulushi (40% Sof Foyda) */}
               <FinanceCard
-                label={financePeriod === 'today' ? "Bugungi Ulush (40%)" : financePeriod === 'month' ? "Oylik Ulush (40%)" : "Jami Ulush (40%)"}
-                amount={Math.round((financePeriod === 'today' ? financialStats.todayProfit : financePeriod === 'month' ? financialStats.monthProfit : financialStats.totalNetProfit) * 0.40)}
+                label={!isAdmin
+                  ? (financePeriod === 'today' ? "Sizning Bugungi 40% Ulushingiz" : financePeriod === 'month' ? "Sizning Oylik 40% Ulushingiz" : "Sizning Jami 40% Ulushingiz")
+                  : (financePeriod === 'today' ? "Bugungi Menejerlar Ulushi (40%)" : financePeriod === 'month' ? "Oylik Menejerlar Ulushi (40%)" : "Jami Menejerlar Ulushi (40%)")}
+                amount={!isAdmin
+                  ? (financePeriod === 'today' ? myFinancialStats.todayMyCommission : financePeriod === 'month' ? myFinancialStats.monthMyCommission : myFinancialStats.totalMyCommission)
+                  : Math.round((financePeriod === 'today' ? financialStats.todayProfit : financePeriod === 'month' ? financialStats.monthProfit : financialStats.totalNetProfit) * 0.40)}
                 badgeText="40% Ulush"
                 badgeBg="bg-indigo-50 text-indigo-700"
-                sublabel="Menejerlarga sof foydadan ajratilgan ulush"
+                sublabel={!isAdmin ? "Faqat sizga tegishli 40% ulush" : "Barcha menejerlarga sof foydadan ajratilgan ulush"}
                 color="bg-indigo-600"
                 icon={DollarSign}
               />

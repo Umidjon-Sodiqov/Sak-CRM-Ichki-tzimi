@@ -28,16 +28,27 @@ class CloudSyncManager {
   }
 
   private async syncClientsToFirestore() {
-    const localClients: Client[] = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
-    if (!localClients.length) return
-
     try {
       const snap = await getDocs(collection(db, 'clients'))
       const cloudIds = new Set(snap.docs.map((d) => d.id))
 
-      for (const client of localClients) {
-        if (!client.id) continue
-        // If client is only local or not in cloud, write to Firestore
+      const localClients: Client[] = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+      if (!localClients.length) return
+
+      const now = Date.now()
+      // Only keep local clients that exist in cloud or were explicitly created offline in last 15 minutes
+      const validLocalClients = localClients.filter((c) => {
+        if (!c.id) return false
+        if (cloudIds.has(c.id)) return true
+        const createdMs = new Date(c.created_at || 0).getTime()
+        return (now - createdMs < 15 * 60 * 1000) && (c.id.startsWith('client_') || (c as any).offline_created)
+      })
+
+      // Update local storage to get rid of zombie deleted clients
+      localStorage.setItem('crm_local_clients', JSON.stringify(validLocalClients))
+
+      // Only push new offline clients
+      for (const client of validLocalClients) {
         if (!cloudIds.has(client.id)) {
           const clientData = {
             ...client,
@@ -130,15 +141,24 @@ class CloudSyncManager {
   }
 
   private async syncPaymentsToFirestore() {
-    const localPayments: Payment[] = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
-    if (!localPayments.length) return
-
     try {
       const snap = await getDocs(collection(db, 'payments'))
       const cloudIds = new Set(snap.docs.map((d) => d.id))
 
-      for (const pay of localPayments) {
-        if (!pay.id) continue
+      const localPayments: Payment[] = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
+      if (!localPayments.length) return
+
+      const now = Date.now()
+      const validLocalPayments = localPayments.filter((p) => {
+        if (!p.id) return false
+        if (cloudIds.has(p.id)) return true
+        const createdMs = new Date(p.created_at || 0).getTime()
+        return (now - createdMs < 15 * 60 * 1000) && (p.id.startsWith('pay_') || (p as any).offline_created)
+      })
+
+      localStorage.setItem('crm_local_payments', JSON.stringify(validLocalPayments))
+
+      for (const pay of validLocalPayments) {
         if (!cloudIds.has(pay.id)) {
           await setDoc(doc(db, 'payments', pay.id), pay, { merge: true })
         }

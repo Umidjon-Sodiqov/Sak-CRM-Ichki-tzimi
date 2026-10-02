@@ -6,6 +6,7 @@ import {
 import { formatUzbekCurrency } from '../../lib/services'
 import { getDayTitleUz } from './ArchiveDayCard'
 import type { Client } from '../../types'
+import { useAuth } from '../../contexts/AuthContext'
 import clsx from 'clsx'
 
 interface ArchiveDayRowProps {
@@ -20,19 +21,27 @@ export default function ArchiveDayRow({
   onOpen,
 }: ArchiveDayRowProps) {
   const dayInfo = getDayTitleUz(dayKey)
+  const { profile, user } = useAuth()
+  const isSuperAdminOrAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  const currentUserId = profile?.id || user?.id
 
   const stats = React.useMemo(() => {
     let totalKirim = 0
     let totalChiqim = 0
     let paidCount = 0
+    let myProfit = 0
 
     clients.forEach((c) => {
       const price = Number(c.service_price || c.amount || 0)
       const cost = Number(c.service_cost || 0)
+      const net = Math.max(0, price - cost)
       totalKirim += price
       totalChiqim += cost
       if (c.payment_status === 'paid' || c.status === 'completed') {
         paidCount++
+      }
+      if (c.assigned_to === currentUserId || c.created_by === currentUserId) {
+        myProfit += net
       }
     })
 
@@ -43,8 +52,10 @@ export default function ArchiveDayRow({
       totalKirim,
       totalChiqim,
       totalProfit,
+      myProfit,
+      myCommission: Math.round(myProfit * 0.40),
     }
-  }, [clients])
+  }, [clients, currentUserId])
 
   return (
     <div
@@ -110,20 +121,20 @@ export default function ArchiveDayRow({
         {/* Sof Foyda */}
         <div>
           <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">
-            Sof Foyda
+            {isSuperAdminOrAdmin ? "Sof Foyda" : "Sizning Foydangiz"}
           </span>
           <span className="text-sm sm:text-base font-black text-emerald-700 block mt-0.5">
-            +{formatUzbekCurrency(stats.totalProfit)}
+            +{formatUzbekCurrency(isSuperAdminOrAdmin ? stats.totalProfit : stats.myProfit)}
           </span>
         </div>
 
         {/* Menejer Ulushi 40% */}
         <div>
           <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
-            Ulush (40%)
+            {isSuperAdminOrAdmin ? "Ulush (40%)" : "Ulushingiz (40%)"}
           </span>
           <span className="text-sm sm:text-base font-black text-emerald-800 block mt-0.5">
-            +{formatUzbekCurrency(Math.round(Math.max(0, stats.totalProfit) * 0.40))}
+            +{formatUzbekCurrency(isSuperAdminOrAdmin ? Math.round(Math.max(0, stats.totalProfit) * 0.40) : stats.myCommission)}
           </span>
         </div>
       </div>

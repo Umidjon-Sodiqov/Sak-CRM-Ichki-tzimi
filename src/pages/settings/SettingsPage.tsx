@@ -859,6 +859,14 @@ export default function SettingsPage() {
                           {/* 40% Commission */}
                           <td className="table-cell">
                             {(() => {
+                              const isCurrent = s.id === profile?.id
+                              if (!isAdmin && !isCurrent) {
+                                return (
+                                  <span className="text-xs text-neutral-400 font-medium select-none" title="Faqat xodimning o'zi uchun ko'rinadi">
+                                    — (Maxfiy)
+                                  </span>
+                                )
+                              }
                               const stats = computeManagerCommissions(s.id, s.full_name, allClients)
                               return (
                                 <div className="flex flex-col gap-0.5">

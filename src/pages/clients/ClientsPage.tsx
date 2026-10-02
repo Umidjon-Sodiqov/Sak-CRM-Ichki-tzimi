@@ -817,6 +817,9 @@ export default function ClientsPage() {
                   const cost = Number(client.service_cost || 0)
                   const isFlight = client.service_type?.toLowerCase().includes('avia') || !!client.flight_details
                   const isSim = client.service_type?.toLowerCase().includes('sim') || !!client.sim_details
+                  const isMyClient = client.assigned_to
+                    ? client.assigned_to === userId
+                    : client.created_by === userId
 
                   return (
                     <tr
@@ -922,14 +925,22 @@ export default function ClientsPage() {
 
                       {/* Sof Foyda */}
                       <td className="table-cell text-right font-bold text-neutral-900 text-xs">
-                        {formatUzbekCurrency(Math.max(0, price - cost))}
+                        {isSuperAdminOrAdmin || isMyClient ? (
+                          formatUzbekCurrency(Math.max(0, price - cost))
+                        ) : (
+                          <span className="text-neutral-400 font-medium select-none" title="Faqat mas'ul menejer uchun">—</span>
+                        )}
                       </td>
 
                       {/* Menejer Ulushi (40%) */}
                       <td className="table-cell text-right">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-black bg-emerald-100 text-emerald-800">
-                          +{formatUzbekCurrency(Math.round(Math.max(0, price - cost) * 0.40))}
-                        </span>
+                        {isSuperAdminOrAdmin || isMyClient ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-black bg-emerald-100 text-emerald-800">
+                            +{formatUzbekCurrency(Math.round(Math.max(0, price - cost) * 0.40))}
+                          </span>
+                        ) : (
+                          <span className="text-neutral-400 font-medium select-none" title="Faqat mas'ul menejer uchun">—</span>
+                        )}
                       </td>
 
                       {/* Status */}

@@ -7,6 +7,7 @@ import { formatUzbekCurrency } from '../../lib/services'
 import { parseISO, isToday, isYesterday } from 'date-fns'
 import clsx from 'clsx'
 import type { Client } from '../../types'
+import { useAuth } from '../../contexts/AuthContext'
 
 interface ArchiveDayCardProps {
   dayKey: string // "YYYY-MM-DD"
@@ -54,19 +55,27 @@ export default function ArchiveDayCard({
   onOpen,
 }: ArchiveDayCardProps) {
   const dayInfo = getDayTitleUz(dayKey)
+  const { profile, user } = useAuth()
+  const isSuperAdminOrAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  const currentUserId = profile?.id || user?.id
 
   const stats = React.useMemo(() => {
     let totalKirim = 0
     let totalChiqim = 0
     let paidCount = 0
+    let myProfit = 0
 
     clients.forEach((c) => {
       const price = Number(c.service_price || c.amount || 0)
       const cost = Number(c.service_cost || 0)
+      const net = Math.max(0, price - cost)
       totalKirim += price
       totalChiqim += cost
       if (c.payment_status === 'paid' || c.status === 'completed') {
         paidCount++
+      }
+      if (c.assigned_to === currentUserId || c.created_by === currentUserId) {
+        myProfit += net
       }
     })
 
@@ -77,8 +86,10 @@ export default function ArchiveDayCard({
       totalKirim,
       totalChiqim,
       totalProfit,
+      myProfit,
+      myCommission: Math.round(myProfit * 0.40),
     }
-  }, [clients])
+  }, [clients, currentUserId])
 
   return (
     <div
@@ -147,19 +158,19 @@ export default function ArchiveDayCard({
 
           <div className="space-y-1 border-t sm:border-t-0 sm:border-l border-neutral-200/80 pt-2 sm:pt-0 sm:pl-2.5">
             <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">
-              Sof Foyda
+              {isSuperAdminOrAdmin ? "Sof Foyda" : "Sizning Foydangiz"}
             </span>
             <span className="text-sm font-black text-emerald-700 block">
-              +{formatUzbekCurrency(stats.totalProfit)}
+              +{formatUzbekCurrency(isSuperAdminOrAdmin ? stats.totalProfit : stats.myProfit)}
             </span>
           </div>
 
           <div className="space-y-1 border-t sm:border-t-0 sm:border-l border-neutral-200/80 pt-2 sm:pt-0 sm:pl-2.5">
             <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
-              Ulush (40%)
+              {isSuperAdminOrAdmin ? "Ulush (40%)" : "Ulushingiz (40%)"}
             </span>
             <span className="text-sm font-black text-emerald-800 block">
-              +{formatUzbekCurrency(Math.round(Math.max(0, stats.totalProfit) * 0.40))}
+              +{formatUzbekCurrency(isSuperAdminOrAdmin ? Math.round(Math.max(0, stats.totalProfit) * 0.40) : stats.myCommission)}
             </span>
           </div>
         </div>

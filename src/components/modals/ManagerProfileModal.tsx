@@ -34,8 +34,11 @@ export default function ManagerProfileModal({
   const [activeTab, setActiveTab] = useState<'daily' | 'clients'>('daily')
   const [clientSearch, setClientSearch] = useState('')
 
-  // Determine active profile to show
-  const activeManagerId = managerId || targetProfileId || currentProfile?.id || (user as any)?.uid || ''
+  // Determine active profile to show (only super admin or admin can inspect other managers)
+  const isSuperAdminOrAdmin = currentProfile?.role === 'super_admin' || currentProfile?.role === 'admin'
+  const activeManagerId = isSuperAdminOrAdmin
+    ? (managerId || targetProfileId || currentProfile?.id || (user as any)?.uid || '')
+    : (currentProfile?.id || (user as any)?.uid || '')
   const activeProfile = profiles.find((p) => p.id === activeManagerId) || currentProfile
 
   const managerName = activeProfile?.full_name || 'Menejer'
