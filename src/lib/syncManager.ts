@@ -1,5 +1,6 @@
 import { collection, doc, getDocs, setDoc, addDoc } from 'firebase/firestore'
 import { db } from './firebase'
+import { getAuthBansFromCloud, isUserMatchedInBans } from './authAccessControl'
 import type { Client, Profile, Payment } from '../types'
 import type { ServiceDefinition } from './services'
 
@@ -63,59 +64,46 @@ class CloudSyncManager {
   }
 
   private async syncStaffToFirestore() {
-    const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-    const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-    const registry = JSON.parse(localStorage.getItem('crm_passwords_registry') || '{}')
-
     try {
+      const bans = await getAuthBansFromCloud()
+      const rawUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
+      const rawStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
+
+      // 1. Purge any banned or deleted users from local storage
+      const localUsers = rawUsers.filter((u: any) => !isUserMatchedInBans(u, bans).banned)
+      const localStaff = rawStaff.filter((s: any) => !isUserMatchedInBans(s, bans).banned)
+
+      if (localUsers.length !== rawUsers.length) {
+        localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
+      }
+      if (localStaff.length !== rawStaff.length) {
+        localStorage.setItem('crm_local_staff', JSON.stringify(localStaff))
+      }
+
+      // 2. Read cloud profiles
       const snap = await getDocs(collection(db, 'profiles'))
       const cloudMap = new Map<string, any>()
       snap.docs.forEach((d) => cloudMap.set(d.id, d.data()))
 
-      let localUsersChanged = false
+      // 3. Keep local in sync with cloud - NEVER resurrect deleted profiles
+      let changed = false
       for (const user of localUsers) {
-        if (!user.id && !user.email) continue
-        const userId = user.id || `user_${Date.now()}`
-        const cloudProf = cloudMap.get(userId)
-
-        const regPass = registry[userId] || (user.email && registry[user.email.toLowerCase()])
-        const effectivePassword = cloudProf?.password || cloudProf?.raw_password || regPass || user.password || '123456'
-
-        if (user.password !== effectivePassword) {
-          user.password = effectivePassword
-          user.raw_password = effectivePassword
-          localUsersChanged = true
-        }
-
-        const payload: any = {
-          full_name: user.fullName || user.email?.split('@')[0] || 'Xodim',
-          role: user.role || 'manager',
-          phone: user.phone || null,
-          email: user.email?.toLowerCase(),
-          password: effectivePassword,
-          raw_password: effectivePassword,
-          is_active: user.is_active !== false,
-          language: 'uz',
-          created_at: cloudProf?.created_at || new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        }
-
-        await setDoc(doc(db, 'profiles', userId), payload, { merge: true })
-      }
-
-      if (localUsersChanged) {
-        localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
-      }
-
-      for (const staff of localStaff) {
-        if (!staff.id) continue
-        const cloudProf = cloudMap.get(staff.id)
+        if (!user.id) continue
+        const cloudProf = cloudMap.get(user.id)
         if (!cloudProf) {
-          await setDoc(doc(db, 'profiles', staff.id), {
-            ...staff,
-            updated_at: new Date().toISOString(),
-          }, { merge: true })
+          // If deleted in cloud, do not recreate!
+          continue
         }
+        if (cloudProf.is_active === false || cloudProf.deleted_at || cloudProf.is_deleted) {
+          if (user.is_active !== false) {
+            user.is_active = false
+            changed = true
+          }
+        }
+      }
+
+      if (changed) {
+        localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
       }
     } catch (e) {
       console.warn('Could not sync staff to firestore:', e)

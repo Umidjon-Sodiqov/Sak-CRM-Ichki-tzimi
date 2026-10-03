@@ -7,7 +7,7 @@ import {
   Ban, UserCheck, CheckCircle2, Play, Music, VolumeX, AlertTriangle, Database,
   Plane, Smartphone, Radio
 } from 'lucide-react'
-import { collection, doc, getDocs, getDoc, setDoc, updateDoc } from 'firebase/firestore'
+import { collection, doc, getDocs, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore'
 import { updatePassword } from 'firebase/auth'
 import { db, auth } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
@@ -19,6 +19,7 @@ import { soundNotifier, SoundPreset } from '../../lib/sound'
 import { useClearAllClients, useClients } from '../../hooks/useClients'
 import { computeManagerCommissions } from '../../lib/commission'
 import { getRegisteredPassword, saveRegisteredPassword } from '../../hooks/useProfiles'
+import { banUserInCloud, unbanUserInCloud } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
@@ -383,6 +384,23 @@ export default function SettingsPage() {
 
     const nextActive = !s.is_active
     try {
+      if (!nextActive) {
+        await banUserInCloud({
+          id: s.id,
+          email: s.email,
+          fullName: s.full_name,
+          phone: s.phone,
+          action: 'blocked',
+        })
+      } else {
+        await unbanUserInCloud({
+          id: s.id,
+          email: s.email,
+          fullName: s.full_name,
+          phone: s.phone,
+        })
+      }
+
       await setDoc(
         doc(db, 'profiles', s.id),
         { is_active: nextActive, updated_at: new Date().toISOString() },
@@ -402,7 +420,7 @@ export default function SettingsPage() {
       if (nextActive) {
         toast.success(`${s.full_name} hisobi faollashtirildi`, { icon: '✅' })
       } else {
-        toast.success(`${s.full_name} bloklandi. U endi tizimga kira olmaydi.`, { icon: '🚫', duration: 4000 })
+        toast.success(`${s.full_name} bloklandi. U endi tizimga kira olmaydi va sessiyasi to'xtatildi.`, { icon: '🚫', duration: 4000 })
       }
       refetchStaff()
       qc.invalidateQueries({ queryKey: ['profiles'] })
@@ -420,10 +438,15 @@ export default function SettingsPage() {
     }
 
     try {
-      await updateDoc(doc(db, 'profiles', deleteStaffTarget.id), {
-        deleted_at: new Date().toISOString(),
-        is_active: false,
-      }).catch(() => {})
+      await banUserInCloud({
+        id: deleteStaffTarget.id,
+        email: deleteStaffTarget.email,
+        fullName: deleteStaffTarget.full_name,
+        phone: deleteStaffTarget.phone,
+        action: 'deleted',
+      })
+
+      await deleteDoc(doc(db, 'profiles', deleteStaffTarget.id)).catch(() => {})
 
       const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
       const filteredStaff = localStaff.filter((s: any) => s.id !== deleteStaffTarget.id)
@@ -432,6 +455,12 @@ export default function SettingsPage() {
       const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
       const filteredUsers = localUsers.filter((u: any) => u.id !== deleteStaffTarget.id)
       localStorage.setItem('crm_local_users', JSON.stringify(filteredUsers))
+
+      const delIds = JSON.parse(localStorage.getItem('crm_deleted_user_ids') || '[]')
+      if (!delIds.includes(deleteStaffTarget.id)) {
+        delIds.push(deleteStaffTarget.id)
+        localStorage.setItem('crm_deleted_user_ids', JSON.stringify(delIds))
+      }
 
       toast.success(`${deleteStaffTarget.full_name} tizimdan butunlay o'chirildi`, { icon: '🗑️' })
       setDeleteStaffTarget(null)

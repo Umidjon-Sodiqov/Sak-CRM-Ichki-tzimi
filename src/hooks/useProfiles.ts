@@ -9,6 +9,12 @@ import {
   deleteDoc,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
+import {
+  getAuthBansFromCloud,
+  banUserInCloud,
+  unbanUserInCloud,
+  isUserMatchedInBans,
+} from '../lib/authAccessControl'
 import type { Profile } from '../types'
 
 // Central persistent passwords registry in localStorage & Firestore
@@ -109,18 +115,30 @@ export function useProfiles() {
       } catch (e) {}
 
       try {
+        const bans = await getAuthBansFromCloud()
         const snapshot = await getDocs(collection(db, 'profiles'))
         const list: Profile[] = snapshot.docs
           .map((d) => ({
             id: d.id,
             ...d.data(),
           } as Profile))
-          .filter((p) => !deletedIds.includes(p.id))
+          .filter((p) => {
+            if (deletedIds.includes(p.id)) return false
+            if (p.deleted_at || (p as any).is_deleted) return false
+            if (bans.blocked_ids[p.id]?.action === 'deleted') return false
+            return true
+          })
+          .map((p) => {
+            if (bans.blocked_ids[p.id]?.action === 'blocked') {
+              return { ...p, is_active: false }
+            }
+            return p
+          })
 
         const localUsers = (JSON.parse(localStorage.getItem('crm_local_users') || '[]') as any[])
-          .filter((u) => !deletedIds.includes(u.id))
+          .filter((u) => !deletedIds.includes(u.id) && !isUserMatchedInBans(u, bans).banned)
         const localStaff = (JSON.parse(localStorage.getItem('crm_local_staff') || '[]') as any[])
-          .filter((s) => !deletedIds.includes(s.id))
+          .filter((s) => !deletedIds.includes(s.id) && !isUserMatchedInBans(s, bans).banned)
         
         // Enrich Firestore profiles with passwords
         const merged = list.map((p) => {
@@ -292,6 +310,24 @@ export function useUpdateProfile() {
       // Save to Firestore
       try {
         await setDoc(doc(db, 'profiles', id), firestoreData, { merge: true })
+
+        // Synchronize cloud ban state if is_active was modified
+        if (data.is_active === false) {
+          await banUserInCloud({
+            id,
+            email: targetEmail,
+            fullName: data.full_name,
+            phone: data.phone,
+            action: 'blocked',
+          })
+        } else if (data.is_active === true) {
+          await unbanUserInCloud({
+            id,
+            email: targetEmail,
+            fullName: data.full_name,
+            phone: data.phone,
+          })
+        }
       } catch (err) {
         console.warn('Firestore setDoc profile error:', err)
       }
@@ -406,6 +442,33 @@ export function useDeleteProfile() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (id: string) => {
+      let targetEmail: string | undefined
+      let targetName: string | undefined
+      let targetPhone: string | undefined
+
+      try {
+        const snap = await getDoc(doc(db, 'profiles', id))
+        if (snap.exists()) {
+          const d = snap.data()
+          targetEmail = d.email
+          targetName = d.full_name || d.fullName
+          targetPhone = d.phone
+        }
+      } catch (e) {}
+
+      // Ban/delete permanently in cloud auth_bans
+      try {
+        await banUserInCloud({
+          id,
+          email: targetEmail,
+          fullName: targetName,
+          phone: targetPhone,
+          action: 'deleted',
+        })
+      } catch (err) {
+        console.warn('Error recording deletion in cloud auth_bans:', err)
+      }
+
       try {
         await deleteDoc(doc(db, 'profiles', id))
       } catch (err) {

@@ -47,6 +47,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
   if (loading || (user && !profile)) return <FullPageSpinner label="Yuklanmoqda..." />
   if (!user) return <Navigate to="/auth" replace />
+  if (profile && (profile.is_active === false || profile.deleted_at || (profile as any).is_deleted)) {
+    return <Navigate to="/auth" replace />
+  }
   if (deviceStatus === 'checking') return <FullPageSpinner label="Qurilma tekshirilmoqda..." />
   if (deviceStatus === 'pending') return <DevicePendingPage />
   if (deviceStatus === 'blocked' || deviceStatus === 'revoked') return <DeviceBlockedPage />

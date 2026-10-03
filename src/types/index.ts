@@ -16,6 +16,9 @@ export interface Profile {
   raw_password?: string | null
   role: UserRole
   is_active: boolean
+  is_deleted?: boolean
+  deleted_at?: string | null
+  blocked_at?: string | null
   language: string
   created_at: string
   updated_at: string

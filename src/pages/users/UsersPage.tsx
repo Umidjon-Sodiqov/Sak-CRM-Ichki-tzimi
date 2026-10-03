@@ -11,6 +11,7 @@ import {
   getRegisteredPassword,
   saveRegisteredPassword
 } from '../../hooks/useProfiles'
+import { banUserInCloud, unbanUserInCloud } from '../../lib/authAccessControl'
 import { useI18n } from '../../i18n'
 import { useAuth } from '../../contexts/AuthContext'
 import Badge from '../../components/ui/Badge'
@@ -231,6 +232,23 @@ export default function UsersPage() {
 
     const nextState = !p.is_active
     try {
+      if (!nextState) {
+        await banUserInCloud({
+          id: p.id,
+          email: p.email,
+          fullName: p.full_name,
+          phone: p.phone,
+          action: 'blocked',
+        })
+      } else {
+        await unbanUserInCloud({
+          id: p.id,
+          email: p.email,
+          fullName: p.full_name,
+          phone: p.phone,
+        })
+      }
+
       await updateProfile.mutateAsync({
         id: p.id,
         data: { is_active: nextState }
@@ -273,6 +291,14 @@ export default function UsersPage() {
 
     setDeleting(true)
     try {
+      await banUserInCloud({
+        id: deleteTarget.id,
+        email: deleteTarget.email,
+        fullName: deleteTarget.full_name,
+        phone: deleteTarget.phone,
+        action: 'deleted',
+      })
+
       await deleteProfile.mutateAsync(deleteTarget.id)
 
       // Log activity

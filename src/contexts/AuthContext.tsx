@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext, useEffect, useState, useRef } from 'react'
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
@@ -13,6 +13,11 @@ import { doc, getDoc, getDocs, collection, setDoc, updateDoc, onSnapshot, query,
 import { auth, db } from '../lib/firebase'
 import { cloudSyncManager } from '../lib/syncManager'
 import { getRegisteredPassword, saveRegisteredPassword } from '../hooks/useProfiles'
+import {
+  getAuthBansFromCloud,
+  isUserMatchedInBans,
+  subscribeToAuthBans,
+} from '../lib/authAccessControl'
 import type { Profile } from '../types'
 import toast from 'react-hot-toast'
 
@@ -53,61 +58,100 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [loading, setLoading] = useState(true)
 
+  const userRef = useRef<{ id?: string; email?: string; fullName?: string; phone?: string } | null>(null)
+  useEffect(() => {
+    userRef.current = {
+      id: user?.uid || user?.id || profile?.id || undefined,
+      email: user?.email || profile?.email || undefined,
+      fullName: user?.displayName || profile?.full_name || undefined,
+      phone: profile?.phone || undefined,
+    }
+  }, [user, profile])
+
   const fetchProfile = async (userId: string, email?: string | null, displayName?: string | null): Promise<Profile | null> => {
-    // 1. Try Firestore profile
+    // 0. Check bans first
+    const bans = await getAuthBansFromCloud()
+    const isBanned = isUserMatchedInBans({ id: userId, email }, bans)
+    if (isBanned.banned) {
+      return null
+    }
+
+    // 1. Try Firestore profile by doc ID
     try {
       const profileDoc = await getDoc(doc(db, 'profiles', userId))
       if (profileDoc.exists()) {
         const data = { id: profileDoc.id, ...profileDoc.data() } as Profile
+        if (data.is_active === false || data.deleted_at || (data as any).is_deleted) {
+          return null
+        }
         setProfile(data)
         localStorage.setItem('crm_local_profile', JSON.stringify(data))
         return data
       }
     } catch (e) {
-      console.warn('fetchProfile Firestore error, using fallback:', e)
+      console.warn('fetchProfile Firestore error:', e)
     }
 
-    // 2. Check local users / staff storage
-    const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-    const matchedUser = localUsers.find((u: any) => u.id === userId || (email && u.email?.toLowerCase() === email.toLowerCase()))
-    
+    // 2. Try Firestore profile by email
+    if (email) {
+      try {
+        const cleanEm = email.trim().toLowerCase()
+        const qSnap = await getDocs(query(collection(db, 'profiles'), where('email', '==', cleanEm)))
+        if (!qSnap.empty) {
+          const docSnap = qSnap.docs[0]
+          const data = { id: docSnap.id, ...docSnap.data() } as Profile
+          if (data.is_active === false || data.deleted_at || (data as any).is_deleted) {
+            return null
+          }
+          setProfile(data)
+          localStorage.setItem('crm_local_profile', JSON.stringify(data))
+          return data
+        }
+      } catch (e) {}
+    }
+
+    // 3. Super Admin fallback only for main admin email
     const isSuperAdminEmail = email?.toLowerCase() === 'umidjonsodiqov550@gmail.com'
-    const fallbackProfile: Profile = {
-      id: userId,
-      full_name: matchedUser?.fullName || displayName || email?.split('@')[0] || (isSuperAdminEmail ? 'Super Admin' : 'Xodim'),
-      avatar_url: null,
-      phone: matchedUser?.phone || null,
-      role: isSuperAdminEmail ? 'super_admin' : (matchedUser?.role || 'manager'),
-      is_active: matchedUser?.is_active !== false,
-      language: 'uz',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+    if (isSuperAdminEmail) {
+      const fallbackProfile: Profile = {
+        id: userId,
+        full_name: 'Super Admin',
+        avatar_url: null,
+        phone: null,
+        email: 'umidjonsodiqov550@gmail.com',
+        role: 'super_admin',
+        is_active: true,
+        language: 'uz',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }
+      try {
+        await setDoc(doc(db, 'profiles', userId), fallbackProfile, { merge: true })
+      } catch (e) {}
+      setProfile(fallbackProfile)
+      localStorage.setItem('crm_local_profile', JSON.stringify(fallbackProfile))
+      return fallbackProfile
     }
 
-    try {
-      await setDoc(doc(db, 'profiles', userId), fallbackProfile, { merge: true })
-    } catch (e) {
-      console.warn('Could not save profile to Firestore:', e)
-    }
-
-    setProfile(fallbackProfile)
-    localStorage.setItem('crm_local_profile', JSON.stringify(fallbackProfile))
-    return fallbackProfile
+    // If an employee profile is NOT in Firestore, they were deleted by Super Admin!
+    // NEVER resurrect or create an active profile for deleted employees.
+    return null
   }
 
   const refreshProfile = async () => {
-    if (user) await fetchProfile(user.uid, user.email, user.displayName)
+    if (user) await fetchProfile(user.uid || user.id, user.email, user.displayName)
   }
 
   const updateProfile = async (updates: Partial<Profile>) => {
-    if (!user) return { error: new Error('Foydalanuvchi tizimga kirmagan') }
+    const activeId = user?.uid || user?.id
+    if (!activeId) return { error: new Error('Foydalanuvchi tizimga kirmagan') }
 
     const currentProfile = profile || {
-      id: user.uid,
-      full_name: user.email?.split('@')[0] || 'Foydalanuvchi',
+      id: activeId,
+      full_name: user?.email?.split('@')[0] || 'Foydalanuvchi',
       avatar_url: null,
       phone: null,
-      role: 'super_admin',
+      role: 'manager',
       is_active: true,
       language: 'uz',
       created_at: new Date().toISOString(),
@@ -119,7 +163,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('crm_local_profile', JSON.stringify(updatedProfile))
 
     try {
-      await updateDoc(doc(db, 'profiles', user.uid), updates)
+      await updateDoc(doc(db, 'profiles', activeId), updates)
       return { error: null }
     } catch (err: any) {
       console.warn('Firestore profiles table update failed, updated locally:', err)
@@ -127,29 +171,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  // Monitor realtime profile status (auto-logout if blocked or deleted by Super Admin)
+  // Monitor realtime profile status (auto-logout immediately if blocked or deleted by Super Admin)
   useEffect(() => {
     if (!user) return
 
     const userId = user.uid || user.id
     if (!userId) return
 
-    const unsubscribe = onSnapshot(doc(db, 'profiles', userId), (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data() as Profile
-        if (data.is_active === false) {
-          toast.error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimdan chiqarildingiz.")
+    // 1. Direct profile doc listener
+    const unsubscribeProfile = onSnapshot(doc(db, 'profiles', userId), (docSnap) => {
+      // If doc does not exist, user was deleted from Firestore by Super Admin!
+      if (!docSnap.exists()) {
+        if (user?.email?.toLowerCase() !== 'umidjonsodiqov550@gmail.com') {
+          toast.error("Sizning hisobingiz administrator tomonidan tizimdan o'chirildi. Tizimdan chiqarildingiz.")
           signOut()
-        } else {
-          setProfile({ ...data, id: docSnap.id } as Profile)
         }
+        return
+      }
+
+      const data = docSnap.data() as Profile
+      if (data.is_active === false || data.deleted_at || (data as any).is_deleted) {
+        toast.error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimdan chiqarildingiz.")
+        signOut()
+      } else {
+        setProfile({ ...data, id: docSnap.id } as Profile)
       }
     }, (err) => {
       console.warn("Profile realtime listener note:", err)
     })
 
-    return () => unsubscribe()
-  }, [user?.uid, user?.id])
+    // 2. Auth bans collection listener (catches bans across all IDs, emails, and names)
+    const unsubscribeBans = subscribeToAuthBans(
+      () => userRef.current,
+      (reason) => {
+        toast.error(reason)
+        signOut()
+      }
+    )
+
+    return () => {
+      unsubscribeProfile()
+      unsubscribeBans()
+    }
+  }, [user?.uid, user?.id, user?.email])
 
   useEffect(() => {
     // Check local session
@@ -159,13 +223,56 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const s = JSON.parse(localSessionStr)
         const p = JSON.parse(localProfileStr)
-        if (p.is_active === false) {
+        if (p.is_active === false || p.deleted_at || p.is_deleted) {
           localStorage.removeItem('crm_local_session')
           localStorage.removeItem('crm_local_profile')
         } else {
           setUser(s.user)
           setProfile(p)
           setLoading(false)
+
+          // Asynchronously verify with cloud database to guarantee user hasn't been banned while offline
+          const checkActiveInCloud = async () => {
+            const uid = s.user?.uid || s.user?.id || p.id
+            const email = s.user?.email || p.email
+            if (!uid) return
+
+            const bans = await getAuthBansFromCloud()
+            const banCheck = isUserMatchedInBans({ id: uid, email, fullName: p.full_name, phone: p.phone }, bans)
+            if (banCheck.banned) {
+              localStorage.removeItem('crm_local_session')
+              localStorage.removeItem('crm_local_profile')
+              setUser(null)
+              setProfile(null)
+              toast.error(banCheck.record?.action === 'deleted'
+                ? "Sizning hisobingiz tizimdan o'chirilgan. Tizimdan chiqarildingiz."
+                : "Sizning hisobingiz administrator tomonidan bloklangan. Tizimdan chiqarildingiz.")
+              return
+            }
+
+            try {
+              const profDoc = await getDoc(doc(db, 'profiles', uid))
+              if (!profDoc.exists()) {
+                if (email?.toLowerCase() !== 'umidjonsodiqov550@gmail.com') {
+                  localStorage.removeItem('crm_local_session')
+                  localStorage.removeItem('crm_local_profile')
+                  setUser(null)
+                  setProfile(null)
+                  toast.error("Sizning hisobingiz tizimdan o'chirilgan. Tizimdan chiqarildingiz.")
+                }
+              } else {
+                const cloudData = profDoc.data() as Profile
+                if (cloudData.is_active === false || cloudData.deleted_at || (cloudData as any).is_deleted) {
+                  localStorage.removeItem('crm_local_session')
+                  localStorage.removeItem('crm_local_profile')
+                  setUser(null)
+                  setProfile(null)
+                  toast.error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimdan chiqarildingiz.")
+                }
+              }
+            } catch (err) {}
+          }
+          checkActiveInCloud()
         }
       } catch (e) {}
     }
@@ -175,8 +282,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         const prof = await fetchProfile(firebaseUser.uid, firebaseUser.email, firebaseUser.displayName)
-        if (prof && prof.is_active === false) {
-          toast.error("Sizning hisobingiz bloklangan. Tizimga kirish taqiqlangan.")
+        if (!prof || prof.is_active === false || prof.deleted_at || (prof as any).is_deleted) {
+          toast.error("Sizning hisobingiz bloklangan yoki o'chirilgan. Tizimga kirish taqiqlangan.")
           await fbSignOut(auth)
           setUser(null)
           setProfile(null)
@@ -266,6 +373,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return false
     }
 
+    // 0. Strict check against cloud auth_bans first
+    const bans = await getAuthBansFromCloud()
+    const banCheck = isUserMatchedInBans({ loginOrEmail: cleanInput }, bans)
+    if (banCheck.banned) {
+      const msg = banCheck.record?.action === 'deleted'
+        ? "Sizning hisobingiz administrator tomonidan tizimdan o'chirilgan. Tizimga kirish taqiqlangan."
+        : "Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan."
+      return { error: new Error(msg) }
+    }
+
     // 1. Try Firebase Auth first (for accounts registered with Firebase Auth)
     if (cleanInput.includes('@')) {
       try {
@@ -273,13 +390,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const u = userCredential.user
         const prof = await fetchProfile(u.uid, u.email, u.displayName)
         
-        if (prof && prof.is_active === false) {
+        if (!prof || prof.is_active === false || prof.deleted_at || (prof as any).is_deleted) {
           await fbSignOut(auth)
           setUser(null)
           setProfile(null)
           localStorage.removeItem('crm_local_session')
           localStorage.removeItem('crm_local_profile')
-          return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
+          return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan yoki tizimdan o'chirilgan. Tizimga kirish taqiqlangan.") }
         }
 
         setUser(u)
@@ -299,10 +416,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (e) {}
 
-    // 2. Check Firestore profiles collection (source of truth across all devices)
+    // 2. Check Firestore profiles collection (authoritative source of truth)
     try {
       const snap = await getDocs(collection(db, 'profiles'))
-      let foundProfile: (Profile & { password?: string; raw_password?: string }) | null = null
+      let foundProfile: (Profile & { password?: string; raw_password?: string; deleted_at?: string; is_deleted?: boolean }) | null = null
 
       snap.forEach((d) => {
         const data = { id: d.id, ...d.data() } as any
@@ -313,7 +430,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (foundProfile) {
         const fp = foundProfile as any
-        if (fp.is_active === false) {
+        
+        // Check if marked inactive or deleted in profile doc
+        if (fp.is_active === false || fp.deleted_at || fp.is_deleted) {
+          return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan yoki tizimdan o'chirilgan. Tizimga kirish taqiqlangan.") }
+        }
+
+        // Cross-check with bans collection
+        const profBanCheck = isUserMatchedInBans({ id: fp.id, email: fp.email, fullName: fp.full_name, phone: fp.phone }, bans)
+        if (profBanCheck.banned) {
           return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
         }
 
@@ -359,63 +484,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       console.warn('Remote firestore profile login query error:', fErr)
     }
 
-    // 3. Fallback check local users stored in localStorage (crm_local_users and crm_local_staff)
-    const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-    const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-    const allLocal = [...localUsers, ...localStaff]
-    const matchedLocal = allLocal.find((item: any) => matchesUserRecord(item))
-
-    if (matchedLocal) {
-      if (matchedLocal.is_active === false) {
-        return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
-      }
-
-      if (!checkPassword(matchedLocal, cleanPassword)) {
-        return { error: new Error("Kiritilgan parol noto'g'ri. Iltimos, parolni tekshirib qaytadan kiriting.") }
-      }
-
-      const userId = matchedLocal.id || getDeterministicId(cleanInput)
-      const fullName = matchedLocal.fullName || matchedLocal.full_name || cleanInput.split('@')[0]
-      const userRole = matchedLocal.role || 'manager'
-      const userEmail = matchedLocal.email || (cleanInput.includes('@') ? cleanInput : `${cleanInput}@crm.local`)
-
-      const mockUser = {
-        uid: userId,
-        id: userId,
-        email: userEmail,
-        displayName: fullName,
-      }
-
-      const mockProfile: Profile = {
-        id: userId,
-        full_name: fullName,
-        avatar_url: null,
-        phone: matchedLocal.phone || null,
-        email: userEmail,
-        role: userRole as any,
-        is_active: true,
-        language: 'uz',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      }
-
-      localStorage.setItem('crm_local_session', JSON.stringify({ user: mockUser }))
-      localStorage.setItem('crm_local_profile', JSON.stringify(mockProfile))
-
-      try {
-        await setDoc(doc(db, 'profiles', userId), {
-          ...mockProfile,
-          password: matchedLocal.password || cleanPassword,
-          raw_password: matchedLocal.password || cleanPassword,
-        }, { merge: true })
-      } catch (e) {}
-
-      setUser(mockUser)
-      setProfile(mockProfile)
-      return { error: null }
-    }
-
-    // 4. Default Super Admin fallback
+    // 3. Super Admin fallback only for main admin credentials
     if (cleanInput === 'umidjonsodiqov550@gmail.com' || cleanInput === 'admin' || cleanInput === 'superadmin') {
       const userId = getDeterministicId('umidjonsodiqov550@gmail.com')
       const mockUser = { uid: userId, id: userId, email: 'umidjonsodiqov550@gmail.com', displayName: 'Super Admin' }
@@ -445,7 +514,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { error: null }
     }
 
-    return { error: new Error("Bunday login yoki email bilan xodim topilmadi. Login va parolni tekshirib qaytadan kiriting.") }
+    return { error: new Error("Bunday login yoki email bilan faol xodim topilmadi. Hisobingiz administrator tomonidan o'chirilgan yoki bloklangan bo'lishi mumkin.") }
   }
 
   const signInWithGoogle = async () => {
@@ -528,6 +597,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const sendPasswordResetCode = async (email: string) => {
     const cleanEmail = email.trim().toLowerCase()
     
+    // 0. Check auth bans first
+    const bans = await getAuthBansFromCloud()
+    const banCheck = isUserMatchedInBans({ email: cleanEmail }, bans)
+    if (banCheck.banned) {
+      return {
+        error: new Error(banCheck.record?.action === 'deleted'
+          ? "Sizning hisobingiz administrator tomonidan tizimdan o'chirilgan. Parolni tiklash mumkin emas."
+          : "Sizning hisobingiz administrator tomonidan bloklangan. Parolni tiklash mumkin emas. Administratorga murojaat qiling.")
+      }
+    }
+
     // 1. Check if email belongs to Super Admin
     const isSuperAdminEmail = cleanEmail === 'umidjonsodiqov550@gmail.com'
 
@@ -547,12 +627,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const d = docSnap.data()
         if (d.email?.toLowerCase() === cleanEmail) {
           foundInFirestore = true
-          if (d.is_active === false) isFirestoreActive = false
+          if (d.is_active === false || d.deleted_at || d.is_deleted) isFirestoreActive = false
         }
       })
     } catch (e) {}
 
-    const isExistingUser = isSuperAdminEmail || !!matchedLocal || !!matchedStaff || foundInFirestore
+    const isExistingUser = isSuperAdminEmail || (foundInFirestore && isFirestoreActive) || (!!matchedLocal && matchedLocal.is_active !== false) || (!!matchedStaff && matchedStaff.is_active !== false)
 
     if (!isExistingUser) {
       return {
@@ -562,7 +642,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (matchedLocal?.is_active === false || matchedStaff?.is_active === false || !isFirestoreActive) {
       return {
-        error: new Error("Sizning hisobingiz bloklangan. Parolni tiklash mumkin emas. Administratorga murojaat qiling.")
+        error: new Error("Sizning hisobingiz bloklangan yoki o'chirilgan. Parolni tiklash mumkin emas. Administratorga murojaat qiling.")
       }
     }
 
