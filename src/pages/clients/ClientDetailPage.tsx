@@ -4,7 +4,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   ArrowLeft, Edit2, Trash2, Phone, Mail, Building2, Clock, Calendar,
   User, Tag, Save, X, Loader2, Plus, Paperclip, Download, ExternalLink,
-  CreditCard, DollarSign, MessageSquare, Printer, Plane, Smartphone, Ticket, Globe, Compass
+  CreditCard, DollarSign, MessageSquare, Printer, Plane, Smartphone, Ticket, Globe, Compass, Lock
 } from 'lucide-react'
 import {
   useClient, useUpdateClient, useDeleteClient,
@@ -26,6 +26,7 @@ import { collection, doc, getDocs, getDoc, addDoc, setDoc, query, where } from '
 import { db } from '../../lib/firebase'
 import { buildStoragePath, downloadStoredFile, openStoredFile } from '../../lib/storage'
 import { useAuth } from '../../contexts/AuthContext'
+import { canUserManageClient } from '../../lib/authAccessControl'
 import clsx from 'clsx'
 import type { ClientStatus, PaymentType, PaymentStatus } from '../../types'
 
@@ -189,6 +190,11 @@ export default function ClientDetailPage() {
 
   const startEdit = () => {
     if (!client) return
+    if (!canUserManageClient(profile, client)) {
+      toast.error("Siz faqat o'zingiz qo'shgan mijoz ma'lumotlarini tahrirlashingiz mumkin!")
+      return
+    }
+
     setFormData({
       first_name: client.first_name,
       last_name: client.last_name,
@@ -206,6 +212,11 @@ export default function ClientDetailPage() {
 
   const saveEdit = async () => {
     if (!client) return
+    if (!canUserManageClient(profile, client)) {
+      toast.error("Siz faqat o'zingiz qo'shgan mijoz ma'lumotlarini o'zgartira olasiz!")
+      setEditing(false)
+      return
+    }
     try {
       await updateClient.mutateAsync({
         id: client.id,
@@ -237,6 +248,11 @@ export default function ClientDetailPage() {
 
   const onDelete = async () => {
     if (!client) return
+    if (!canUserManageClient(profile, client)) {
+      toast.error("Siz faqat o'zingiz qo'shgan mijozni o'chira olasiz!")
+      setDeleteOpen(false)
+      return
+    }
     try {
       await deleteClient.mutateAsync(client.id)
       toast.success('Mijoz o\'chirildi')
@@ -255,6 +271,10 @@ export default function ClientDetailPage() {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
     if (!files.length || !id || !user) return
+    if (!canUserManageClient(profile, client)) {
+      toast.error("Siz faqat o'zingiz qo'shgan mijozga fayl biriktira olasiz!")
+      return
+    }
     setUploadingFile(true)
     try {
       for (const file of files) {
@@ -352,18 +372,28 @@ export default function ClientDetailPage() {
             </button>
           )}
 
-          {!editing ? (
-            <>
-              <button className="btn-secondary btn-sm" onClick={startEdit}><Edit2 size={13} />{t('edit')}</button>
-              <button className="btn-danger btn-sm" onClick={() => setDeleteOpen(true)}><Trash2 size={13} />{t('delete')}</button>
-            </>
+          {canUserManageClient(profile, client) ? (
+            !editing ? (
+              <>
+                <button className="btn-secondary btn-sm" onClick={startEdit}><Edit2 size={13} />{t('edit')}</button>
+                <button className="btn-danger btn-sm" onClick={() => setDeleteOpen(true)}><Trash2 size={13} />{t('delete')}</button>
+              </>
+            ) : (
+              <>
+                <button className="btn-secondary btn-sm" onClick={() => setEditing(false)}><X size={13} />{t('cancel')}</button>
+                <button className="btn-primary btn-sm" onClick={saveEdit} disabled={updateClient.isPending}>
+                  {updateClient.isPending ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}{t('save')}
+                </button>
+              </>
+            )
           ) : (
-            <>
-              <button className="btn-secondary btn-sm" onClick={() => setEditing(false)}><X size={13} />{t('cancel')}</button>
-              <button className="btn-primary btn-sm" onClick={saveEdit} disabled={updateClient.isPending}>
-                {updateClient.isPending ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}{t('save')}
-              </button>
-            </>
+            <span
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-neutral-100 text-neutral-600 border border-neutral-200 cursor-default"
+              title="Siz ushbu arizani tahrirlay yoki o'chira olmaysiz. Faqat ko'rish rejimi."
+            >
+              <Lock size={12} className="text-neutral-500" />
+              <span>Faqat ko'rish (Boshqa menejer arizasi)</span>
+            </span>
           )}
         </div>
       </div>
@@ -619,14 +649,16 @@ export default function ClientDetailPage() {
                 <p className="text-sm font-semibold text-neutral-700">Biriktirilgan fayllar</p>
                 <div>
                   <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileUpload} />
-                  <button
-                    className="btn-primary btn-sm"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={uploadingFile}
-                  >
-                    {uploadingFile ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
-                    Fayl qo'shish
-                  </button>
+                  {canUserManageClient(profile, client) && (
+                    <button
+                      className="btn-primary btn-sm"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploadingFile}
+                    >
+                      {uploadingFile ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+                      Fayl qo'shish
+                    </button>
+                  )}
                 </div>
               </div>
               {!attachments?.length ? (
@@ -649,9 +681,11 @@ export default function ClientDetailPage() {
                         <button type="button" onClick={() => downloadStoredFile('client-files', att.storage_path, att.file_name, att.file_url)} className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-primary-500 transition-colors">
                           <Download size={13} />
                         </button>
-                        <button className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-danger-500 transition-colors" onClick={() => setDeleteAttachTarget(att.id)}>
-                          <Trash2 size={13} />
-                        </button>
+                        {canUserManageClient(profile, client) && (
+                          <button className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-danger-500 transition-colors" onClick={() => setDeleteAttachTarget(att.id)}>
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -668,9 +702,11 @@ export default function ClientDetailPage() {
                   <p className="text-sm font-semibold text-neutral-700">To'lovlar tarixi</p>
                   <p className="text-xs text-neutral-400 mt-0.5">Jami: <span className="font-semibold text-success-600">{formatCurrency(totalPayments)}</span></p>
                 </div>
-                <button className="btn-primary btn-sm" onClick={() => setPaymentOpen(true)}>
-                  <Plus size={13} />To'lov qo'shish
-                </button>
+                {canUserManageClient(profile, client) && (
+                  <button className="btn-primary btn-sm" onClick={() => setPaymentOpen(true)}>
+                    <Plus size={13} />To'lov qo'shish
+                  </button>
+                )}
               </div>
               {!payments?.length ? (
                 <EmptyState icon={<DollarSign size={24} />} title="Hali bu bo'limda ma'lumot yo'q" description="To'lovlar qo'shilmagan" />
@@ -707,12 +743,15 @@ export default function ClientDetailPage() {
                         >
                           <Printer size={14} />
                         </button>
-                        <button
-                          className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-danger-500 transition-colors opacity-0 group-hover:opacity-100"
-                          onClick={() => setDeletePayTarget(pay.id)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                        {canUserManageClient(profile, client) && (
+                          <button
+                            className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-danger-500 transition-colors opacity-0 group-hover:opacity-100"
+                            onClick={() => setDeletePayTarget(pay.id)}
+                            title="To'lovni o'chirish"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}

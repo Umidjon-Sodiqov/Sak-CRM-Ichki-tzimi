@@ -1,6 +1,6 @@
 import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore'
 import { db } from './firebase'
-import type { Profile } from '../types'
+import type { Profile, Client, FlightTicket } from '../types'
 
 export interface BanRecord {
   id: string
@@ -361,4 +361,105 @@ export function subscribeToAuthBans(
   } catch (e) {
     return () => {}
   }
+}
+
+/**
+ * Check if the user is a Super Admin or Admin
+ */
+export function isSuperAdminOrAdmin(profile: Profile | null): boolean {
+  if (!profile) return false
+  const role = profile.role
+  const email = (profile.email || '').toLowerCase().trim()
+  return (
+    role === 'super_admin' ||
+    role === 'admin' ||
+    email === 'umidjonsodiqov550@gmail.com'
+  )
+}
+
+/**
+ * Check if the user is authorized to manage/edit system data:
+ * (company settings, service definitions & prices, staff members, database wipes)
+ */
+export function canUserManageSystemData(profile: Profile | null): boolean {
+  return isSuperAdminOrAdmin(profile)
+}
+
+/**
+ * Check if the user is authorized to edit or delete a specific client.
+ * Strict Rule:
+ * - Super admin and admin have full access to edit and delete all clients
+ * - Ordinary managers can ONLY edit or delete clients that they themselves added ("o'zi qo'shgan")!
+ * - Ordinary managers CANNOT edit or delete other managers' clients!
+ */
+export function canUserManageClient(
+  profile: Profile | null,
+  client: Client | null | undefined
+): boolean {
+  if (!profile || !client) return false
+
+  // Super admin and admin have full access to edit and delete all clients
+  if (isSuperAdminOrAdmin(profile)) return true
+
+  const myId = String(profile.id || '').trim().toLowerCase()
+  const myEmail = (profile.email || '').toLowerCase().trim()
+  const myName = (profile.full_name || '').toLowerCase().trim()
+
+  const clientCreatedBy = String(client.created_by || '').trim().toLowerCase()
+  const clientCreatorId = String(client.creator_profile?.id || '').trim().toLowerCase()
+  const creatorEmail = (client.creator_profile?.email || '').toLowerCase().trim()
+  const creatorName = (client.creator_name || client.creator_profile?.full_name || '').toLowerCase().trim()
+
+  // Has creator record: strictly verify creator identity
+  const hasCreatorRecord = Boolean(clientCreatedBy || clientCreatorId || creatorEmail || creatorName)
+
+  if (hasCreatorRecord) {
+    // 1. Direct ID match with the creator
+    if (myId && (myId === clientCreatedBy || myId === clientCreatorId)) {
+      return true
+    }
+    // 2. Email match with creator
+    if (myEmail && creatorEmail && myEmail === creatorEmail) {
+      return true
+    }
+    // 3. Name match with creator
+    if (myName && creatorName && myName === creatorName) {
+      return true
+    }
+    // Created by someone else -> strictly forbidden!
+    return false
+  }
+
+  // Fallback for legacy items with no creator metadata: check if assigned to this manager
+  const assignedId = String(client.assigned_to || client.assigned_profile?.id || '').trim().toLowerCase()
+  const assignedEmail = (client.assigned_profile?.email || '').toLowerCase().trim()
+  const assignedName = (client.manager_name || client.assigned_profile?.full_name || '').toLowerCase().trim()
+
+  if (myId && assignedId && myId === assignedId) return true
+  if (myEmail && assignedEmail && myEmail === assignedEmail) return true
+  if (myName && assignedName && myName === assignedName) return true
+
+  return false
+}
+
+/**
+ * Check if the user is authorized to edit or delete a specific flight ticket.
+ */
+export function canUserManageFlightTicket(
+  profile: Profile | null,
+  ticket: FlightTicket | null | undefined
+): boolean {
+  if (!profile || !ticket) return false
+  if (isSuperAdminOrAdmin(profile)) return true
+
+  const myId = String(profile.id || '').trim().toLowerCase()
+  const myName = (profile.full_name || '').toLowerCase().trim()
+
+  const ticketManagerId = String(ticket.manager_id || '').trim().toLowerCase()
+  if (myId && ticketManagerId === myId) return true
+
+  const ticketManagerName = (ticket.manager_name || '').toLowerCase().trim()
+  if (myName && ticketManagerName === myName) return true
+
+  return false
 }

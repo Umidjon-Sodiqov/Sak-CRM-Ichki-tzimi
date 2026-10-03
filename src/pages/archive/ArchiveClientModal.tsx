@@ -7,6 +7,8 @@ import Modal from '../../components/ui/Modal'
 import { formatUzbekCurrency } from '../../lib/services'
 import type { Client, Profile } from '../../types'
 import { parseISO } from 'date-fns'
+import { useAuth } from '../../contexts/AuthContext'
+import { canUserManageClient } from '../../lib/authAccessControl'
 
 interface ArchiveClientModalProps {
   client: Client | null
@@ -42,6 +44,7 @@ export default function ArchiveClientModal({
   onRestore,
   onNavigateProfile,
 }: ArchiveClientModalProps) {
+  const { profile } = useAuth()
   if (!client) return null
 
   const getManagerName = () => {
@@ -68,13 +71,15 @@ export default function ArchiveClientModal({
       size="xl"
       footer={
         <div className="flex items-center justify-between w-full">
-          <button
-            onClick={() => onRestore(client)}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-neutral-100 hover:bg-neutral-200 text-neutral-800 flex items-center gap-1.5 transition-colors"
-          >
-            <RotateCcw size={14} />
-            <span>Joriy ro'yxatga qaytarish</span>
-          </button>
+          {canUserManageClient(profile, client) ? (
+            <button
+              onClick={() => onRestore(client)}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-neutral-100 hover:bg-neutral-200 text-neutral-800 flex items-center gap-1.5 transition-colors"
+            >
+              <RotateCcw size={14} />
+              <span>Joriy ro'yxatga qaytarish</span>
+            </button>
+          ) : <div />}
 
           <div className="flex items-center gap-2">
             <button

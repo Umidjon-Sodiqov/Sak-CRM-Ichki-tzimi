@@ -11,7 +11,7 @@ interface ServiceSelectorProps {
   services: ServiceDefinition[]
   selectedServiceName: string
   onSelectService: (serviceName: string) => void
-  onOpenAddModal: () => void
+  onOpenAddModal?: () => void
   className?: string
 }
 
@@ -178,14 +178,16 @@ export const ServiceSelector: React.FC<ServiceSelectorProps> = ({
           <span>Xizmat turini tanlang *</span>
         </label>
 
-        <button
-          type="button"
-          onClick={onOpenAddModal}
-          className="inline-flex items-center gap-1 text-[11px] font-bold text-primary-700 hover:text-primary-800 bg-primary-50 hover:bg-primary-100 px-2.5 py-1 rounded-lg transition-all border border-primary-200 shadow-2xs hover:shadow-xs"
-        >
-          <Plus size={13} />
-          <span>Yangi xizmat qo'shish</span>
-        </button>
+        {onOpenAddModal && (
+          <button
+            type="button"
+            onClick={onOpenAddModal}
+            className="inline-flex items-center gap-1 text-[11px] font-bold text-primary-700 hover:text-primary-800 bg-primary-50 hover:bg-primary-100 px-2.5 py-1 rounded-lg transition-all border border-primary-200 shadow-2xs hover:shadow-xs"
+          >
+            <Plus size={13} />
+            <span>Yangi xizmat qo'shish</span>
+          </button>
+        )}
       </div>
 
       {/* Quick Picks Action Bar */}

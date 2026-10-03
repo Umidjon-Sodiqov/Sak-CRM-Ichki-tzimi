@@ -32,6 +32,7 @@ import { ServiceSelector } from '../../components/ui/ServiceSelector'
 import { computeManagerCommissions, persistManagerCommission, calculateClientFinancials } from '../../lib/commission'
 import { showManagerCommissionToast } from '../../components/notifications/ManagerCommissionToast'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
+import { canUserManageClient, canUserManageSystemData } from '../../lib/authAccessControl'
 import clsx from 'clsx'
 
 const clientSchema = z.object({
@@ -224,9 +225,14 @@ export default function ClientsPage() {
     }
   }
 
-  // Handle adding new custom service
+  // Handle adding new custom service (Restricted to Administrator)
   const handleAddNewService = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!canUserManageSystemData(profile)) {
+      toast.error("Tizimdagi xizmatlar katalogini faqat administrator o'zgartira oladi!")
+      setAddServiceOpen(false)
+      return
+    }
     if (!newServiceName.trim()) {
       toast.error('Xizmat nomi kiritilishi shart')
       return
@@ -527,6 +533,11 @@ export default function ClientsPage() {
 
   const onDelete = async () => {
     if (!deleteTarget) return
+    if (!canUserManageClient(profile, deleteTarget)) {
+      toast.error("Siz faqat o'zingiz qo'shgan arizalarni o'chira olasiz!")
+      setDeleteTarget(null)
+      return
+    }
     try {
       await deleteClient.mutateAsync(deleteTarget.id)
       toast.success('Mijoz arizasi o\'chirildi')
@@ -820,6 +831,7 @@ export default function ClientsPage() {
                   const isMyClient = client.assigned_to
                     ? client.assigned_to === userId
                     : client.created_by === userId
+                  const canManage = canUserManageClient(profile, client)
 
                   return (
                     <tr
@@ -984,24 +996,36 @@ export default function ClientsPage() {
                       {/* Actions: Archive + Delete */}
                       <td className="table-cell text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
-                          <button
-                            className="p-1.5 rounded-lg hover:bg-amber-50 text-neutral-400 hover:text-amber-600 transition-colors"
-                            onClick={async () => {
-                              if (confirm('Ushbu arizani arxivga o\'tkazmoqchimisiz?')) {
-                                await archiveClientMutation.mutateAsync({ id: client.id, is_archived: true })
-                              }
-                            }}
-                            title="Arxivga o'tkazish"
-                          >
-                            <Archive size={14} />
-                          </button>
-                          <button
-                            className="p-1.5 rounded-lg hover:bg-neutral-100 text-neutral-400 hover:text-danger-500 transition-colors"
-                            onClick={() => setDeleteTarget(client)}
-                            title={t('delete')}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                          {canManage ? (
+                            <>
+                              <button
+                                className="p-1.5 rounded-lg hover:bg-amber-50 text-neutral-400 hover:text-amber-600 transition-colors"
+                                onClick={async () => {
+                                  if (confirm('Ushbu arizani arxivga o\'tkazmoqchimisiz?')) {
+                                    await archiveClientMutation.mutateAsync({ id: client.id, is_archived: true })
+                                  }
+                                }}
+                                title="Arxivga o'tkazish"
+                              >
+                                <Archive size={14} />
+                              </button>
+                              <button
+                                className="p-1.5 rounded-lg hover:bg-neutral-100 text-neutral-400 hover:text-danger-500 transition-colors"
+                                onClick={() => setDeleteTarget(client)}
+                                title={t('delete')}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          ) : (
+                            <span
+                              className="inline-flex items-center gap-1 text-[11px] text-neutral-400 font-medium px-2 py-0.5 rounded bg-neutral-50 border border-neutral-100 cursor-default"
+                              title="Faqat arizani qo'shgan xodim yoki administrator o'chira oladi"
+                            >
+                              <Lock size={11} className="text-neutral-400" />
+                              <span>Ko'rish</span>
+                            </span>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1091,7 +1115,7 @@ export default function ClientsPage() {
               services={dynamicServices}
               selectedServiceName={selectedServiceName}
               onSelectService={handleServiceChange}
-              onOpenAddModal={() => setAddServiceOpen(true)}
+              onOpenAddModal={isSuperAdminOrAdmin ? () => setAddServiceOpen(true) : undefined}
             />
           </div>
 

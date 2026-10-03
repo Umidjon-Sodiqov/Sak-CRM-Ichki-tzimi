@@ -13,6 +13,7 @@ import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import type { Client, Profile } from '../../types'
 import { useAuth } from '../../contexts/AuthContext'
+import { canUserManageClient } from '../../lib/authAccessControl'
 
 interface ArchiveDayDetailProps {
   dayKey: string // "YYYY-MM-DD"
@@ -510,13 +511,15 @@ export default function ArchiveDayDetail({
                             <span>Ko'rish</span>
                           </button>
 
-                          <button
-                            onClick={() => onRestoreClient(client)}
-                            className="p-1.5 rounded-lg bg-neutral-100 hover:bg-blue-100 text-neutral-600 hover:text-blue-700 transition-colors"
-                            title="Joriy ro'yxatga qaytarish"
-                          >
-                            <RotateCcw size={13} />
-                          </button>
+                          {canUserManageClient(profile, client) && (
+                            <button
+                              onClick={() => onRestoreClient(client)}
+                              className="p-1.5 rounded-lg bg-neutral-100 hover:bg-blue-100 text-neutral-600 hover:text-blue-700 transition-colors"
+                              title="Joriy ro'yxatga qaytarish"
+                            >
+                              <RotateCcw size={13} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

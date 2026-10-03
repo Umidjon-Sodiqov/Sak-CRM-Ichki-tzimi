@@ -104,6 +104,10 @@ export default function UsersPage() {
   }, [profiles])
 
   const openEdit = (p: Profile) => {
+    if (!isSuperAdmin) {
+      toast.error("Faqat Super Admin xodim ma'lumotlarini o'zgartira oladi")
+      return
+    }
     const isSuperAdminEmail =
       p.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' || (p.role === 'super_admin' && !p.email)
     const displayEmail =
@@ -129,6 +133,10 @@ export default function UsersPage() {
 
   const saveEdit = async () => {
     if (!editTarget) return
+    if (!isSuperAdmin) {
+      toast.error("Faqat Super Admin xodim ma'lumotlarini o'zgartira oladi")
+      return
+    }
     try {
       const isSuperAdminEmail =
         editTarget.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' || (editTarget.role === 'super_admin' && !editTarget.email)
@@ -225,6 +233,10 @@ export default function UsersPage() {
   }
 
   const toggleBlockUser = async (p: Profile) => {
+    if (!isSuperAdmin) {
+      toast.error("Faqat Super Admin xodimlarni bloklay oladi")
+      return
+    }
     if (p.id === currentProfile?.id || p.id === currentUser?.uid) {
       toast.error('O\'zingizning profilingizni bloklay olmaysiz')
       return
@@ -283,6 +295,11 @@ export default function UsersPage() {
 
   const confirmDeleteUser = async () => {
     if (!deleteTarget) return
+    if (!isSuperAdmin) {
+      toast.error("Faqat Super Admin xodimlarni o'chira oladi")
+      setDeleteTarget(null)
+      return
+    }
     if (deleteTarget.id === currentProfile?.id || deleteTarget.id === currentUser?.uid) {
       toast.error('O\'zingizning profilingizni o\'chira olmaysiz')
       setDeleteTarget(null)
@@ -788,50 +805,54 @@ export default function UsersPage() {
 
                       {/* Actions */}
                       <td className="table-cell text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {/* Edit button */}
-                          <button
-                            className="p-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-700 hover:text-indigo-600 transition-all shadow-sm"
-                            onClick={() => openEdit(p)}
-                            title="Tahrirlash / Rol & Ma'lumotlarni o'zgartirish"
-                          >
-                            <Edit2 size={15} />
-                          </button>
-
-                          {/* Block / Unblock button */}
-                          {!isCurrent ? (
+                        {isSuperAdmin ? (
+                          <div className="flex items-center justify-end gap-1.5">
+                            {/* Edit button */}
                             <button
-                              className={clsx(
-                                'p-2 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1',
-                                p.is_active
-                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200'
-                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                              )}
-                              onClick={() => toggleBlockUser(p)}
-                              title={
-                                p.is_active
-                                  ? "Xodimni bloklash (tizimdan chiqarish)"
-                                  : "Xodimni qayta faollashtirish"
-                              }
+                              className="p-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-700 hover:text-indigo-600 transition-all shadow-sm"
+                              onClick={() => openEdit(p)}
+                              title="Tahrirlash / Rol & Ma'lumotlarni o'zgartirish"
                             >
-                              {p.is_active ? <Ban size={15} /> : <CheckCircle2 size={15} />}
-                              <span className="text-[11px] hidden lg:inline">
-                                {p.is_active ? 'Bloklash' : 'Faollashtirish'}
-                              </span>
+                              <Edit2 size={15} />
                             </button>
-                          ) : null}
 
-                          {/* Delete button */}
-                          {!isCurrent ? (
-                            <button
-                              className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 hover:text-rose-700 border border-rose-200 transition-all shadow-sm"
-                              onClick={() => setDeleteTarget(p)}
-                              title="Xodimni butunlay o'chirish"
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          ) : null}
-                        </div>
+                            {/* Block / Unblock button */}
+                            {!isCurrent ? (
+                              <button
+                                className={clsx(
+                                  'p-2 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1',
+                                  p.is_active
+                                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200'
+                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                )}
+                                onClick={() => toggleBlockUser(p)}
+                                title={
+                                  p.is_active
+                                    ? "Xodimni bloklash (tizimdan chiqarish)"
+                                    : "Xodimni qayta faollashtirish"
+                                }
+                              >
+                                {p.is_active ? <Ban size={15} /> : <CheckCircle2 size={15} />}
+                                <span className="text-[11px] hidden lg:inline">
+                                  {p.is_active ? 'Bloklash' : 'Faollashtirish'}
+                                </span>
+                              </button>
+                            ) : null}
+
+                            {/* Delete button */}
+                            {!isCurrent ? (
+                              <button
+                                className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 hover:text-rose-700 border border-rose-200 transition-all shadow-sm"
+                                onClick={() => setDeleteTarget(p)}
+                                title="Xodimni butunlay o'chirish"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <span className="text-neutral-300 text-xs font-mono">—</span>
+                        )}
                       </td>
                     </tr>
                   )

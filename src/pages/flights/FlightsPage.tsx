@@ -22,6 +22,7 @@ import { EmptyState } from '../../components/ui/States'
 import { format, isToday, parseISO } from 'date-fns'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
+import { canUserManageFlightTicket } from '../../lib/authAccessControl'
 import type { FlightTicket, Passenger } from '../../types'
 
 // Format Uzbek date with full month name, year, hour and minute
@@ -236,6 +237,11 @@ export default function FlightsPage() {
 
   const handleDeleteTicket = async () => {
     if (!deleteTarget) return
+    if (!canUserManageFlightTicket(profile, deleteTarget)) {
+      toast.error("Siz faqat o'zingiz rasmiylashtirgan aviabiletni o'chira olasiz!")
+      setDeleteTarget(null)
+      return
+    }
     try {
       await deleteTicket.mutateAsync(deleteTarget.id)
       toast.success("Aviabilet tizimdan o'chirildi")
@@ -542,14 +548,16 @@ export default function FlightsPage() {
                           >
                             <Eye size={15} />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(ticket)}
-                            className="p-1.5 rounded-lg hover:bg-rose-50 text-neutral-400 hover:text-rose-600 transition-colors"
-                            title="O'chirish"
-                          >
-                            <Trash2 size={15} />
-                          </button>
+                          {canUserManageFlightTicket(profile, ticket) && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(ticket)}
+                              className="p-1.5 rounded-lg hover:bg-rose-50 text-neutral-400 hover:text-rose-600 transition-colors"
+                              title="O'chirish"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

@@ -5,7 +5,7 @@ import {
   Eye, EyeOff, UserCog, Plus, Trash2, Edit3, Key, Copy, Check,
   Sparkles, DollarSign, Briefcase, Volume2, Mail, MapPin, Phone,
   Ban, UserCheck, CheckCircle2, Play, Music, VolumeX, AlertTriangle, Database,
-  Plane, Smartphone, Radio
+  Plane, Smartphone, Radio, Lock
 } from 'lucide-react'
 import { collection, doc, getDocs, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore'
 import { updatePassword } from 'firebase/auth'
@@ -19,7 +19,7 @@ import { soundNotifier, SoundPreset } from '../../lib/sound'
 import { useClearAllClients, useClients } from '../../hooks/useClients'
 import { computeManagerCommissions } from '../../lib/commission'
 import { getRegisteredPassword, saveRegisteredPassword } from '../../hooks/useProfiles'
-import { banUserInCloud, unbanUserInCloud } from '../../lib/authAccessControl'
+import { banUserInCloud, unbanUserInCloud, canUserManageSystemData } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
@@ -172,6 +172,11 @@ export default function SettingsPage() {
 
   const handleDeleteService = async () => {
     if (!deleteServiceTarget) return
+    if (!canUserManageSystemData(profile)) {
+      toast.error("Tizimdagi xizmatlar katalogini faqat administrator o'zgartira oladi!")
+      setDeleteServiceTarget(null)
+      return
+    }
     try {
       await deleteServiceMutation.mutateAsync(deleteServiceTarget)
       setDeleteServiceTarget(null)
@@ -183,6 +188,11 @@ export default function SettingsPage() {
 
   const handleCreateNewService = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!canUserManageSystemData(profile)) {
+      toast.error("Tizimdagi xizmatlar katalogini faqat administrator o'zgartira oladi!")
+      setAddServiceModalOpen(false)
+      return
+    }
     if (!newServiceName.trim()) {
       toast.error('Xizmat nomi kiritilishi shart')
       return
@@ -228,6 +238,10 @@ export default function SettingsPage() {
   })
 
   const handleSaveCompany = async () => {
+    if (!canUserManageSystemData(profile)) {
+      toast.error("Tizim sozlamalari va kompaniya ma'lumotlarini faqat administrator o'zgartira oladi!")
+      return
+    }
     if (!companyForm.company_name.trim()) {
       toast.error('Kompaniya nomini kiritish shart')
       return
@@ -627,12 +641,20 @@ export default function SettingsPage() {
                 </span>
               </div>
 
+              {!canUserManageSystemData(profile) && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+                  <Lock size={15} className="text-amber-600 shrink-0" />
+                  <span>Kompaniya rekvizitlari va sozlamalari faqat administrator tomonidan o'zgartiriladi (Faqat ko'rish rejimi).</span>
+                </div>
+              )}
+
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="label font-bold text-neutral-800">Kompaniya / Agentlik nomi *</label>
                     <input
-                      className="input font-semibold"
+                      disabled={!canUserManageSystemData(profile)}
+                      className={clsx("input font-semibold", !canUserManageSystemData(profile) && "bg-neutral-50 cursor-not-allowed")}
                       placeholder="Masalan: SAK PRIME TRAVEL"
                       value={companyForm.company_name}
                       onChange={(e) => setCompanyForm(f => ({ ...f, company_name: e.target.value }))}
@@ -641,7 +663,8 @@ export default function SettingsPage() {
                   <div>
                     <label className="label font-bold text-neutral-800">Faoliyat turi / Shiori</label>
                     <input
-                      className="input"
+                      disabled={!canUserManageSystemData(profile)}
+                      className={clsx("input", !canUserManageSystemData(profile) && "bg-neutral-50 cursor-not-allowed")}
                       placeholder="Turizm & Sayohat Agentligi"
                       value={companyForm.company_slogan || ''}
                       onChange={(e) => setCompanyForm(f => ({ ...f, company_slogan: e.target.value }))}
@@ -653,7 +676,8 @@ export default function SettingsPage() {
                   <div>
                     <label className="label font-bold text-neutral-800">Asosiy telefon raqam</label>
                     <input
-                      className="input font-mono"
+                      disabled={!canUserManageSystemData(profile)}
+                      className={clsx("input font-mono", !canUserManageSystemData(profile) && "bg-neutral-50 cursor-not-allowed")}
                       placeholder="+998 71 200 00 00"
                       value={companyForm.company_phone}
                       onChange={(e) => setCompanyForm(f => ({ ...f, company_phone: e.target.value }))}
@@ -662,7 +686,8 @@ export default function SettingsPage() {
                   <div>
                     <label className="label font-bold text-neutral-800">Elektron pochta (Email)</label>
                     <input
-                      className="input font-mono"
+                      disabled={!canUserManageSystemData(profile)}
+                      className={clsx("input font-mono", !canUserManageSystemData(profile) && "bg-neutral-50 cursor-not-allowed")}
                       placeholder="info@sakprimetravel.uz"
                       value={companyForm.company_email || ''}
                       onChange={(e) => setCompanyForm(f => ({ ...f, company_email: e.target.value }))}
@@ -673,7 +698,8 @@ export default function SettingsPage() {
                 <div>
                   <label className="label font-bold text-neutral-800">Yuridik manzil</label>
                   <input
-                    className="input"
+                    disabled={!canUserManageSystemData(profile)}
+                    className={clsx("input", !canUserManageSystemData(profile) && "bg-neutral-50 cursor-not-allowed")}
                     placeholder="Toshkent shahri, Amir Temur ko'chasi"
                     value={companyForm.company_address}
                     onChange={(e) => setCompanyForm(f => ({ ...f, company_address: e.target.value }))}
@@ -686,7 +712,8 @@ export default function SettingsPage() {
                     <div>
                       <label className="text-xs font-semibold text-neutral-700 block mb-1">Bank nomi</label>
                       <input
-                        className="input text-xs"
+                        disabled={!canUserManageSystemData(profile)}
+                        className={clsx("input text-xs", !canUserManageSystemData(profile) && "bg-neutral-50 cursor-not-allowed")}
                         placeholder="Ipoteka Bank ATIB"
                         value={companyForm.bank_name || ''}
                         onChange={(e) => setCompanyForm(f => ({ ...f, bank_name: e.target.value }))}
@@ -695,7 +722,8 @@ export default function SettingsPage() {
                     <div>
                       <label className="text-xs font-semibold text-neutral-700 block mb-1">Hisob raqami (H/R)</label>
                       <input
-                        className="input text-xs font-mono"
+                        disabled={!canUserManageSystemData(profile)}
+                        className={clsx("input text-xs font-mono", !canUserManageSystemData(profile) && "bg-neutral-50 cursor-not-allowed")}
                         placeholder="20208000900000000001"
                         value={companyForm.bank_account || ''}
                         onChange={(e) => setCompanyForm(f => ({ ...f, bank_account: e.target.value }))}
@@ -704,7 +732,8 @@ export default function SettingsPage() {
                     <div>
                       <label className="text-xs font-semibold text-neutral-700 block mb-1">MFO</label>
                       <input
-                        className="input text-xs font-mono"
+                        disabled={!canUserManageSystemData(profile)}
+                        className={clsx("input text-xs font-mono", !canUserManageSystemData(profile) && "bg-neutral-50 cursor-not-allowed")}
                         placeholder="00421"
                         value={companyForm.mfo || ''}
                         onChange={(e) => setCompanyForm(f => ({ ...f, mfo: e.target.value }))}
@@ -713,7 +742,8 @@ export default function SettingsPage() {
                     <div>
                       <label className="text-xs font-semibold text-neutral-700 block mb-1">INN</label>
                       <input
-                        className="input text-xs font-mono"
+                        disabled={!canUserManageSystemData(profile)}
+                        className={clsx("input text-xs font-mono", !canUserManageSystemData(profile) && "bg-neutral-50 cursor-not-allowed")}
                         placeholder="309123456"
                         value={companyForm.inn || ''}
                         onChange={(e) => setCompanyForm(f => ({ ...f, inn: e.target.value }))}
@@ -724,16 +754,25 @@ export default function SettingsPage() {
 
                 <div className="pt-3 flex items-center justify-between">
                   <p className="text-xs text-neutral-400">
-                    O'zgarishlar darhol bazaga yoziladi va barcha tizim foydalanuvchilarida ko'rinadi.
+                    {canUserManageSystemData(profile)
+                      ? "O'zgarishlar darhol bazaga yoziladi va barcha tizim foydalanuvchilarida ko'rinadi."
+                      : "Ushbu ma'lumotlar faqat tizim administratori tomonidan o'zgartiriladi."}
                   </p>
-                  <button
-                    className="btn-primary flex items-center gap-2"
-                    onClick={handleSaveCompany}
-                    disabled={savingCompany}
-                  >
-                    {savingCompany ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-                    <span>{savingCompany ? 'Bazaga saqlanmoqda...' : 'Saqlash & Barchaga yangilash'}</span>
-                  </button>
+                  {canUserManageSystemData(profile) ? (
+                    <button
+                      className="btn-primary flex items-center gap-2"
+                      onClick={handleSaveCompany}
+                      disabled={savingCompany}
+                    >
+                      {savingCompany ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                      <span>{savingCompany ? 'Bazaga saqlanmoqda...' : 'Saqlash & Barchaga yangilash'}</span>
+                    </button>
+                  ) : (
+                    <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-neutral-100 text-neutral-500 text-xs font-bold border border-neutral-200 cursor-not-allowed">
+                      <Lock size={14} className="text-neutral-400" />
+                      <span>Tahrirlash cheklangan</span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -995,15 +1034,24 @@ export default function SettingsPage() {
                   <span className="text-xs font-bold text-primary-600 bg-primary-50 px-3 py-1.5 rounded-lg border border-primary-200">
                     {servicesList.length} ta xizmat
                   </span>
-                  <button
-                    onClick={() => setAddServiceModalOpen(true)}
-                    className="btn-primary btn-sm flex items-center gap-1.5 shadow-sm"
-                  >
-                    <Plus size={14} />
-                    <span>Yangi xizmat qo'shish</span>
-                  </button>
+                  {canUserManageSystemData(profile) && (
+                    <button
+                      onClick={() => setAddServiceModalOpen(true)}
+                      className="btn-primary btn-sm flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Plus size={14} />
+                      <span>Yangi xizmat qo'shish</span>
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {!canUserManageSystemData(profile) && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+                  <Lock size={15} className="text-amber-600 shrink-0" />
+                  <span>Xizmatlar katalogi va narxlarini faqat administrator boshqarishi mumkin (Faqat ko'rish rejimi).</span>
+                </div>
+              )}
 
               <div className="overflow-x-auto border border-neutral-200 rounded-xl">
                 <table className="w-full">
@@ -1067,13 +1115,17 @@ export default function SettingsPage() {
                             +{formatUzbekCurrency(profit)}
                           </td>
                           <td className="table-cell text-center">
-                            <button
-                              onClick={() => setDeleteServiceTarget(srv)}
-                              className="p-1.5 rounded-lg hover:bg-rose-100 text-rose-500 hover:text-rose-700 transition-colors inline-flex items-center justify-center"
-                              title="Xizmatni o'chirish"
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                            {canUserManageSystemData(profile) ? (
+                              <button
+                                onClick={() => setDeleteServiceTarget(srv)}
+                                className="p-1.5 rounded-lg hover:bg-rose-100 text-rose-500 hover:text-rose-700 transition-colors inline-flex items-center justify-center"
+                                title="Xizmatni o'chirish"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            ) : (
+                              <span className="text-neutral-300 text-xs font-mono">—</span>
+                            )}
                           </td>
                         </tr>
                       )
