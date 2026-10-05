@@ -54,7 +54,9 @@ export function usePayments(clientId?: string) {
         return list as Payment[]
       }
     },
-    refetchInterval: 5000,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: false,
   })
 }
 

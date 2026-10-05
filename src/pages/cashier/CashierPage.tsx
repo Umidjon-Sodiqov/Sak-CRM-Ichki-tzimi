@@ -72,7 +72,8 @@ export default function CashierPage() {
         return local.filter((c: any) => !c.deleted_at) as Client[]
       }
     },
-    refetchInterval: 3000,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
   })
 
   // Realtime subscription for instant updates on clients table

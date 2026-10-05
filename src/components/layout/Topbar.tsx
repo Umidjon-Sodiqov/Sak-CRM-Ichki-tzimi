@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { Menu, Search, Bell, Globe, LogOut, User, ChevronDown, Sparkles, DollarSign, Crown, ShieldCheck } from 'lucide-react'
+import { Menu, Search, Bell, Globe, LogOut, User, ChevronDown, Sparkles, DollarSign, Crown, ShieldCheck, Zap } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import { useI18n } from '../../i18n'
 import { useUnreadCount } from '../../hooks/useNotifications'
@@ -8,6 +8,8 @@ import { computeManagerCommissions } from '../../lib/commission'
 import { formatUzbekCurrency } from '../../lib/services'
 import { isSuperAdminUser } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../modals/ManagerProfileModal'
+import SmartOptimizerModal from '../modals/SmartOptimizerModal'
+import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
 import { useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 
@@ -20,9 +22,11 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
   const { t, language, setLanguage } = useI18n()
   const { data: unreadCount } = useUnreadCount()
   const { data: rawClients = [] } = useClients({ status: 'all' })
+  const { report } = useSmartOptimizer()
   const navigate = useNavigate()
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
+  const [smartOptimizerOpen, setSmartOptimizerOpen] = useState(false)
 
   const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
 
@@ -79,6 +83,22 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
         </div>
 
         <div className="ml-auto flex items-center gap-2">
+          {/* Smart System Performance & Stability Indicator */}
+          <button
+            onClick={() => setSmartOptimizerOpen(true)}
+            className={clsx(
+              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-2xs border shrink-0',
+              isSuperAdmin
+                ? 'bg-slate-900/90 text-cyan-300 border-cyan-500/40 hover:border-cyan-400 hover:bg-slate-800'
+                : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+            )}
+            title="Aqlli Tizim Boshqaruvi & Barqarorlik Markazi (Qotishni oldini olish)"
+          >
+            <Zap size={13} className="text-amber-400 fill-amber-400 animate-pulse" />
+            <span className="font-black">{report.score}%</span>
+            <span className="hidden xl:inline font-medium text-[11px] opacity-85">Barqaror</span>
+          </button>
+
           {/* Quick 40% Commission Badge Pill */}
           <button
             onClick={() => setProfileModalOpen(true)}
@@ -257,6 +277,12 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
         open={profileModalOpen}
         onClose={() => setProfileModalOpen(false)}
         targetProfileId={userId}
+      />
+
+      {/* Smart System Optimizer Modal */}
+      <SmartOptimizerModal
+        open={smartOptimizerOpen}
+        onClose={() => setSmartOptimizerOpen(false)}
       />
     </>
   )

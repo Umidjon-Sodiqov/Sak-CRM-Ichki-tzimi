@@ -240,6 +240,8 @@ export function useProfiles() {
         }) as Profile[]
       }
     },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -274,6 +276,8 @@ export function useProfile(id: string) {
         return null
       }
     },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
     enabled: !!id,
   })
 }

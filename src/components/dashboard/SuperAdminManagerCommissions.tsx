@@ -138,7 +138,7 @@ export default function SuperAdminManagerCommissions({ currentUserId }: SuperAdm
       })
   }, [managersData, searchQuery])
 
-  // Flattened Daily Incomes Ledger for ALL managers
+  // Flattened Daily Incomes Ledger for ALL managers (reuses single-pass managersData)
   const allDailyLedger = useMemo(() => {
     const list: Array<{
       id: string
@@ -162,8 +162,9 @@ export default function SuperAdminManagerCommissions({ currentUserId }: SuperAdm
       settledByName?: string | null
     }> = []
 
-    staffList.forEach((m) => {
-      const stats = computeManagerCommissions(m.id, m.full_name, clients, settlements)
+    managersData.forEach((item) => {
+      const m = item.profile
+      const stats = item.stats
       stats.dailyBreakdown.forEach((day) => {
         list.push({
           id: `${m.id}_${day.date}`,

@@ -76,7 +76,9 @@ export function useTasks(filters?: {
         return result as Task[]
       }
     },
-    refetchInterval: 5000,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: false,
   })
 }
 

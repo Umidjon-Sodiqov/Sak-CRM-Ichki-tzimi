@@ -12,6 +12,9 @@ import { db } from '../lib/firebase'
 import toast from 'react-hot-toast'
 import { soundNotifier } from '../lib/sound'
 
+let activeListenersCount = 0
+let sharedUnsubscribe: (() => void) | null = null
+
 export function useDailySettlements() {
   const queryClient = useQueryClient()
   const [localSettlements, setLocalSettlements] = useState<Record<string, DailySettlement>>(getLocalDailySettlements)
@@ -25,30 +28,41 @@ export function useDailySettlements() {
 
     window.addEventListener('crm_settlements_changed', handleLocalChange)
 
-    let unsubscribe = () => {}
-    try {
-      unsubscribe = onSnapshot(
-        collection(db, 'daily_settlements'),
-        (snapshot) => {
-          const map: Record<string, DailySettlement> = { ...getLocalDailySettlements() }
-          snapshot.docs.forEach((docSnap) => {
-            map[docSnap.id] = { id: docSnap.id, ...(docSnap.data() as any) }
-          })
-          saveLocalDailySettlements(map)
-          setLocalSettlements(map)
-          queryClient.invalidateQueries({ queryKey: ['daily_settlements'] })
-        },
-        (error) => {
-          console.warn('Real-time daily_settlements error (using local cache):', error)
-        }
-      )
-    } catch (e) {
-      console.warn('onSnapshot daily_settlements failed:', e)
+    activeListenersCount++
+    if (activeListenersCount === 1) {
+      try {
+        sharedUnsubscribe = onSnapshot(
+          collection(db, 'daily_settlements'),
+          (snapshot) => {
+            const map: Record<string, DailySettlement> = { ...getLocalDailySettlements() }
+            snapshot.docs.forEach((docSnap) => {
+              map[docSnap.id] = { id: docSnap.id, ...(docSnap.data() as any) }
+            })
+            try {
+              localStorage.setItem('crm_daily_settlements', JSON.stringify(map))
+            } catch {}
+            setLocalSettlements(map)
+            queryClient.setQueryData(['daily_settlements'], map)
+          },
+          (error) => {
+            console.warn('Real-time daily_settlements error (using local cache):', error)
+          }
+        )
+      } catch (e) {
+        console.warn('onSnapshot daily_settlements failed:', e)
+      }
     }
 
     return () => {
       window.removeEventListener('crm_settlements_changed', handleLocalChange)
-      unsubscribe()
+      activeListenersCount--
+      if (activeListenersCount <= 0) {
+        activeListenersCount = 0
+        if (sharedUnsubscribe) {
+          sharedUnsubscribe()
+          sharedUnsubscribe = null
+        }
+      }
     }
   }, [queryClient])
 
@@ -56,7 +70,8 @@ export function useDailySettlements() {
     queryKey: ['daily_settlements'],
     queryFn: fetchDailySettlements,
     initialData: localSettlements,
-    staleTime: 10_000,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
 
   const markSettlementMutation = useMutation({

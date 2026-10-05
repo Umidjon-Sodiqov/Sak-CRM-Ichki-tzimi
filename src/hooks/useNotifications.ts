@@ -28,7 +28,8 @@ export function useNotifications() {
         return local as Notification[]
       }
     },
-    refetchInterval: 10000,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -45,7 +46,8 @@ export function useUnreadCount() {
         return local.filter((n) => !n.is_read).length
       }
     },
-    refetchInterval: 10000,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
 }
 

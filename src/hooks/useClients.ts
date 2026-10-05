@@ -62,8 +62,19 @@ export function useClients(filters?: {
         // Sort descending by created_at
         list.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
 
-        // Save local backup
-        localStorage.setItem('crm_local_clients', JSON.stringify(list))
+        // Save local backup asynchronously without blocking main UI thread
+        if (typeof window !== 'undefined') {
+          setTimeout(() => {
+            try {
+              // Compact serialization to preserve memory
+              const jsonStr = JSON.stringify(list)
+              localStorage.setItem('crm_local_clients', jsonStr)
+            } catch (e) {
+              console.warn('Local client cache quota protected')
+            }
+          }, 50)
+        }
+
         return list
       } catch (err) {
         console.warn('Could not load clients from Firestore, loading from local backup:', err)
@@ -88,7 +99,8 @@ export function useClients(filters?: {
         return result as Client[]
       }
     },
-    refetchInterval: 3000,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
   })
 }
 

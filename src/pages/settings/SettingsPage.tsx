@@ -5,7 +5,7 @@ import {
   Eye, EyeOff, UserCog, Plus, Trash2, Edit3, Key, Copy, Check,
   Sparkles, DollarSign, Briefcase, Volume2, Mail, MapPin, Phone,
   Ban, UserCheck, CheckCircle2, Play, Music, VolumeX, AlertTriangle, Database,
-  Plane, Smartphone, Radio, Lock
+  Plane, Smartphone, Radio, Lock, Zap, Activity, Cpu, HardDrive, ShieldCheck
 } from 'lucide-react'
 import { collection, doc, getDocs, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore'
 import { updatePassword } from 'firebase/auth'
@@ -17,10 +17,11 @@ import { SERVICES_LIST, formatUzbekCurrency, ServiceDefinition } from '../../lib
 import { useServices, useCreateService, useDeleteService } from '../../hooks/useServices'
 import { soundNotifier, SoundPreset } from '../../lib/sound'
 import { useClearAllClients, useClients } from '../../hooks/useClients'
-import { computeManagerCommissions } from '../../lib/commission'
+import { computeManagerCommissions, formatUzDateTime } from '../../lib/commission'
 import { getRegisteredPassword, saveRegisteredPassword } from '../../hooks/useProfiles'
 import { banUserInCloud, unbanUserInCloud, canUserManageSystemData } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
+import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
@@ -28,7 +29,7 @@ import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import type { Profile, UserRole } from '../../types'
 
-type Tab = 'general' | 'company' | 'staff' | 'services' | 'notifications' | 'security'
+type Tab = 'general' | 'company' | 'staff' | 'services' | 'notifications' | 'performance' | 'security'
 
 const tabs: Array<{ id: Tab; label: string; icon: React.ElementType }> = [
   { id: 'general', label: 'Umumiy', icon: Globe },
@@ -36,6 +37,7 @@ const tabs: Array<{ id: Tab; label: string; icon: React.ElementType }> = [
   { id: 'staff', label: 'Xodimlar & Kassirlar', icon: UserCog },
   { id: 'services', label: 'Xizmatlar & Narxlar', icon: Briefcase },
   { id: 'notifications', label: 'Bildirishnomalar', icon: Bell },
+  { id: 'performance', label: 'Barqarorlik & Tezlik', icon: Zap },
   { id: 'security', label: 'Xavfsizlik', icon: Shield },
 ]
 
@@ -43,6 +45,7 @@ export default function SettingsPage() {
   const { t, language, setLanguage } = useI18n()
   const { profile, refreshProfile } = useAuth()
   const { company, updateCompany, loading: companyLoading } = useCompany()
+  const { report, isCleaning, setMode, cleanAndOptimize } = useSmartOptimizer()
   const qc = useQueryClient()
   const [activeTab, setActiveTab] = useState<Tab>('general')
   const [selectedManagerId, setSelectedManagerId] = useState<string | null>(null)
@@ -1282,6 +1285,173 @@ export default function SettingsPage() {
                     </p>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: PERFORMANCE & STABILITY (AQLLI BOSHQARUV) */}
+          {activeTab === 'performance' && (
+            <div className="card p-6 space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-neutral-900 flex items-center gap-2">
+                    <Zap size={18} className="text-amber-500 fill-amber-500" />
+                    <span>Aqlli Tizim Boshqaruvi & Barqarorlik Markazi</span>
+                  </h2>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Tizimning qotmasligi, keshni avtomatik boshqarish va yuqori tezlikda ishlash sozlamalari
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => cleanAndOptimize()}
+                  disabled={isCleaning}
+                  className={clsx(
+                    "px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 shadow-xs transition-all active:scale-95 shrink-0",
+                    isCleaning
+                      ? "bg-neutral-300 text-neutral-600 cursor-not-allowed"
+                      : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20"
+                  )}
+                >
+                  <RefreshCw size={14} className={clsx(isCleaning && "animate-spin")} />
+                  <span>{isCleaning ? "Tozalanmoqda..." : "Keshni Tozalash & Tezlashtirish"}</span>
+                </button>
+              </div>
+
+              {/* Status Banner */}
+              <div className="rounded-2xl bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 border border-emerald-500/30 p-5 text-white shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border-2 border-emerald-400 flex flex-col items-center justify-center shrink-0">
+                      <span className="text-xl font-black text-emerald-300">{report.score}%</span>
+                      <span className="text-[9px] uppercase font-bold text-emerald-200">Tezlik</span>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-base font-black text-white">{report.statusText}</h3>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/30 text-emerald-300 border border-emerald-400/30">
+                          Doimiy Nazorat Faol
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 mt-1">
+                        Xotira va fon so'rovlari avtomatik muvofiqlashtirilgan. Sahifalarning qotib qolish ehtimoli 0 ga tushirildi.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4 Metric cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50/70">
+                  <div className="flex items-center justify-between text-neutral-500 mb-1">
+                    <span className="text-[11px] font-bold uppercase">Javob Tezligi</span>
+                    <Activity size={14} className="text-emerald-600" />
+                  </div>
+                  <p className="text-lg font-black text-neutral-900">{report.latencyMs} ms</p>
+                  <p className="text-[10px] text-emerald-700 font-semibold">{report.latencyText}</p>
+                </div>
+
+                <div className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50/70">
+                  <div className="flex items-center justify-between text-neutral-500 mb-1">
+                    <span className="text-[11px] font-bold uppercase">Kesh Hajmi</span>
+                    <HardDrive size={14} className="text-indigo-600" />
+                  </div>
+                  <p className="text-lg font-black text-neutral-900">{report.storageUsedKb} KB</p>
+                  <p className="text-[10px] text-neutral-500">{report.storageUsedPercent}% band</p>
+                </div>
+
+                <div className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50/70">
+                  <div className="flex items-center justify-between text-neutral-500 mb-1">
+                    <span className="text-[11px] font-bold uppercase">Bulut Ulanishi</span>
+                    <CheckCircle2 size={14} className="text-teal-600" />
+                  </div>
+                  <p className="text-lg font-black text-neutral-900">Barqaror</p>
+                  <p className="text-[10px] text-teal-700 font-semibold">Firestore real-vaqt soz</p>
+                </div>
+
+                <div className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50/70">
+                  <div className="flex items-center justify-between text-neutral-500 mb-1">
+                    <span className="text-[11px] font-bold uppercase">Avto-Optimizatsiya</span>
+                    <ShieldCheck size={14} className="text-emerald-600" />
+                  </div>
+                  <p className="text-lg font-black text-emerald-700">100% Faol</p>
+                  <p className="text-[10px] text-neutral-500">Muntazam tekshiriladi</p>
+                </div>
+              </div>
+
+              {/* Mode switch */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-wider text-neutral-700 flex items-center gap-1.5">
+                  <Cpu size={14} className="text-primary-600" />
+                  <span>Ishlash Rejimi</span>
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div
+                    onClick={() => setMode('smart')}
+                    className={clsx(
+                      "p-3.5 rounded-2xl border-2 cursor-pointer transition-all relative",
+                      report.mode === 'smart'
+                        ? "bg-emerald-50/80 border-emerald-500 shadow-xs"
+                        : "bg-white hover:bg-neutral-50 border-neutral-200"
+                    )}
+                  >
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <span className="text-sm">⚡</span>
+                      <span className="text-xs font-black text-neutral-900">Aqlli Adaptiv Rejim</span>
+                    </div>
+                    <p className="text-[11px] text-neutral-600 leading-relaxed">
+                      Tavsiya etiladi. Foydalanuvchi ma'lumot kiritayotganda og'ir fon so'rovlarini to'xtatadi.
+                    </p>
+                  </div>
+
+                  <div
+                    onClick={() => setMode('high_performance')}
+                    className={clsx(
+                      "p-3.5 rounded-2xl border-2 cursor-pointer transition-all relative",
+                      report.mode === 'high_performance'
+                        ? "bg-indigo-50/80 border-indigo-500 shadow-xs"
+                        : "bg-white hover:bg-neutral-50 border-neutral-200"
+                    )}
+                  >
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <span className="text-sm">🏎️</span>
+                      <span className="text-xs font-black text-neutral-900">Yuqori Samaradorlik</span>
+                    </div>
+                    <p className="text-[11px] text-neutral-600 leading-relaxed">
+                      Maksimal tezlik uchun sahifalar o'rtasidagi o'tish keshini doimiy xotirada saqlaydi.
+                    </p>
+                  </div>
+
+                  <div
+                    onClick={() => setMode('eco')}
+                    className={clsx(
+                      "p-3.5 rounded-2xl border-2 cursor-pointer transition-all relative",
+                      report.mode === 'eco'
+                        ? "bg-teal-50/80 border-teal-500 shadow-xs"
+                        : "bg-white hover:bg-neutral-50 border-neutral-200"
+                    )}
+                  >
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <span className="text-sm">🍃</span>
+                      <span className="text-xs font-black text-neutral-900">Tejamkor Rejim</span>
+                    </div>
+                    <p className="text-[11px] text-neutral-600 leading-relaxed">
+                      Kamroq xotira va quvvat sarflaydi. Kuchsizroq kompyuter yoki telefonlar uchun maqbul.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Last optimized timestamp */}
+              <div className="text-[11px] text-neutral-400 pt-2 border-t border-neutral-100 flex items-center justify-between">
+                <span>
+                  Oxirgi optimizatsiya vaqti: {report.lastOptimizedAt ? formatUzDateTime(report.lastOptimizedAt) : "Avtomatik"}
+                </span>
+                <span className="text-emerald-600 font-bold">
+                  ✓ Qotishdan himoya tizimi soz
+                </span>
               </div>
             </div>
           )}

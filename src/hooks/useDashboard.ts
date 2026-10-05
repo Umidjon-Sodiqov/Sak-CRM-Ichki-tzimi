@@ -70,7 +70,8 @@ export function useDashboardStats() {
         }
       }
     },
-    refetchInterval: 10000,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -96,6 +97,8 @@ export function useExpiringClients() {
         return localClients.slice(0, 5)
       }
     },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -113,7 +116,8 @@ export function useRecentActivity() {
         return localLogs as ActivityLog[]
       }
     },
-    refetchInterval: 10000,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -142,5 +146,7 @@ export function useTodayTasks() {
         return localTasks.slice(0, 5) as Task[]
       }
     },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
 }

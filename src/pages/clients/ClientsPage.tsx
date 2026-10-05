@@ -303,27 +303,6 @@ export default function ClientsPage() {
     }
   }
 
-  // Realtime subscription for client updates (e.g. when Cashier marks as completed)
-  useEffect(() => {
-    if (!user) return
-
-    const unsubscribe = onSnapshot(
-      collection(db, 'clients'),
-      () => {
-        qc.invalidateQueries({ queryKey: ['clients'] })
-        qc.invalidateQueries({ queryKey: ['cashier-clients'] })
-        qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
-      },
-      (error) => {
-        console.warn('Clients snapshot listener error:', error)
-      }
-    )
-
-    return () => {
-      unsubscribe()
-    }
-  }, [user, qc])
-
   // Statistics calculation for current manager & team
   const todayClients = (clients || []).filter((c) => isToday(new Date(c.created_at)))
   const todayCompleted = todayClients.filter((c) => c.status === 'completed' || c.status === 'active')

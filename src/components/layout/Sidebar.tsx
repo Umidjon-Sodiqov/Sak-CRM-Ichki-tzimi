@@ -2,7 +2,7 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users, Archive, FolderOpen, FileText,
   Bell, Settings, UserCog, Shield, X, ChevronLeft,
-  Building2, BarChart2, CreditCard, Sparkles, Plane, Crown, ShieldCheck
+  Building2, BarChart2, CreditCard, Sparkles, Plane, Crown, ShieldCheck, Zap
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useAuth } from '../../contexts/AuthContext'
@@ -13,6 +13,8 @@ import { computeManagerCommissions } from '../../lib/commission'
 import { formatUzbekCurrency } from '../../lib/services'
 import { isSuperAdminUser } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../modals/ManagerProfileModal'
+import SmartOptimizerModal from '../modals/SmartOptimizerModal'
+import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
 import { useMemo, useState } from 'react'
 import clsx from 'clsx'
 
@@ -27,10 +29,11 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
   const { profile, user } = useAuth()
   const { company } = useCompany()
   const { data: unreadCount } = useUnreadCount()
-  const { data: clients } = useClients({ status: 'pending' })
   const { data: allClients = [] } = useClients({ status: 'all' })
   const navigate = useNavigate()
   const [profileModalOpen, setProfileModalOpen] = useState(false)
+  const [smartOptimizerOpen, setSmartOptimizerOpen] = useState(false)
+  const { report } = useSmartOptimizer()
 
   const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
   const myStats = useMemo(() => {
@@ -40,7 +43,7 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
   const isCashier = profile?.role === 'cashier'
   const canAccessCashier = isCashier || isSuperAdmin
-  const pendingCount = (clients || []).filter(c => c.status === 'pending' || c.payment_status === 'pending').length
+  const pendingCount = allClients.filter(c => c.status === 'pending' || c.payment_status === 'pending').length
 
   const navItems = [
     { key: 'dashboard', path: '/', icon: LayoutDashboard, end: true, label: 'Dashboard' },
@@ -224,19 +227,40 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
         </button>
       </div>
 
-      {/* Settings at bottom */}
+      {/* Settings & Smart Optimizer at bottom */}
       <div
         className={clsx(
-          'px-3 py-3 border-t',
+          'px-3 py-2.5 border-t space-y-1',
           isSuperAdmin ? 'border-slate-800/80' : 'border-neutral-100'
         )}
       >
+        <button
+          onClick={() => {
+            onCloseMobile()
+            setSmartOptimizerOpen(true)
+          }}
+          className={clsx(
+            'w-full sidebar-link flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-all',
+            isSuperAdmin
+              ? 'text-cyan-300 hover:bg-slate-800/70'
+              : 'text-emerald-700 hover:bg-emerald-50'
+          )}
+        >
+          <div className="flex items-center gap-2.5">
+            <Zap size={16} className="text-amber-400 fill-amber-400 animate-pulse" />
+            <span>Aqlli Boshqaruv</span>
+          </div>
+          <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+            {report.score}%
+          </span>
+        </button>
+
         <NavLink
           to="/settings"
           onClick={onCloseMobile}
           className={({ isActive }) =>
             clsx(
-              'sidebar-link flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all',
+              'sidebar-link flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all',
               isSuperAdmin
                 ? isActive
                   ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-600/30'
@@ -247,7 +271,7 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
             )
           }
         >
-          <Settings size={18} />
+          <Settings size={17} />
           <span>{t('settings')}</span>
         </NavLink>
       </div>
@@ -296,6 +320,12 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
         open={profileModalOpen}
         onClose={() => setProfileModalOpen(false)}
         targetProfileId={userId}
+      />
+
+      {/* Smart System Optimizer Modal */}
+      <SmartOptimizerModal
+        open={smartOptimizerOpen}
+        onClose={() => setSmartOptimizerOpen(false)}
       />
     </>
   )
