@@ -4,7 +4,8 @@ import {
   Plus, Search, RefreshCw, Phone, Calendar, Paperclip, Loader2,
   Clock, CheckCircle2, DollarSign, TrendingUp, Sparkles, User, Users, Briefcase,
   Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle, Plane, Smartphone,
-  Radio, Ticket, Globe, Compass, Archive, ArrowRight
+  Radio, Ticket, Globe, Compass, Archive, ArrowRight, LayoutGrid, List,
+  ChevronLeft, ChevronRight
 } from 'lucide-react'
 import { useClients, useCreateClient, useDeleteClient, useArchiveClient, useArchiveDayClients, useClearAllClients } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
@@ -32,7 +33,7 @@ import { ServiceSelector } from '../../components/ui/ServiceSelector'
 import { computeManagerCommissions, persistManagerCommission, calculateClientFinancials } from '../../lib/commission'
 import { showManagerCommissionToast } from '../../components/notifications/ManagerCommissionToast'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
-import { canUserManageClient, canUserManageSystemData } from '../../lib/authAccessControl'
+import { canUserManageClient, canUserManageSystemData, isSuperAdminUser } from '../../lib/authAccessControl'
 import clsx from 'clsx'
 
 const clientSchema = z.object({
@@ -133,7 +134,9 @@ export default function ClientsPage() {
   const archiveDayMutation = useArchiveDayClients()
   const clearAllClients = useClearAllClients()
   const [clearAllOpen, setClearAllOpen] = useState(false)
-  const isSuperAdminOrAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table')
+  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const isSuperAdminOrAdmin = isSuperAdmin || profile?.role === 'admin'
 
   // Format full Uzbek date & time (day-month-year, hour:minute)
   const formatUzDateTime = (dateStr?: string | null) => {
@@ -168,6 +171,31 @@ export default function ClientsPage() {
     }
     return true
   })
+
+  // Pagination for clients (10 items per page)
+  const [currentPage, setCurrentPage] = useState(1)
+  const PAGE_SIZE = 10
+
+  // Reset page when filters change
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [scopeFilter, statusFilter, search])
+
+  const totalItems = clients.length
+  const totalPages = Math.ceil(totalItems / PAGE_SIZE) || 1
+
+  useEffect(() => {
+    if (currentPage > totalPages && totalPages > 0) {
+      setCurrentPage(totalPages)
+    }
+  }, [currentPage, totalPages])
+
+  const startIndex = (currentPage - 1) * PAGE_SIZE
+  const endIndex = Math.min(startIndex + PAGE_SIZE, totalItems)
+
+  const paginatedClients = useMemo(() => {
+    return clients.slice(startIndex, startIndex + PAGE_SIZE)
+  }, [clients, startIndex, PAGE_SIZE])
 
   const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
   const isAdmin = profile?.role === 'admin' || profile?.role === 'super_admin'
@@ -552,8 +580,10 @@ export default function ClientsPage() {
       {/* Top Header & Fast Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-neutral-900 tracking-tight">Mijozlar & Arizalar</h1>
-          <p className="text-sm text-neutral-500 mt-1">
+          <h1 className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-white" : "text-neutral-900")}>
+            Mijozlar & Arizalar
+          </h1>
+          <p className={clsx("text-sm mt-1", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
             Kunlik mijozlar arizalarini qabul qilish va xizmat ko'rsatish
           </p>
         </div>
@@ -564,10 +594,15 @@ export default function ClientsPage() {
               setSelectedManagerId(userId)
               setProfileModalOpen(true)
             }}
-            className="px-4 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-100 hover:from-emerald-100 hover:to-teal-200 text-emerald-950 border border-emerald-300 flex items-center gap-2 transition-all shadow-xs hover:shadow"
+            className={clsx(
+              "px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs hover:shadow border",
+              isSuperAdmin
+                ? "bg-slate-900/90 text-emerald-300 border-emerald-500/40 hover:bg-slate-800"
+                : "bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-100 hover:from-emerald-100 hover:to-teal-200 text-emerald-950 border-emerald-300"
+            )}
             title="Mening 40% ulushlarim va profilingiz"
           >
-            <Sparkles size={16} className="text-emerald-700" />
+            <Sparkles size={16} className="text-emerald-500" />
             <span>Mening 40% Ulushim ({formatUzbekCurrency(myStats.todayCommission)})</span>
           </button>
 
@@ -575,10 +610,15 @@ export default function ClientsPage() {
           {isSuperAdminOrAdmin && (
             <button
               onClick={() => setClearAllOpen(true)}
-              className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-danger-50 hover:bg-danger-100 text-danger-700 border border-danger-200 flex items-center gap-1.5 transition-all shadow-2xs hover:shadow-xs"
+              className={clsx(
+                "px-3.5 py-2.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all shadow-2xs hover:shadow-xs",
+                isSuperAdmin
+                  ? "bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border-rose-500/30"
+                  : "bg-danger-50 hover:bg-danger-100 text-danger-700 border-danger-200"
+              )}
               title="Barcha mijozlarni o'chirish va bazani 0 ga tenglashtirish"
             >
-              <Trash2 size={15} className="text-danger-600" />
+              <Trash2 size={15} className={isSuperAdmin ? "text-rose-400" : "text-danger-600"} />
               <span>Bazani tozalash (0 ga)</span>
             </button>
           )}
@@ -607,24 +647,29 @@ export default function ClientsPage() {
             setSelectedManagerId(userId)
             setProfileModalOpen(true)
           }}
-          className="card p-4 bg-gradient-to-br from-emerald-500/10 via-emerald-50/60 to-teal-50 border border-emerald-300/80 rounded-2xl cursor-pointer hover:shadow-card-hover transition-all group"
+          className={clsx(
+            "p-4 rounded-2xl cursor-pointer hover:shadow-md transition-all group border",
+            isSuperAdmin
+              ? "bg-[#0D1629] border-emerald-500/30 text-slate-100 shadow-md"
+              : "bg-white border-emerald-200/90 shadow-2xs hover:border-emerald-300"
+          )}
         >
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-emerald-900 uppercase tracking-wider">
+            <span className={clsx("text-[11px] font-bold uppercase tracking-wider", isSuperAdmin ? "text-emerald-400" : "text-emerald-800")}>
               Bugungi 40% Ulushingiz
             </span>
             <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
               <Sparkles size={16} />
             </div>
           </div>
-          <p className="text-2xl font-black text-emerald-800 tracking-tight">
+          <p className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-emerald-400" : "text-emerald-700")}>
             +{formatUzbekCurrency(myStats.todayCommission)}
           </p>
-          <div className="mt-2 text-xs text-emerald-700 font-medium flex items-center justify-between">
+          <div className={clsx("mt-2 text-xs font-medium flex items-center justify-between", isSuperAdmin ? "text-slate-300" : "text-emerald-700")}>
             <span>Bugungi arizalaringiz:</span>
             <span className="font-bold">{myStats.todayClientsCount} ta</span>
           </div>
-          <p className="text-[11px] text-emerald-600/90 mt-1 font-semibold flex items-center gap-1">
+          <p className={clsx("text-[11px] mt-1 font-semibold flex items-center gap-1", isSuperAdmin ? "text-emerald-400" : "text-emerald-600")}>
             <span>Batafsil hisobotni ko'rish</span>
             <ArrowRight size={11} />
           </p>
@@ -636,84 +681,101 @@ export default function ClientsPage() {
             setSelectedManagerId(userId)
             setProfileModalOpen(true)
           }}
-          className="card p-4 bg-gradient-to-br from-primary-500/10 via-indigo-50/60 to-blue-50 border border-primary-300/80 rounded-2xl cursor-pointer hover:shadow-card-hover transition-all group"
+          className={clsx(
+            "p-4 rounded-2xl cursor-pointer hover:shadow-md transition-all group border",
+            isSuperAdmin
+              ? "bg-[#0D1629] border-indigo-500/30 text-slate-100 shadow-md"
+              : "bg-white border-indigo-200/90 shadow-2xs hover:border-indigo-300"
+          )}
         >
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-primary-950 uppercase tracking-wider">
+            <span className={clsx("text-[11px] font-bold uppercase tracking-wider", isSuperAdmin ? "text-indigo-400" : "text-primary-950")}>
               Umumiy Jamg'arma Ulushingiz
             </span>
             <div className="w-8 h-8 rounded-xl bg-primary-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
               <DollarSign size={16} />
             </div>
           </div>
-          <p className="text-2xl font-black text-primary-900 tracking-tight">
+          <p className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-indigo-300" : "text-primary-900")}>
             {formatUzbekCurrency(myStats.totalCommission)}
           </p>
-          <div className="mt-2 text-xs text-primary-800 font-medium flex items-center justify-between">
+          <div className={clsx("mt-2 text-xs font-medium flex items-center justify-between", isSuperAdmin ? "text-slate-300" : "text-primary-800")}>
             <span>Jami mijozlaringiz:</span>
             <span className="font-bold">{myStats.totalClientsCount} ta</span>
           </div>
-          <p className="text-[11px] text-primary-600/90 mt-1 font-semibold flex items-center gap-1">
+          <p className={clsx("text-[11px] mt-1 font-semibold flex items-center gap-1", isSuperAdmin ? "text-indigo-400" : "text-primary-600")}>
             <span>Profil tarixini ko'rish</span>
             <ArrowRight size={11} />
           </p>
         </div>
 
         {/* Card 3: Today's Total Income */}
-        <div className="card p-4 bg-white border border-neutral-200/80 rounded-2xl flex flex-col justify-between">
+        <div className={clsx(
+          "p-4 rounded-2xl flex flex-col justify-between border shadow-2xs transition-all",
+          isSuperAdmin ? "bg-[#0D1629] border-slate-800 text-slate-100" : "bg-white border-neutral-200/80 text-neutral-900"
+        )}>
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-neutral-500 uppercase tracking-wider">
+            <span className={clsx("text-[11px] font-bold uppercase tracking-wider", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
               Bugungi Jami Tushum
             </span>
-            <div className="w-8 h-8 rounded-xl bg-neutral-900 text-white flex items-center justify-center shadow-xs">
+            <div className={clsx(
+              "w-8 h-8 rounded-xl flex items-center justify-center shadow-xs text-white",
+              isSuperAdmin ? "bg-slate-800 text-slate-200" : "bg-neutral-900"
+            )}>
               <TrendingUp size={16} />
             </div>
           </div>
-          <p className="text-2xl font-black text-neutral-900 tracking-tight">
+          <p className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-white" : "text-neutral-900")}>
             {formatUzbekCurrency(todayTotalIncome)}
           </p>
-          <div className="mt-2 text-xs text-neutral-500 flex items-center justify-between">
+          <div className={clsx("mt-2 text-xs flex items-center justify-between", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
             <span>To'langan arizalar:</span>
-            <span className="font-bold text-emerald-600">{todayCompleted.length} ta</span>
+            <span className="font-bold text-emerald-500">{todayCompleted.length} ta</span>
           </div>
-          <p className="text-[11px] text-neutral-400 mt-1 font-medium">Ofis bo'yicha jami kirim</p>
+          <p className={clsx("text-[11px] mt-1 font-medium", isSuperAdmin ? "text-slate-500" : "text-neutral-400")}>Ofis bo'yicha jami kirim</p>
         </div>
 
         {/* Card 4: Pending Cashier Count */}
-        <div className="card p-4 bg-white border border-neutral-200/80 rounded-2xl flex flex-col justify-between">
+        <div className={clsx(
+          "p-4 rounded-2xl flex flex-col justify-between border shadow-2xs transition-all",
+          isSuperAdmin ? "bg-[#0D1629] border-amber-500/30 text-slate-100" : "bg-white border-neutral-200/80 text-neutral-900"
+        )}>
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">
+            <span className={clsx("text-[11px] font-bold uppercase tracking-wider", isSuperAdmin ? "text-amber-400" : "text-amber-800")}>
               Kassada Kutilmoqda
             </span>
             <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
               <Clock size={16} className="animate-pulse" />
             </div>
           </div>
-          <p className="text-2xl font-black text-amber-600 tracking-tight">
+          <p className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-amber-400" : "text-amber-600")}>
             {todayPendingCount} ta ariza
           </p>
-          <div className="mt-2 text-xs text-neutral-500 flex items-center justify-between">
+          <div className={clsx("mt-2 text-xs flex items-center justify-between", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
             <span>To'lov kutilmoqda:</span>
-            <span className="font-bold text-amber-600">{todayPendingCount} ta</span>
+            <span className="font-bold text-amber-500">{todayPendingCount} ta</span>
           </div>
-          <p className="text-[11px] text-neutral-400 mt-1 font-medium">Kassir to'lovni kutmoqda</p>
+          <p className={clsx("text-[11px] mt-1 font-medium", isSuperAdmin ? "text-slate-500" : "text-neutral-400")}>Kassir to'lovni kutmoqda</p>
         </div>
       </div>
 
       {/* Scope and Status Filters */}
       <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
         {/* Daily Scope Tabs */}
-        <div className="flex items-center gap-1.5 p-1 bg-neutral-100 rounded-xl border border-neutral-200/80">
+        <div className={clsx(
+          "flex items-center gap-1.5 p-1 rounded-xl border transition-colors",
+          isSuperAdmin ? "bg-[#0D1629] border-slate-800" : "bg-neutral-100 border-neutral-200/80"
+        )}>
           <button
             onClick={() => setScopeFilter('today')}
             className={clsx(
               'px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5',
               scopeFilter === 'today'
-                ? 'bg-white text-neutral-900 shadow-2xs'
-                : 'text-neutral-600 hover:text-neutral-900'
+                ? isSuperAdmin ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-neutral-900 shadow-2xs'
+                : isSuperAdmin ? 'text-slate-400 hover:text-white' : 'text-neutral-600 hover:text-neutral-900'
             )}
           >
-            <Calendar size={13} className={scopeFilter === 'today' ? 'text-primary-600' : 'text-neutral-400'} />
+            <Calendar size={13} className={scopeFilter === 'today' ? (isSuperAdmin ? 'text-white' : 'text-primary-600') : 'text-neutral-400'} />
             <span>Bugungi arizalar (Joriy kun)</span>
           </button>
           <button
@@ -721,11 +783,11 @@ export default function ClientsPage() {
             className={clsx(
               'px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5',
               scopeFilter === 'pending'
-                ? 'bg-white text-amber-900 shadow-2xs'
-                : 'text-neutral-600 hover:text-neutral-900'
+                ? isSuperAdmin ? 'bg-amber-600 text-white shadow-xs' : 'bg-white text-amber-900 shadow-2xs'
+                : isSuperAdmin ? 'text-slate-400 hover:text-white' : 'text-neutral-600 hover:text-neutral-900'
             )}
           >
-            <Clock size={13} className={scopeFilter === 'pending' ? 'text-amber-600' : 'text-neutral-400'} />
+            <Clock size={13} className={scopeFilter === 'pending' ? (isSuperAdmin ? 'text-white' : 'text-amber-600') : 'text-neutral-400'} />
             <span>Barcha kutilayotganlar</span>
           </button>
           <button
@@ -733,22 +795,25 @@ export default function ClientsPage() {
             className={clsx(
               'px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5',
               scopeFilter === 'all'
-                ? 'bg-white text-neutral-900 shadow-2xs'
-                : 'text-neutral-600 hover:text-neutral-900'
+                ? isSuperAdmin ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-neutral-900 shadow-2xs'
+                : isSuperAdmin ? 'text-slate-400 hover:text-white' : 'text-neutral-600 hover:text-neutral-900'
             )}
           >
-            <Layers size={13} className={scopeFilter === 'all' ? 'text-primary-600' : 'text-neutral-400'} />
+            <Layers size={13} className={scopeFilter === 'all' ? (isSuperAdmin ? 'text-white' : 'text-primary-600') : 'text-neutral-400'} />
             <span>Barcha faol arizalar</span>
           </button>
         </div>
 
-        {/* Search and Status Dropdown */}
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        {/* Search, Status Dropdown, and View Switcher */}
+        <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
           <div className="relative flex-1 sm:w-64">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
             <input
               type="text"
-              className="input pl-9 text-xs"
+              className={clsx(
+                "input pl-9 text-xs w-full",
+                isSuperAdmin && "bg-slate-900/90 border-slate-700/80 text-slate-100 placeholder-slate-400"
+              )}
               placeholder="Ism, telefon yoki xizmat..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -757,20 +822,55 @@ export default function ClientsPage() {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="input text-xs w-auto"
+            className={clsx(
+              "input text-xs w-auto",
+              isSuperAdmin && "bg-slate-900/90 border-slate-700/80 text-slate-100"
+            )}
           >
             {statuses.map((s) => (
               <option key={s.value} value={s.value}>{s.label}</option>
             ))}
           </select>
+
+          {/* View mode toggle: Table or Cards */}
+          <div className={clsx(
+            "flex items-center p-0.5 rounded-lg border transition-colors",
+            isSuperAdmin ? "bg-slate-900/90 border-slate-800" : "bg-neutral-100 border-neutral-200"
+          )}>
+            <button
+              onClick={() => setViewMode('table')}
+              className={clsx(
+                "p-1.5 rounded-md transition-all text-xs flex items-center gap-1",
+                viewMode === 'table'
+                  ? isSuperAdmin ? "bg-indigo-600 text-white shadow-xs" : "bg-white text-neutral-900 shadow-2xs font-bold"
+                  : isSuperAdmin ? "text-slate-400 hover:text-white" : "text-neutral-500 hover:text-neutral-900"
+              )}
+              title="Jadval ko'rinishi"
+            >
+              <List size={14} />
+            </button>
+            <button
+              onClick={() => setViewMode('cards')}
+              className={clsx(
+                "p-1.5 rounded-md transition-all text-xs flex items-center gap-1",
+                viewMode === 'cards'
+                  ? isSuperAdmin ? "bg-indigo-600 text-white shadow-xs" : "bg-white text-neutral-900 shadow-2xs font-bold"
+                  : isSuperAdmin ? "text-slate-400 hover:text-white" : "text-neutral-500 hover:text-neutral-900"
+              )}
+              title="Kartalar ko'rinishi"
+            >
+              <LayoutGrid size={14} />
+            </button>
+          </div>
+
           <button className="btn-ghost btn-sm" onClick={() => refetch()} title="Yangilash">
             <RefreshCw size={15} />
           </button>
         </div>
       </div>
 
-      {/* Table of Clients */}
-      <div className="card overflow-hidden">
+      {/* Main Clients & Applications Presentation */}
+      <div>
         {isLoading ? (
           <TableSkeleton rows={8} cols={8} />
         ) : !clients?.length ? (
@@ -803,236 +903,624 @@ export default function ClientsPage() {
               ) : undefined
             }
           />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-neutral-100 bg-neutral-50/60 text-xs text-neutral-500">
-                  <th className="table-header text-left">Mijoz (F.I.O)</th>
-                  <th className="table-header text-left">Telefon</th>
-                  <th className="table-header text-left">Xizmat & Detallar</th>
-                  <th className="table-header text-right">Kirim (To'lov)</th>
-                  <th className="table-header text-right">Chiqim</th>
-                  <th className="table-header text-right">Sof Foyda</th>
-                  <th className="table-header text-right">Ulush (40%)</th>
-                  <th className="table-header text-center">Status</th>
-                  <th className="table-header text-left">Mas'ul / Menejer</th>
-                  <th className="table-header text-left">Sana & Vaqt</th>
-                  <th className="table-header w-20 text-right">Amallar</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-100">
-                {clients.map((client) => {
-                  const isPending = client.status === 'pending' || client.payment_status === 'pending'
-                  const price = Number(client.service_price || client.amount || 0)
-                  const cost = Number(client.service_cost || 0)
-                  const isFlight = client.service_type?.toLowerCase().includes('avia') || !!client.flight_details
-                  const isSim = client.service_type?.toLowerCase().includes('sim') || !!client.sim_details
-                  const isMyClient = client.assigned_to
-                    ? client.assigned_to === userId
-                    : client.created_by === userId
-                  const canManage = canUserManageClient(profile, client)
+        ) : viewMode === 'cards' ? (
+          /* Cards Grid View */
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {paginatedClients.map((client) => {
+              const isPending = client.status === 'pending' || client.payment_status === 'pending'
+              const price = Number(client.service_price || client.amount || 0)
+              const cost = Number(client.service_cost || 0)
+              const isFlight = client.service_type?.toLowerCase().includes('avia') || !!client.flight_details
+              const isSim = client.service_type?.toLowerCase().includes('sim') || !!client.sim_details
+              const isMyClient = client.assigned_to
+                ? client.assigned_to === userId
+                : client.created_by === userId
+              const canManage = canUserManageClient(profile, client)
 
-                  return (
-                    <tr
-                      key={client.id}
-                      className={clsx(
-                        'transition-colors cursor-pointer',
-                        isPending ? 'bg-amber-50/20 hover:bg-amber-50/60' : 'hover:bg-neutral-50'
-                      )}
-                      onClick={() => navigate(`/clients/${client.id}`)}
-                    >
-                      {/* Mijoz */}
-                      <td className="table-cell">
-                        <div className="flex items-center gap-2.5">
-                          <div className={clsx(
-                            "w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs flex-shrink-0",
-                            isFlight ? "bg-sky-100 text-sky-700" : isSim ? "bg-purple-100 text-purple-700" : "bg-primary-100 text-primary-700"
-                          )}>
-                            {isFlight ? <Plane size={14} /> : isSim ? <Smartphone size={14} /> : client.first_name.charAt(0).toUpperCase()}
-                          </div>
-                          <div>
-                            <p className="font-bold text-neutral-900 text-sm">
-                              {client.first_name} {client.last_name || ''}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Telefon */}
-                      <td className="table-cell">
-                        {client.phone ? (
-                          <div className="flex items-center gap-1.5 text-neutral-700 text-xs font-mono">
-                            <Phone size={12} className="text-neutral-400" />
-                            {client.phone}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-neutral-400">—</span>
-                        )}
-                      </td>
-
-                      {/* Xizmat turi & Avia/SIM badges */}
-                      <td className="table-cell max-w-[280px]">
-                        <p className="text-xs font-semibold text-neutral-800 line-clamp-1">
-                          {client.service_type || 'Xizmat'}
+              return (
+                <div
+                  key={client.id}
+                  onClick={() => navigate(`/clients/${client.id}`)}
+                  className={clsx(
+                    "rounded-2xl border p-4 cursor-pointer transition-all duration-200 space-y-3.5 group shadow-xs hover:shadow-md",
+                    isSuperAdmin
+                      ? isPending
+                        ? "bg-[#0D1629] hover:bg-[#131F3A] border-amber-500/30 hover:border-amber-500/60 text-slate-100"
+                        : "bg-[#0B1324] hover:bg-[#111C38] border-slate-800 hover:border-indigo-500/40 text-slate-100"
+                      : isPending
+                        ? "bg-gradient-to-b from-amber-50/40 to-white hover:from-amber-50/70 hover:to-white border-amber-200/80 hover:border-amber-300 shadow-2xs"
+                        : "bg-white hover:bg-slate-50/80 border-neutral-200/80 hover:border-neutral-300 shadow-2xs"
+                  )}
+                >
+                  {/* Top Row: Name, Avatar, Status */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={clsx(
+                        "w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs flex-shrink-0 shadow-2xs",
+                        isFlight
+                          ? isSuperAdmin ? "bg-sky-950/70 text-sky-300 ring-1 ring-sky-500/40" : "bg-sky-100 text-sky-700 ring-1 ring-sky-200"
+                          : isSim
+                          ? isSuperAdmin ? "bg-purple-950/70 text-purple-300 ring-1 ring-purple-500/40" : "bg-purple-100 text-purple-700 ring-1 ring-purple-200"
+                          : isSuperAdmin ? "bg-indigo-950/70 text-indigo-300 ring-1 ring-indigo-500/40" : "bg-primary-50 text-primary-700 ring-1 ring-primary-200"
+                      )}>
+                        {isFlight ? <Plane size={15} /> : isSim ? <Smartphone size={15} /> : client.first_name.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className={clsx(
+                          "font-bold text-sm truncate tracking-tight transition-colors",
+                          isSuperAdmin ? "text-white group-hover:text-indigo-300" : "text-neutral-900 group-hover:text-primary-600"
+                        )}>
+                          {client.first_name} {client.last_name || ''}
                         </p>
-
-                        {/* Avia bilet maxsus reys/IATA nishoni */}
-                        {(client.flight_details?.iata_route || client.flight_details?.flight_date) && (
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            {client.flight_details.iata_route && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
-                                <Plane size={11} className="text-sky-600" />
-                                {client.flight_details.iata_route}
-                              </span>
-                            )}
-                            {client.flight_details.flight_date && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
-                                <Calendar size={10} className="text-sky-500" />
-                                {client.flight_details.flight_date}
-                              </span>
-                            )}
-                            {client.flight_details.airline && (
-                              <span className="text-[10px] text-neutral-600 bg-neutral-100 px-1.5 py-0.5 rounded">
-                                {client.flight_details.airline}
-                              </span>
-                            )}
-                            {client.flight_details.pnr && (
-                              <span className="text-[10px] font-mono font-bold bg-neutral-100 text-neutral-600 px-1.5 py-0.5 rounded">
-                                PNR: {client.flight_details.pnr}
-                              </span>
-                            )}
-                          </div>
+                        {client.phone && (
+                          <p className={clsx("text-xs font-mono font-medium flex items-center gap-1 mt-0.5", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
+                            <Phone size={11} />
+                            <span>{client.phone}</span>
+                          </p>
                         )}
+                      </div>
+                    </div>
 
-                        {/* SIM karta operator nishoni */}
-                        {client.sim_details?.operator && (
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
-                              <Smartphone size={11} className="text-purple-600" />
-                              {client.sim_details.operator}
-                            </span>
-                            {client.sim_details.phone_number && (
-                              <span className="text-[10px] font-mono text-neutral-600 bg-neutral-100 px-1.5 py-0.5 rounded">
-                                {client.sim_details.phone_number}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </td>
+                    {/* Status Pill */}
+                    {isPending ? (
+                      <span className={clsx(
+                        "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border flex-shrink-0",
+                        isSuperAdmin
+                          ? "bg-amber-950/60 text-amber-300 border-amber-500/40"
+                          : "bg-amber-50 text-amber-800 border-amber-300/80"
+                      )}>
+                        <Clock size={10} className="animate-spin" />
+                        <span>Kutilmoqda</span>
+                      </span>
+                    ) : (
+                      <span className={clsx(
+                        "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border flex-shrink-0",
+                        isSuperAdmin
+                          ? "bg-emerald-950/60 text-emerald-300 border-emerald-500/40"
+                          : "bg-emerald-50 text-emerald-800 border-emerald-300/80"
+                      )}>
+                        <CheckCircle2 size={10} />
+                        <span>Bajarildi</span>
+                      </span>
+                    )}
+                  </div>
 
-                      {/* Kirim */}
-                      <td className="table-cell text-right">
-                        <span className="text-sm font-black text-emerald-600">
-                          {formatUzbekCurrency(price)}
+                  {/* Service & Badges */}
+                  <div className="pt-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className={clsx(
+                        "text-xs font-semibold px-2 py-0.5 rounded-md border",
+                        isSuperAdmin ? "bg-slate-900/80 text-slate-200 border-slate-700/80" : "bg-neutral-100 text-neutral-800 border-neutral-200"
+                      )}>
+                        {client.service_type || 'Xizmat'}
+                      </span>
+                      {client.flight_details?.iata_route && (
+                        <span className={clsx(
+                          "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border",
+                          isSuperAdmin ? "bg-sky-950/60 text-sky-300 border-sky-500/30" : "bg-sky-50 text-sky-800 border-sky-200"
+                        )}>
+                          <Plane size={11} className={isSuperAdmin ? "text-sky-400" : "text-sky-600"} />
+                          {client.flight_details.iata_route}
                         </span>
-                      </td>
-
-                      {/* Chiqim */}
-                      <td className="table-cell text-right">
-                        <span className="text-xs text-neutral-500">
-                          {cost > 0 ? `-${formatUzbekCurrency(cost)}` : '0 so\'m'}
+                      )}
+                      {client.sim_details?.operator && (
+                        <span className={clsx(
+                          "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border",
+                          isSuperAdmin ? "bg-purple-950/60 text-purple-300 border-purple-500/30" : "bg-purple-50 text-purple-800 border-purple-200"
+                        )}>
+                          <Smartphone size={11} />
+                          {client.sim_details.operator}
                         </span>
-                      </td>
+                      )}
+                    </div>
+                  </div>
 
-                      {/* Sof Foyda */}
-                      <td className="table-cell text-right font-bold text-neutral-900 text-xs">
-                        {isSuperAdminOrAdmin || isMyClient ? (
-                          formatUzbekCurrency(Math.max(0, price - cost))
-                        ) : (
-                          <span className="text-neutral-400 font-medium select-none" title="Faqat mas'ul menejer uchun">—</span>
-                        )}
-                      </td>
+                  {/* 4 Financial Metric Boxes */}
+                  <div className={clsx(
+                    "grid grid-cols-2 gap-2 p-2.5 rounded-xl border text-xs",
+                    isSuperAdmin ? "bg-[#080E1C] border-slate-800/80" : "bg-neutral-50/80 border-neutral-200/60"
+                  )}>
+                    <div>
+                      <p className={clsx("text-[10px] uppercase font-bold", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>Kirim</p>
+                      <p className={clsx("text-sm font-black mt-0.5", isSuperAdmin ? "text-emerald-400" : "text-emerald-600")}>
+                        {formatUzbekCurrency(price)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className={clsx("text-[10px] uppercase font-bold", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>Chiqim</p>
+                      <p className={clsx("text-xs font-semibold mt-0.5", isSuperAdmin ? "text-slate-300" : "text-neutral-600")}>
+                        {cost > 0 ? `-${formatUzbekCurrency(cost)}` : '0 so\'m'}
+                      </p>
+                    </div>
+                    <div className="pt-1.5 border-t border-dashed border-neutral-200 dark:border-slate-800">
+                      <p className={clsx("text-[10px] uppercase font-bold", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>Sof Foyda</p>
+                      <p className={clsx("text-xs font-bold mt-0.5", isSuperAdmin ? "text-white" : "text-neutral-900")}>
+                        {isSuperAdminOrAdmin || isMyClient ? formatUzbekCurrency(Math.max(0, price - cost)) : '—'}
+                      </p>
+                    </div>
+                    <div className="pt-1.5 border-t border-dashed border-neutral-200 dark:border-slate-800">
+                      <p className={clsx("text-[10px] uppercase font-bold", isSuperAdmin ? "text-emerald-400" : "text-emerald-700")}>Ulush (40%)</p>
+                      <p className={clsx("text-xs font-black mt-0.5", isSuperAdmin ? "text-emerald-300" : "text-emerald-800")}>
+                        {isSuperAdminOrAdmin || isMyClient ? `+${formatUzbekCurrency(Math.round(Math.max(0, price - cost) * 0.40))}` : '—'}
+                      </p>
+                    </div>
+                  </div>
 
-                      {/* Menejer Ulushi (40%) */}
-                      <td className="table-cell text-right">
-                        {isSuperAdminOrAdmin || isMyClient ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-black bg-emerald-100 text-emerald-800">
-                            +{formatUzbekCurrency(Math.round(Math.max(0, price - cost) * 0.40))}
-                          </span>
-                        ) : (
-                          <span className="text-neutral-400 font-medium select-none" title="Faqat mas'ul menejer uchun">—</span>
-                        )}
-                      </td>
-
-                      {/* Status */}
-                      <td className="table-cell text-center">
-                        {isPending ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                            <Clock size={11} className="animate-spin" />
-                            Kutilmoqda
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                            <CheckCircle2 size={11} />
-                            Bajarildi
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Mas'ul hodim */}
-                      <td className="table-cell text-xs font-medium text-neutral-800" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          onClick={() => {
-                            setSelectedManagerId(client.assigned_to || client.created_by || undefined)
-                            setProfileModalOpen(true)
-                          }}
-                          className="hover:text-primary-600 hover:underline text-left font-semibold flex items-center gap-1 group/m"
-                          title="Menejer profilingiz va ulushini ko'rish"
-                        >
-                          <span>{client.manager_name || client.creator_name || client.creator_profile?.full_name || client.assigned_profile?.full_name || profiles?.find(p => p.id === client.assigned_to || p.id === client.created_by)?.full_name || 'Menejer'}</span>
-                          <Sparkles size={11} className="text-amber-500 opacity-0 group-hover/m:opacity-100 transition-opacity" />
-                        </button>
-                      </td>
-
-                      {/* Vaqt (Oy, sana, yil, soat va daqiqa) */}
-                      <td className="table-cell text-left text-xs font-bold text-neutral-700 whitespace-nowrap">
-                        <div className="flex items-center gap-1">
-                          <Clock size={12} className="text-amber-500 shrink-0" />
-                          <span>{formatUzDateTime(client.created_at)}</span>
+                  {/* Footer Row: Manager + Date + Actions */}
+                  <div className="flex items-center justify-between pt-1 text-xs" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-center gap-1.5">
+                      <User size={12} className="text-amber-500" />
+                      <span className={clsx("font-semibold truncate max-w-[130px]", isSuperAdmin ? "text-slate-200" : "text-neutral-800")}>
+                        {client.manager_name || client.creator_name || 'Menejer'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className={clsx("text-[11px] font-medium", isSuperAdmin ? "text-slate-400" : "text-neutral-400")}>
+                        {formatUzDateTime(client.created_at)}
+                      </span>
+                      {canManage && (
+                        <div className="flex items-center gap-1 ml-1.5">
+                          <button
+                            className={clsx(
+                              "p-1 rounded-md transition-colors",
+                              isSuperAdmin ? "hover:bg-slate-800 text-slate-400 hover:text-amber-400" : "hover:bg-amber-50 text-neutral-400 hover:text-amber-600"
+                            )}
+                            onClick={async () => {
+                              if (confirm('Ushbu arizani arxivga o\'tkazmoqchimisiz?')) {
+                                await archiveClientMutation.mutateAsync({ id: client.id, is_archived: true })
+                              }
+                            }}
+                            title="Arxivga o'tkazish"
+                          >
+                            <Archive size={13} />
+                          </button>
+                          <button
+                            className={clsx(
+                              "p-1 rounded-md transition-colors",
+                              isSuperAdmin ? "hover:bg-slate-800 text-slate-400 hover:text-rose-400" : "hover:bg-neutral-100 text-neutral-400 hover:text-danger-500"
+                            )}
+                            onClick={() => setDeleteTarget(client)}
+                            title={t('delete')}
+                          >
+                            <Trash2 size={13} />
+                          </button>
                         </div>
-                      </td>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          /* Table View with pristine clean background */
+          <div className={clsx(
+            "rounded-2xl border shadow-sm overflow-hidden transition-all",
+            isSuperAdmin ? "bg-[#0B1324] border-slate-800 text-slate-100 shadow-xl" : "bg-white border-neutral-200/80 shadow-xs"
+          )}>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className={clsx(
+                    "border-b text-xs font-bold uppercase tracking-wider transition-colors",
+                    isSuperAdmin ? "border-slate-800 bg-[#080E1C] text-slate-400" : "border-neutral-200/80 bg-slate-50/90 text-slate-600"
+                  )}>
+                    <th className="py-3.5 px-4 text-left">Mijoz (F.I.O)</th>
+                    <th className="py-3.5 px-4 text-left">Telefon</th>
+                    <th className="py-3.5 px-4 text-left">Xizmat & Detallar</th>
+                    <th className="py-3.5 px-4 text-right">Kirim (To'lov)</th>
+                    <th className="py-3.5 px-4 text-right">Chiqim</th>
+                    <th className="py-3.5 px-4 text-right">Sof Foyda</th>
+                    <th className="py-3.5 px-4 text-right">Ulush (40%)</th>
+                    <th className="py-3.5 px-4 text-center">Status</th>
+                    <th className="py-3.5 px-4 text-left">Mas'ul / Menejer</th>
+                    <th className="py-3.5 px-4 text-left">Sana & Vaqt</th>
+                    <th className="py-3.5 px-4 w-20 text-right">Amallar</th>
+                  </tr>
+                </thead>
+                <tbody className={clsx(
+                  "divide-y transition-colors",
+                  isSuperAdmin ? "divide-slate-800/80" : "divide-neutral-100"
+                )}>
+                  {paginatedClients.map((client) => {
+                    const isPending = client.status === 'pending' || client.payment_status === 'pending'
+                    const price = Number(client.service_price || client.amount || 0)
+                    const cost = Number(client.service_cost || 0)
+                    const isFlight = client.service_type?.toLowerCase().includes('avia') || !!client.flight_details
+                    const isSim = client.service_type?.toLowerCase().includes('sim') || !!client.sim_details
+                    const isMyClient = client.assigned_to
+                      ? client.assigned_to === userId
+                      : client.created_by === userId
+                    const canManage = canUserManageClient(profile, client)
 
-                      {/* Actions: Archive + Delete */}
-                      <td className="table-cell text-right" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-end gap-1">
-                          {canManage ? (
-                            <>
-                              <button
-                                className="p-1.5 rounded-lg hover:bg-amber-50 text-neutral-400 hover:text-amber-600 transition-colors"
-                                onClick={async () => {
-                                  if (confirm('Ushbu arizani arxivga o\'tkazmoqchimisiz?')) {
-                                    await archiveClientMutation.mutateAsync({ id: client.id, is_archived: true })
-                                  }
-                                }}
-                                title="Arxivga o'tkazish"
-                              >
-                                <Archive size={14} />
-                              </button>
-                              <button
-                                className="p-1.5 rounded-lg hover:bg-neutral-100 text-neutral-400 hover:text-danger-500 transition-colors"
-                                onClick={() => setDeleteTarget(client)}
-                                title={t('delete')}
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </>
+                    return (
+                      <tr
+                        key={client.id}
+                        className={clsx(
+                          'transition-colors duration-150 cursor-pointer group',
+                          isSuperAdmin
+                            ? isPending
+                              ? 'bg-[#0D1629] hover:bg-[#14203D]'
+                              : 'bg-[#0B1324] hover:bg-[#101C38]'
+                            : isPending
+                              ? 'bg-amber-50/25 hover:bg-amber-50/60'
+                              : 'bg-white hover:bg-slate-50/90'
+                        )}
+                        onClick={() => navigate(`/clients/${client.id}`)}
+                      >
+                        {/* Mijoz */}
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-2.5">
+                            <div className={clsx(
+                              "w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs flex-shrink-0 shadow-2xs",
+                              isFlight
+                                ? isSuperAdmin ? "bg-sky-950/70 text-sky-300 ring-1 ring-sky-500/40" : "bg-sky-100 text-sky-700 ring-1 ring-sky-200"
+                                : isSim
+                                ? isSuperAdmin ? "bg-purple-950/70 text-purple-300 ring-1 ring-purple-500/40" : "bg-purple-100 text-purple-700 ring-1 ring-purple-200"
+                                : isSuperAdmin ? "bg-indigo-950/70 text-indigo-300 ring-1 ring-indigo-500/40" : "bg-primary-50 text-primary-700 ring-1 ring-primary-200"
+                            )}>
+                              {isFlight ? <Plane size={14} /> : isSim ? <Smartphone size={14} /> : client.first_name.charAt(0).toUpperCase()}
+                            </div>
+                            <div>
+                              <p className={clsx(
+                                "font-bold text-sm tracking-tight transition-colors",
+                                isSuperAdmin ? "text-white group-hover:text-indigo-300" : "text-neutral-900 group-hover:text-primary-600"
+                              )}>
+                                {client.first_name} {client.last_name || ''}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Telefon */}
+                        <td className="py-3.5 px-4">
+                          {client.phone ? (
+                            <div className={clsx(
+                              "flex items-center gap-1.5 text-xs font-mono font-medium",
+                              isSuperAdmin ? "text-slate-300" : "text-neutral-700"
+                            )}>
+                              <Phone size={12} className={isSuperAdmin ? "text-slate-400" : "text-neutral-400"} />
+                              <span>{client.phone}</span>
+                            </div>
                           ) : (
-                            <span
-                              className="inline-flex items-center gap-1 text-[11px] text-neutral-400 font-medium px-2 py-0.5 rounded bg-neutral-50 border border-neutral-100 cursor-default"
-                              title="Faqat arizani qo'shgan xodim yoki administrator o'chira oladi"
-                            >
-                              <Lock size={11} className="text-neutral-400" />
-                              <span>Ko'rish</span>
+                            <span className={clsx("text-xs", isSuperAdmin ? "text-slate-500" : "text-neutral-400")}>—</span>
+                          )}
+                        </td>
+
+                        {/* Xizmat turi & Avia/SIM badges */}
+                        <td className="py-3.5 px-4 max-w-[280px]">
+                          <p className={clsx(
+                            "text-xs font-semibold line-clamp-1",
+                            isSuperAdmin ? "text-slate-200" : "text-neutral-800"
+                          )}>
+                            {client.service_type || 'Xizmat'}
+                          </p>
+
+                          {/* Avia bilet maxsus reys/IATA nishoni */}
+                          {(client.flight_details?.iata_route || client.flight_details?.flight_date) && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              {client.flight_details.iata_route && (
+                                <span className={clsx(
+                                  "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border",
+                                  isSuperAdmin ? "bg-sky-950/60 text-sky-300 border-sky-500/30" : "bg-sky-50 text-sky-800 border-sky-200"
+                                )}>
+                                  <Plane size={11} className={isSuperAdmin ? "text-sky-400" : "text-sky-600"} />
+                                  {client.flight_details.iata_route}
+                                </span>
+                              )}
+                              {client.flight_details.flight_date && (
+                                <span className={clsx(
+                                  "inline-flex items-center gap-1 text-[10px] font-bold border px-1.5 py-0.5 rounded",
+                                  isSuperAdmin ? "bg-sky-950/40 text-sky-300 border-sky-500/20" : "bg-sky-50 text-sky-700 border-sky-200"
+                                )}>
+                                  <Calendar size={10} className={isSuperAdmin ? "text-sky-400" : "text-sky-500"} />
+                                  {client.flight_details.flight_date}
+                                </span>
+                              )}
+                              {client.flight_details.airline && (
+                                <span className={clsx(
+                                  "text-[10px] px-1.5 py-0.5 rounded",
+                                  isSuperAdmin ? "text-slate-300 bg-slate-800/80" : "text-neutral-600 bg-neutral-100"
+                                )}>
+                                  {client.flight_details.airline}
+                                </span>
+                              )}
+                              {client.flight_details.pnr && (
+                                <span className={clsx(
+                                  "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded",
+                                  isSuperAdmin ? "bg-slate-800 text-slate-300" : "bg-neutral-100 text-neutral-600"
+                                )}>
+                                  PNR: {client.flight_details.pnr}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* SIM karta operator nishoni */}
+                          {client.sim_details?.operator && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <span className={clsx(
+                                "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border",
+                                isSuperAdmin ? "bg-purple-950/60 text-purple-300 border-purple-500/30" : "bg-purple-50 text-purple-800 border-purple-200"
+                              )}>
+                                <Smartphone size={11} className={isSuperAdmin ? "text-purple-400" : "text-purple-600"} />
+                                {client.sim_details.operator}
+                              </span>
+                              {client.sim_details.phone_number && (
+                                <span className={clsx(
+                                  "text-[10px] font-mono px-1.5 py-0.5 rounded",
+                                  isSuperAdmin ? "text-slate-300 bg-slate-800/80" : "text-neutral-600 bg-neutral-100"
+                                )}>
+                                  {client.sim_details.phone_number}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+
+                        {/* Kirim */}
+                        <td className="py-3.5 px-4 text-right">
+                          <span className={clsx(
+                            "text-sm font-black",
+                            isSuperAdmin ? "text-emerald-400" : "text-emerald-600"
+                          )}>
+                            {formatUzbekCurrency(price)}
+                          </span>
+                        </td>
+
+                        {/* Chiqim */}
+                        <td className="py-3.5 px-4 text-right">
+                          <span className={clsx(
+                            "text-xs font-medium",
+                            isSuperAdmin ? "text-slate-400" : "text-neutral-500"
+                          )}>
+                            {cost > 0 ? `-${formatUzbekCurrency(cost)}` : '0 so\'m'}
+                          </span>
+                        </td>
+
+                        {/* Sof Foyda */}
+                        <td className={clsx(
+                          "py-3.5 px-4 text-right font-bold text-xs",
+                          isSuperAdmin ? "text-white" : "text-neutral-900"
+                        )}>
+                          {isSuperAdminOrAdmin || isMyClient ? (
+                            formatUzbekCurrency(Math.max(0, price - cost))
+                          ) : (
+                            <span className={clsx("font-medium select-none", isSuperAdmin ? "text-slate-500" : "text-neutral-400")} title="Faqat mas'ul menejer uchun">—</span>
+                          )}
+                        </td>
+
+                        {/* Menejer Ulushi (40%) */}
+                        <td className="py-3.5 px-4 text-right">
+                          {isSuperAdminOrAdmin || isMyClient ? (
+                            <span className={clsx(
+                              "inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-black border",
+                              isSuperAdmin
+                                ? "bg-emerald-950/60 text-emerald-300 border-emerald-500/30"
+                                : "bg-emerald-50 text-emerald-800 border-emerald-200/80"
+                            )}>
+                              +{formatUzbekCurrency(Math.round(Math.max(0, price - cost) * 0.40))}
+                            </span>
+                          ) : (
+                            <span className={clsx("font-medium select-none", isSuperAdmin ? "text-slate-500" : "text-neutral-400")} title="Faqat mas'ul menejer uchun">—</span>
+                          )}
+                        </td>
+
+                        {/* Status */}
+                        <td className="py-3.5 px-4 text-center">
+                          {isPending ? (
+                            <span className={clsx(
+                              "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border",
+                              isSuperAdmin
+                                ? "bg-amber-950/60 text-amber-300 border-amber-500/40"
+                                : "bg-amber-50 text-amber-800 border-amber-300/80"
+                            )}>
+                              <Clock size={11} className="animate-spin" />
+                              <span>Kutilmoqda</span>
+                            </span>
+                          ) : (
+                            <span className={clsx(
+                              "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border",
+                              isSuperAdmin
+                                ? "bg-emerald-950/60 text-emerald-300 border-emerald-500/40"
+                                : "bg-emerald-50 text-emerald-800 border-emerald-300/80"
+                            )}>
+                              <CheckCircle2 size={11} />
+                              <span>Bajarildi</span>
                             </span>
                           )}
-                        </div>
-                      </td>
-                    </tr>
+                        </td>
+
+                        {/* Mas'ul hodim */}
+                        <td className="py-3.5 px-4 text-xs font-medium" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            onClick={() => {
+                              setSelectedManagerId(client.assigned_to || client.created_by || undefined)
+                              setProfileModalOpen(true)
+                            }}
+                            className={clsx(
+                              "hover:underline text-left font-semibold flex items-center gap-1 group/m transition-colors",
+                              isSuperAdmin ? "text-slate-200 hover:text-indigo-300" : "text-neutral-800 hover:text-primary-600"
+                            )}
+                            title="Menejer profilingiz va ulushini ko'rish"
+                          >
+                            <span>{client.manager_name || client.creator_name || client.creator_profile?.full_name || client.assigned_profile?.full_name || profiles?.find(p => p.id === client.assigned_to || p.id === client.created_by)?.full_name || 'Menejer'}</span>
+                            <Sparkles size={11} className="text-amber-500 opacity-0 group-hover/m:opacity-100 transition-opacity" />
+                          </button>
+                        </td>
+
+                        {/* Vaqt (Oy, sana, yil, soat va daqiqa) */}
+                        <td className={clsx(
+                          "py-3.5 px-4 text-left text-xs font-bold whitespace-nowrap",
+                          isSuperAdmin ? "text-slate-300" : "text-neutral-700"
+                        )}>
+                          <div className="flex items-center gap-1.5">
+                            <Clock size={12} className="text-amber-500 shrink-0" />
+                            <span>{formatUzDateTime(client.created_at)}</span>
+                          </div>
+                        </td>
+
+                        {/* Actions: Archive + Delete */}
+                        <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-end gap-1">
+                            {canManage ? (
+                              <>
+                                <button
+                                  className={clsx(
+                                    "p-1.5 rounded-lg transition-colors",
+                                    isSuperAdmin
+                                      ? "hover:bg-slate-800 text-slate-400 hover:text-amber-400"
+                                      : "hover:bg-amber-50 text-neutral-400 hover:text-amber-600"
+                                  )}
+                                  onClick={async () => {
+                                    if (confirm('Ushbu arizani arxivga o\'tkazmoqchimisiz?')) {
+                                      await archiveClientMutation.mutateAsync({ id: client.id, is_archived: true })
+                                    }
+                                  }}
+                                  title="Arxivga o'tkazish"
+                                >
+                                  <Archive size={14} />
+                                </button>
+                                <button
+                                  className={clsx(
+                                    "p-1.5 rounded-lg transition-colors",
+                                    isSuperAdmin
+                                      ? "hover:bg-slate-800 text-slate-400 hover:text-rose-400"
+                                      : "hover:bg-neutral-100 text-neutral-400 hover:text-danger-500"
+                                  )}
+                                  onClick={() => setDeleteTarget(client)}
+                                  title={t('delete')}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </>
+                            ) : (
+                              <span
+                                className={clsx(
+                                  "inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded border cursor-default",
+                                  isSuperAdmin
+                                    ? "bg-slate-900 border-slate-800 text-slate-400"
+                                    : "bg-neutral-50 border-neutral-100 text-neutral-400"
+                                )}
+                                title="Faqat arizani qo'shgan xodim yoki administrator o'chira oladi"
+                              >
+                                <Lock size={11} className={isSuperAdmin ? "text-slate-400" : "text-neutral-400"} />
+                                <span>Ko'rish</span>
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Pagination Controls when clients > 10 */}
+        {totalItems > PAGE_SIZE && (
+          <div className={clsx(
+            "mt-4 p-3.5 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs transition-colors",
+            isSuperAdmin
+              ? "bg-[#0B1324] border-slate-800 text-slate-200"
+              : "bg-white border-neutral-200/80 text-neutral-700"
+          )}>
+            {/* Range and total counter */}
+            <div className="text-xs font-medium">
+              <span>Ko'rsatilmoqda: </span>
+              <strong className={isSuperAdmin ? "text-white" : "text-neutral-900"}>
+                {startIndex + 1}–{endIndex}
+              </strong>
+              <span> / Jami: </span>
+              <strong className={isSuperAdmin ? "text-indigo-400" : "text-primary-600"}>
+                {totalItems} ta mijoz
+              </strong>
+              <span className="hidden md:inline text-neutral-400 dark:text-slate-500 ml-1.5">
+                (Har sahifada 10 tadan)
+              </span>
+            </div>
+
+            {/* Pagination Buttons */}
+            <div className="flex items-center gap-1.5 flex-wrap justify-center">
+              {/* Previous Button */}
+              <button
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={currentPage === 1}
+                className={clsx(
+                  "px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all border",
+                  currentPage === 1
+                    ? isSuperAdmin
+                      ? "opacity-40 cursor-not-allowed bg-slate-900/50 border-slate-800 text-slate-500"
+                      : "opacity-40 cursor-not-allowed bg-neutral-100 border-neutral-200 text-neutral-400"
+                    : isSuperAdmin
+                      ? "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200 hover:text-white"
+                      : "bg-white hover:bg-neutral-50 border-neutral-200 text-neutral-700 hover:text-neutral-900 shadow-2xs"
+                )}
+                title="Oldingi sahifaga o'tish"
+              >
+                <ChevronLeft size={14} />
+                <span>Oldingisi</span>
+              </button>
+
+              {/* Numbered Page Buttons */}
+              <div className="flex items-center gap-1">
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => {
+                  const isCurrent = page === currentPage
+                  const isNear = Math.abs(page - currentPage) <= 1 || page === 1 || page === totalPages
+                  if (!isNear && totalPages > 6) {
+                    if (page === 2 || page === totalPages - 1) {
+                      return (
+                        <span key={page} className="px-1 text-xs text-neutral-400 dark:text-slate-500 select-none">
+                          ...
+                        </span>
+                      )
+                    }
+                    return null
+                  }
+
+                  return (
+                    <button
+                      key={page}
+                      onClick={() => setCurrentPage(page)}
+                      className={clsx(
+                        "min-w-[32px] h-8 rounded-xl text-xs font-black transition-all flex items-center justify-center border",
+                        isCurrent
+                          ? isSuperAdmin
+                            ? "bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-600/30"
+                            : "bg-primary-600 text-white border-primary-600 shadow-xs"
+                          : isSuperAdmin
+                            ? "bg-slate-900/80 hover:bg-slate-800 text-slate-300 border-slate-800 hover:border-slate-700"
+                            : "bg-white hover:bg-neutral-50 text-neutral-700 border-neutral-200/80 shadow-2xs hover:text-neutral-900"
+                      )}
+                    >
+                      {page}
+                    </button>
                   )
                 })}
-              </tbody>
-            </table>
+              </div>
+
+              {/* Next Button */}
+              <button
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={currentPage === totalPages}
+                className={clsx(
+                  "px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all border",
+                  currentPage === totalPages
+                    ? isSuperAdmin
+                      ? "opacity-40 cursor-not-allowed bg-slate-900/50 border-slate-800 text-slate-500"
+                      : "opacity-40 cursor-not-allowed bg-neutral-100 border-neutral-200 text-neutral-400"
+                    : isSuperAdmin
+                      ? "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200 hover:text-white"
+                      : "bg-white hover:bg-neutral-50 border-neutral-200 text-neutral-700 hover:text-neutral-900 shadow-2xs"
+                )}
+                title="Keyingi sahifaga o'tish"
+              >
+                <span>Keyingisi</span>
+                <ChevronRight size={14} />
+              </button>
+            </div>
           </div>
         )}
       </div>

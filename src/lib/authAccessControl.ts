@@ -364,6 +364,16 @@ export function subscribeToAuthBans(
 }
 
 /**
+ * Check if the user is explicitly a Super Admin
+ */
+export function isSuperAdminUser(profile: Profile | null, userEmail?: string | null): boolean {
+  if (!profile && !userEmail) return false
+  const role = profile?.role
+  const email = (profile?.email || userEmail || '').toLowerCase().trim()
+  return role === 'super_admin' || email === 'umidjonsodiqov550@gmail.com'
+}
+
+/**
  * Check if the user is a Super Admin or Admin
  */
 export function isSuperAdminOrAdmin(profile: Profile | null): boolean {

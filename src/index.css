@@ -97,6 +97,163 @@
   .table-cell {
     @apply px-4 py-3.5 text-sm text-neutral-700;
   }
+
+  /* =========================================================================
+     SUPER ADMIN EXCLUSIVE THEME (Clean Command Center Dark Obsidian Edition)
+     ========================================================================= */
+  .theme-superadmin {
+    --sa-bg: #070B14;
+    --sa-card: #0D1527;
+    --sa-card-border: #1E293B;
+    --sa-card-hover: #131E35;
+    --sa-text: #F8FAFC;
+    --sa-text-muted: #94A3B8;
+    color-scheme: dark;
+    background-color: #070B14 !important;
+    color: #F8FAFC !important;
+  }
+
+  .theme-superadmin .card {
+    background-color: #0D1527 !important;
+    border-color: #1E293B !important;
+    color: #F8FAFC !important;
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.4) !important;
+  }
+
+  /* Automatically adapt standard light surfaces to dark obsidian executive palette */
+  .theme-superadmin .bg-white {
+    background-color: #0D1527 !important;
+    color: #F8FAFC;
+  }
+
+  .theme-superadmin .bg-neutral-50 {
+    background-color: #080D1A !important;
+  }
+
+  .theme-superadmin .bg-neutral-100 {
+    background-color: #111A2E !important;
+  }
+
+  .theme-superadmin .border-neutral-100,
+  .theme-superadmin .border-neutral-200,
+  .theme-superadmin .border-neutral-300 {
+    border-color: #1E293B !important;
+  }
+
+  .theme-superadmin .divide-neutral-50 > :not([hidden]) ~ :not([hidden]),
+  .theme-superadmin .divide-neutral-100 > :not([hidden]) ~ :not([hidden]),
+  .theme-superadmin .divide-neutral-200 > :not([hidden]) ~ :not([hidden]) {
+    border-color: #1E293B !important;
+  }
+
+  .theme-superadmin .hover\:bg-neutral-50:hover {
+    background-color: rgba(30, 41, 59, 0.45) !important;
+  }
+
+  .theme-superadmin .hover\:bg-neutral-100:hover {
+    background-color: rgba(30, 41, 59, 0.65) !important;
+  }
+
+  .theme-superadmin .text-neutral-900 {
+    color: #F8FAFC !important;
+  }
+
+  .theme-superadmin .text-neutral-800 {
+    color: #F1F5F9 !important;
+  }
+
+  .theme-superadmin .text-neutral-700 {
+    color: #CBD5E1 !important;
+  }
+
+  .theme-superadmin .text-neutral-600 {
+    color: #94A3B8 !important;
+  }
+
+  .theme-superadmin .text-neutral-500 {
+    color: #94A3B8 !important;
+  }
+
+  .theme-superadmin .text-neutral-400 {
+    color: #64748B !important;
+  }
+
+  .theme-superadmin .table-header {
+    background-color: #09101F !important;
+    color: #94A3B8 !important;
+    border-bottom: 1px solid #1E293B !important;
+  }
+
+  .theme-superadmin .table-cell {
+    color: #E2E8F0 !important;
+    border-bottom: 1px solid #1E293B !important;
+  }
+
+  .theme-superadmin tr:hover .table-cell {
+    background-color: rgba(30, 41, 59, 0.45) !important;
+  }
+
+  .theme-superadmin input.input,
+  .theme-superadmin select.input,
+  .theme-superadmin textarea.input,
+  .theme-superadmin select,
+  .theme-superadmin textarea {
+    background-color: #0B1324 !important;
+    border-color: #334155 !important;
+    color: #F8FAFC !important;
+  }
+
+  .theme-superadmin input.input:focus,
+  .theme-superadmin select.input:focus,
+  .theme-superadmin textarea.input:focus,
+  .theme-superadmin select:focus,
+  .theme-superadmin textarea:focus {
+    border-color: #6366F1 !important;
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25) !important;
+  }
+
+  .theme-superadmin input.input::placeholder,
+  .theme-superadmin textarea.input::placeholder {
+    color: #64748B !important;
+  }
+
+  .theme-superadmin .btn-secondary {
+    background-color: #111A2E !important;
+    color: #E2E8F0 !important;
+    border-color: #334155 !important;
+  }
+
+  .theme-superadmin .btn-secondary:hover {
+    background-color: #1E293B !important;
+    color: #FFFFFF !important;
+    border-color: #475569 !important;
+  }
+
+  .theme-superadmin .label {
+    color: #CBD5E1 !important;
+  }
+
+  .theme-superadmin .skeleton {
+    background-color: #1E293B !important;
+  }
+
+  .theme-superadmin .shadow-modal {
+    background-color: #0D1527 !important;
+    border-color: #1E293B !important;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7) !important;
+  }
+
+  /* Custom dark scrollbar for superadmin */
+  .theme-superadmin ::-webkit-scrollbar-track {
+    background: #070B14;
+  }
+  .theme-superadmin ::-webkit-scrollbar-thumb {
+    background: #1E293B;
+    border-radius: 9999px;
+  }
+  .theme-superadmin ::-webkit-scrollbar-thumb:hover {
+    background: #334155;
+  }
 }
 
 @layer utilities {

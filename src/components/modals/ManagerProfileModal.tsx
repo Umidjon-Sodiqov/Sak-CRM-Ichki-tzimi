@@ -9,7 +9,8 @@ import Badge from '../ui/Badge'
 import { useAuth } from '../../contexts/AuthContext'
 import { useClients } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
-import { computeManagerCommissions, formatUzDateOnly } from '../../lib/commission'
+import { useDailySettlements } from '../../hooks/useDailySettlements'
+import { computeManagerCommissions, formatUzDateOnly, formatUzDateTime, DailyCommissionRecord } from '../../lib/commission'
 import { formatUzbekCurrency } from '../../lib/services'
 import clsx from 'clsx'
 import type { Profile } from '../../types'
@@ -30,6 +31,7 @@ export default function ManagerProfileModal({
   const { profile: currentProfile, user } = useAuth()
   const { data: profiles = [] } = useProfiles()
   const { data: rawClients = [] } = useClients({ status: 'all' })
+  const { settlements, markSettlement } = useDailySettlements()
 
   const [activeTab, setActiveTab] = useState<'daily' | 'clients'>('daily')
   const [clientSearch, setClientSearch] = useState('')
@@ -43,10 +45,32 @@ export default function ManagerProfileModal({
 
   const managerName = activeProfile?.full_name || 'Menejer'
 
-  // Compute all commission statistics dynamically
+  // Compute all commission statistics dynamically with settlements map
   const stats = useMemo(() => {
-    return computeManagerCommissions(activeManagerId, managerName, rawClients)
-  }, [activeManagerId, managerName, rawClients])
+    return computeManagerCommissions(activeManagerId, managerName, rawClients, settlements)
+  }, [activeManagerId, managerName, rawClients, settlements])
+
+  const handleToggleSettlement = async (day: DailyCommissionRecord) => {
+    if (!isSuperAdminOrAdmin) return
+    const nextStatus = day.isSettled ? 'pending' : 'received'
+    await markSettlement({
+      managerId: activeManagerId,
+      managerName,
+      date: day.date,
+      status: nextStatus,
+      adminUser: {
+        id: (user as any)?.uid || currentProfile?.id,
+        name: currentProfile?.full_name || 'Super Admin',
+      },
+      summary: {
+        revenue: day.revenue,
+        cost: day.cost,
+        netProfit: day.netProfit,
+        commission: day.commission,
+        clientCount: day.clientCount,
+      },
+    })
+  }
 
   const filteredClients = useMemo(() => {
     if (!clientSearch.trim()) return stats.clients
@@ -268,12 +292,13 @@ export default function ManagerProfileModal({
                 <table className="w-full text-left">
                   <thead>
                     <tr className="bg-neutral-50 border-b border-neutral-200 text-[11px] font-bold text-neutral-500 uppercase tracking-wider">
-                      <th className="py-3 px-4">Sana & Hafta kuni</th>
-                      <th className="py-3 px-4 text-center">Mijozlar soni</th>
+                      <th className="py-3 px-4">Sana & Vaqt</th>
+                      <th className="py-3 px-3 text-center">Mijozlar</th>
                       <th className="py-3 px-4 text-right">Kirim (Tushum)</th>
                       <th className="py-3 px-4 text-right">Chiqim (Boj)</th>
                       <th className="py-3 px-4 text-right">Sof Foyda</th>
                       <th className="py-3 px-4 text-right">Menejer Ulushi (40%)</th>
+                      <th className="py-3 px-4 text-center">Tushum Holati</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-100 text-xs">
@@ -282,43 +307,124 @@ export default function ManagerProfileModal({
                         key={day.date}
                         className={clsx(
                           'hover:bg-neutral-50/80 transition-colors',
-                          day.isToday && 'bg-emerald-50/40'
+                          day.isSettled
+                            ? 'bg-emerald-50/25'
+                            : day.isToday
+                            ? 'bg-emerald-50/40'
+                            : 'bg-white'
                         )}
                       >
                         <td className="py-3 px-4 font-semibold text-neutral-900">
-                          <div className="flex items-center gap-2">
-                            <span>{day.dateFormatted}</span>
-                            <span className="text-neutral-400 font-normal">({day.dayOfWeek})</span>
-                            {day.isToday && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-600 text-white">
-                                Bugun
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className={clsx(day.isSettled && "line-through text-slate-500")}>
+                                {day.dateFormatted}
                               </span>
-                            )}
-                            {day.isYesterday && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-neutral-200 text-neutral-700">
-                                Kecha
-                              </span>
-                            )}
+                              <span className="text-neutral-400 font-normal">({day.dayOfWeek})</span>
+                              {day.isToday && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-600 text-white">
+                                  Bugun
+                                </span>
+                              )}
+                              {day.isYesterday && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-neutral-200 text-neutral-700">
+                                  Kecha
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 text-[11px] text-neutral-500 font-mono mt-0.5">
+                              <Clock size={11} className="text-amber-500 shrink-0" />
+                              <span>Vaqti: {day.timeFormatted}</span>
+                            </div>
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-center font-bold text-neutral-800">
-                          <span className="px-2 py-1 bg-neutral-100 rounded-lg">
+                        <td className="py-3 px-3 text-center font-bold text-neutral-800">
+                          <span className={clsx(
+                            "px-2 py-1 rounded-lg text-xs font-bold",
+                            day.isSettled ? "bg-emerald-100/70 text-emerald-900 line-through" : "bg-neutral-100 text-neutral-900"
+                          )}>
                             {day.clientCount} ta
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-right font-medium text-neutral-700">
-                          {formatUzbekCurrency(day.revenue)}
+                        <td className="py-3 px-4 text-right font-medium">
+                          <span className={clsx(
+                            day.isSettled
+                              ? "line-through text-slate-400 decoration-emerald-500 decoration-2"
+                              : "text-neutral-800 font-bold"
+                          )}>
+                            {formatUzbekCurrency(day.revenue)}
+                          </span>
                         </td>
-                        <td className="py-3 px-4 text-right font-medium text-rose-600">
-                          {day.cost > 0 ? `-${formatUzbekCurrency(day.cost)}` : '-'}
+                        <td className="py-3 px-4 text-right font-medium">
+                          <span className={clsx(
+                            day.isSettled
+                              ? "line-through text-slate-400 decoration-emerald-500 decoration-2"
+                              : "text-rose-600"
+                          )}>
+                            {day.cost > 0 ? `-${formatUzbekCurrency(day.cost)}` : '-'}
+                          </span>
                         </td>
-                        <td className="py-3 px-4 text-right font-bold text-neutral-900">
-                          {formatUzbekCurrency(day.netProfit)}
+                        <td className="py-3 px-4 text-right font-bold">
+                          <span className={clsx(
+                            day.isSettled
+                              ? "line-through text-slate-400 decoration-emerald-500 decoration-2"
+                              : "text-neutral-900"
+                          )}>
+                            {formatUzbekCurrency(day.netProfit)}
+                          </span>
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-black bg-emerald-100 text-emerald-800">
+                          <span className={clsx(
+                            "inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-black",
+                            day.isSettled
+                              ? "bg-slate-100 text-slate-400 line-through decoration-emerald-600 decoration-2"
+                              : "bg-emerald-100 text-emerald-800"
+                          )}>
                             +{formatUzbekCurrency(day.commission)}
                           </span>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          {day.isSettled ? (
+                            <div className="flex flex-col items-center">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                <CheckCircle2 size={12} className="text-emerald-700" />
+                                <span>Olindi (Yopildi)</span>
+                              </span>
+                              {day.settledAt && (
+                                <span className="text-[10px] text-emerald-700 font-medium mt-0.5">
+                                  {formatUzDateTime(day.settledAt)}
+                                </span>
+                              )}
+                              {isSuperAdminOrAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleSettlement(day)}
+                                  className="text-[10px] text-neutral-400 hover:text-rose-600 underline mt-0.5 transition-colors"
+                                  title="Tushum statusini qayta ochish"
+                                >
+                                  Bekor qilish
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex flex-col items-center">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
+                                <Clock size={11} className="text-amber-600" />
+                                <span>Kutilmoqda</span>
+                              </span>
+                              {isSuperAdminOrAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleSettlement(day)}
+                                  className="mt-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs flex items-center gap-1 transition-all"
+                                  title="Kunlik tushumni qabul qilib, yopish"
+                                >
+                                  <CheckCircle2 size={12} />
+                                  <span>Olindi (Yopish)</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -326,12 +432,15 @@ export default function ManagerProfileModal({
                   <tfoot>
                     <tr className="bg-neutral-100/80 border-t-2 border-neutral-300 font-black text-xs text-neutral-900">
                       <td className="py-3 px-4">JAMI YAKUNIY HISOBLAR:</td>
-                      <td className="py-3 px-4 text-center">{stats.totalClientsCount} ta</td>
+                      <td className="py-3 px-3 text-center">{stats.totalClientsCount} ta</td>
                       <td className="py-3 px-4 text-right">{formatUzbekCurrency(stats.totalRevenue)}</td>
                       <td className="py-3 px-4 text-right text-rose-600">-{formatUzbekCurrency(stats.totalCost)}</td>
                       <td className="py-3 px-4 text-right">{formatUzbekCurrency(stats.totalNetProfit)}</td>
                       <td className="py-3 px-4 text-right text-emerald-700">
                         +{formatUzbekCurrency(stats.totalCommission)}
+                      </td>
+                      <td className="py-3 px-4 text-center text-xs text-neutral-500 font-semibold">
+                        40% ulush
                       </td>
                     </tr>
                   </tfoot>

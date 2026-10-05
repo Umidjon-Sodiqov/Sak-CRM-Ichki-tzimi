@@ -1,4 +1,4 @@
-import { doc, getDoc, updateDoc, setDoc, addDoc, collection } from 'firebase/firestore'
+import { doc, getDoc, getDocs, updateDoc, setDoc, addDoc, collection } from 'firebase/firestore'
 import { db } from './firebase'
 import { format, isToday } from 'date-fns'
 import { formatUzbekCurrency } from './services'
@@ -42,6 +42,8 @@ export interface DailyCommissionRecord {
   date: string
   dateFormatted: string
   dayOfWeek: string
+  timeFormatted: string
+  dateTimeFormatted: string
   isToday: boolean
   isYesterday: boolean
   clientCount: number
@@ -49,6 +51,104 @@ export interface DailyCommissionRecord {
   cost: number
   netProfit: number
   commission: number
+  isSettled: boolean
+  settledAt?: string | null
+  settledByName?: string | null
+}
+
+export interface DailySettlement {
+  id: string // `${managerId}_${date}`
+  manager_id: string
+  manager_name: string
+  date: string // YYYY-MM-DD
+  status: 'received' | 'pending' // 'olindi' | 'kutilmoqda'
+  settled_at: string
+  settled_by_name: string
+  settled_by_id?: string
+  revenue?: number
+  cost?: number
+  net_profit?: number
+  commission?: number
+  client_count?: number
+}
+
+export function getLocalDailySettlements(): Record<string, DailySettlement> {
+  try {
+    return JSON.parse(localStorage.getItem('crm_daily_settlements') || '{}')
+  } catch {
+    return {}
+  }
+}
+
+export function saveLocalDailySettlements(data: Record<string, DailySettlement>) {
+  try {
+    localStorage.setItem('crm_daily_settlements', JSON.stringify(data))
+    window.dispatchEvent(new CustomEvent('crm_settlements_changed'))
+  } catch {}
+}
+
+export async function fetchDailySettlements(): Promise<Record<string, DailySettlement>> {
+  const local = getLocalDailySettlements()
+  try {
+    const snap = await getDocs(collection(db, 'daily_settlements'))
+    const result: Record<string, DailySettlement> = { ...local }
+    snap.docs.forEach((d) => {
+      const data = d.data() as DailySettlement
+      result[d.id] = { ...data, id: d.id }
+    })
+    saveLocalDailySettlements(result)
+    return result
+  } catch (e) {
+    console.warn('fetchDailySettlements Firestore fallback to local:', e)
+    return local
+  }
+}
+
+export async function setDailySettlementStatus(params: {
+  managerId: string
+  managerName: string
+  date: string
+  status: 'received' | 'pending'
+  adminUser?: { id?: string; name?: string }
+  summary?: {
+    revenue: number
+    cost: number
+    netProfit: number
+    commission: number
+    clientCount: number
+  }
+}): Promise<DailySettlement> {
+  const docId = `${params.managerId}_${params.date}`
+  const nowIso = new Date().toISOString()
+  const settlement: DailySettlement = {
+    id: docId,
+    manager_id: params.managerId,
+    manager_name: params.managerName,
+    date: params.date,
+    status: params.status,
+    settled_at: nowIso,
+    settled_by_name: params.adminUser?.name || 'Super Admin',
+    settled_by_id: params.adminUser?.id || '',
+    revenue: params.summary?.revenue || 0,
+    cost: params.summary?.cost || 0,
+    net_profit: params.summary?.netProfit || 0,
+    commission: params.summary?.commission || 0,
+    client_count: params.summary?.clientCount || 0,
+  }
+
+  // Update in Firestore
+  try {
+    await setDoc(doc(db, 'daily_settlements', docId), settlement, { merge: true })
+  } catch (e) {
+    console.warn('Save daily settlement to Firestore error:', e)
+  }
+
+  // Update in local cache
+  const local = getLocalDailySettlements()
+  local[docId] = settlement
+  saveLocalDailySettlements(local)
+
+  return settlement
 }
 
 export interface ManagerCommissionStats {
@@ -89,14 +189,31 @@ export function formatUzDateOnly(dateStr: string): string {
   }
 }
 
+export function formatUzDateTime(isoStr?: string | null): string {
+  if (!isoStr) return ''
+  try {
+    const d = new Date(isoStr)
+    const day = d.getDate()
+    const month = uzbekMonths[d.getMonth()]
+    const year = d.getFullYear()
+    const hours = String(d.getHours()).padStart(2, '0')
+    const mins = String(d.getMinutes()).padStart(2, '0')
+    return `${day}-${month}, ${year} • ${hours}:${mins}`
+  } catch {
+    return isoStr || ''
+  }
+}
+
 /**
  * Computes complete dynamic commission statistics for a specific manager from clients list
  */
 export function computeManagerCommissions(
   managerId: string,
   managerName: string,
-  allClients: Client[]
+  allClients: Client[],
+  settlementsMap?: Record<string, DailySettlement>
 ): ManagerCommissionStats {
+  const settlements = settlementsMap || getLocalDailySettlements()
   const managerClients = allClients.filter((c) => {
     if (c.deleted_at) return false
     return (
@@ -127,12 +244,14 @@ export function computeManagerCommissions(
     cost: number
     netProfit: number
     commission: number
+    timestamps: number[]
   }>()
 
   const processedClients = managerClients.map((client) => {
     const financials = calculateClientFinancials(client)
-    const isClientToday = client.created_at ? isToday(new Date(client.created_at)) : false
-    const dateKey = client.created_at ? format(new Date(client.created_at), 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd')
+    const clientDateObj = client.created_at ? new Date(client.created_at) : new Date()
+    const isClientToday = client.created_at ? isToday(clientDateObj) : false
+    const dateKey = client.created_at ? format(clientDateObj, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd')
 
     totalRevenue += financials.revenue
     totalCost += financials.cost
@@ -154,6 +273,7 @@ export function computeManagerCommissions(
       cost: 0,
       netProfit: 0,
       commission: 0,
+      timestamps: [],
     }
 
     currentDay.clientCount += 1
@@ -161,6 +281,9 @@ export function computeManagerCommissions(
     currentDay.cost += financials.cost
     currentDay.netProfit += financials.netProfit
     currentDay.commission += financials.commission
+    if (client.created_at) {
+      currentDay.timestamps.push(new Date(client.created_at).getTime())
+    }
     dailyMap.set(dateKey, currentDay)
 
     return {
@@ -178,12 +301,32 @@ export function computeManagerCommissions(
     .sort((a, b) => b.date.localeCompare(a.date))
     .map((day) => {
       const d = new Date(day.date + 'T12:00:00')
+      
+      const timestamps = [...day.timestamps].sort((a, b) => a - b)
+      let timeFormatted = ''
+      if (timestamps.length > 0) {
+        const first = format(new Date(timestamps[0]), 'HH:mm')
+        const last = format(new Date(timestamps[timestamps.length - 1]), 'HH:mm')
+        timeFormatted = timestamps.length === 1 ? first : `${first} – ${last}`
+      } else {
+        timeFormatted = '09:00 – 18:00'
+      }
+
+      const docId = `${managerId}_${day.date}`
+      const settlement = settlements[docId]
+      const isSettled = settlement?.status === 'received'
+
       return {
         ...day,
         dateFormatted: formatUzDateOnly(day.date),
         dayOfWeek: uzbekDays[d.getDay()] || '',
+        timeFormatted,
+        dateTimeFormatted: `${formatUzDateOnly(day.date)} • ${timeFormatted}`,
         isToday: day.date === todayKey,
         isYesterday: day.date === yesterdayKey,
+        isSettled,
+        settledAt: settlement?.settled_at || null,
+        settledByName: settlement?.settled_by_name || null,
       }
     })
 

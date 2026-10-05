@@ -1,7 +1,7 @@
 import {
   Users, CheckSquare, Clock, TrendingUp, AlertCircle, Calendar,
   DollarSign, BarChart2, CreditCard, Sparkles, ArrowDownRight, ArrowUpRight,
-  Wallet, PieChart as PieChartIcon
+  Wallet, PieChart as PieChartIcon, Crown, ShieldCheck, UserCog, Shield
 } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { useAuth } from '../contexts/AuthContext'
@@ -19,6 +19,7 @@ import {
 } from 'recharts'
 import clsx from 'clsx'
 import SuperAdminManagerCommissions from '../components/dashboard/SuperAdminManagerCommissions'
+import { isSuperAdminUser } from '../lib/authAccessControl'
 
 function formatCurrency(amount: number): string {
   if (amount >= 1_000_000_000) return `${(amount / 1_000_000_000).toFixed(1)} mlrd so'm`
@@ -33,6 +34,7 @@ function StatCard({
   color,
   sublabel,
   to,
+  isSuperAdmin,
 }: {
   icon: React.ElementType
   label: string
@@ -40,16 +42,24 @@ function StatCard({
   color: string
   sublabel?: string
   to?: string
+  isSuperAdmin?: boolean
 }) {
   const inner = (
-    <div className="card p-5 hover:shadow-card-hover transition-shadow">
+    <div
+      className={clsx(
+        'card p-5 transition-all',
+        isSuperAdmin
+          ? 'bg-[#0D1527] border-slate-800 hover:border-indigo-500/40 text-slate-100 hover:shadow-lg hover:shadow-black/40'
+          : 'hover:shadow-card-hover'
+      )}
+    >
       <div className="flex items-start justify-between">
         <div className="min-w-0 flex-1">
-          <p className="text-sm text-neutral-500 font-medium truncate">{label}</p>
-          <p className="text-2xl font-bold text-neutral-900 mt-1">{value}</p>
-          {sublabel && <p className="text-xs text-neutral-400 mt-1">{sublabel}</p>}
+          <p className={clsx('text-sm font-medium truncate', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>{label}</p>
+          <p className={clsx('text-2xl font-bold mt-1', isSuperAdmin ? 'text-white' : 'text-neutral-900')}>{value}</p>
+          {sublabel && <p className={clsx('text-xs mt-1', isSuperAdmin ? 'text-slate-500' : 'text-neutral-400')}>{sublabel}</p>}
         </div>
-        <div className={clsx('w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0', color)}>
+        <div className={clsx('w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm', color)}>
           <Icon size={20} className="text-white" />
         </div>
       </div>
@@ -66,6 +76,7 @@ function FinanceCard({
   badgeBg,
   icon: Icon,
   badgeText,
+  isSuperAdmin,
 }: {
   label: string
   amount: number
@@ -74,14 +85,29 @@ function FinanceCard({
   badgeBg?: string
   icon: React.ElementType
   badgeText?: string
+  isSuperAdmin?: boolean
 }) {
   return (
-    <div className="card p-5 relative overflow-hidden group hover:shadow-card-hover transition-all">
+    <div
+      className={clsx(
+        'card p-5 relative overflow-hidden group transition-all',
+        isSuperAdmin
+          ? 'bg-[#0D1527] border-slate-800 hover:border-indigo-500/40 text-slate-100 hover:shadow-lg hover:shadow-black/40'
+          : 'hover:shadow-card-hover'
+      )}
+    >
       <div className="flex items-start justify-between mb-3">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-neutral-500">{label}</p>
+          <p className={clsx('text-xs font-bold uppercase tracking-wider', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>{label}</p>
           {badgeText && (
-            <span className={clsx("text-[10px] font-bold px-2 py-0.5 rounded-full mt-1 inline-block", badgeBg || "bg-neutral-100 text-neutral-700")}>
+            <span
+              className={clsx(
+                'text-[10px] font-bold px-2 py-0.5 rounded-full mt-1 inline-block',
+                isSuperAdmin
+                  ? 'bg-slate-800/90 text-slate-200 border border-slate-700/60'
+                  : badgeBg || 'bg-neutral-100 text-neutral-700'
+              )}
+            >
               {badgeText}
             </span>
           )}
@@ -90,10 +116,10 @@ function FinanceCard({
           <Icon size={18} className="text-white" />
         </div>
       </div>
-      <p className="text-2xl font-black text-neutral-900 leading-tight">
+      <p className={clsx('text-2xl font-black leading-tight', isSuperAdmin ? 'text-white' : 'text-neutral-900')}>
         {formatCurrency(amount)}
       </p>
-      {sublabel && <p className="text-xs text-neutral-500 mt-1.5 font-medium">{sublabel}</p>}
+      {sublabel && <p className={clsx('text-xs mt-1.5 font-medium', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>{sublabel}</p>}
     </div>
   )
 }
@@ -125,7 +151,8 @@ export default function Dashboard() {
 
   const [financePeriod, setFinancePeriod] = useState<'today' | 'month' | 'all'>('today')
 
-  const isAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const isAdmin = isSuperAdmin || profile?.role === 'admin'
   const isCashier = profile?.role === 'cashier'
   const canAccessCashier = isCashier || isAdmin
 
@@ -258,9 +285,41 @@ export default function Dashboard() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-xl font-bold text-neutral-900">{t('dashboard')}</h1>
-        <p className="text-sm text-neutral-400 mt-0.5">{format(new Date(), 'dd MMMM yyyy, dddd')}</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-white" : "text-neutral-900")}>
+            {t('dashboard')}
+          </h1>
+          <p className={clsx("text-sm mt-0.5", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
+            {format(new Date(), 'dd MMMM yyyy, EEEE')}
+          </p>
+        </div>
+
+        {isSuperAdmin && (
+          <div className="flex items-center flex-wrap gap-2">
+            <Link
+              to="/users"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 hover:text-white transition-all shadow-xs"
+            >
+              <UserCog size={14} className="text-indigo-400" />
+              <span>Xodimlar & Rollar</span>
+            </Link>
+            <Link
+              to="/security"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 hover:text-white transition-all shadow-xs"
+            >
+              <ShieldCheck size={14} className="text-emerald-400" />
+              <span>Xavfsizlik markazi</span>
+            </Link>
+            <Link
+              to="/audit-logs"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 hover:text-white transition-all shadow-xs"
+            >
+              <Shield size={14} className="text-amber-400" />
+              <span>Audit jurnali</span>
+            </Link>
+          </div>
+        )}
       </div>
 
       {/* KPI Stats */}
@@ -269,10 +328,10 @@ export default function Dashboard() {
           [1,2,3,4].map(i => <CardSkeleton key={i} />)
         ) : (
           <>
-            <StatCard icon={Users} label="Jami mijozlar" value={stats?.total_clients ?? 0} color="bg-primary-600" sublabel={`${stats?.active_clients} faol`} to="/clients" />
-            <StatCard icon={CreditCard} label="Kassada kutilmoqda" value={pendingCashierCount} color="bg-amber-500" sublabel="To'lov kutilmoqda" to={canAccessCashier ? "/cashier" : "/clients"} />
-            <StatCard icon={CheckSquare} label="Kutilayotgan vazifalar" value={stats?.pending_tasks ?? 0} color="bg-secondary-600" sublabel={`${stats?.overdue_tasks} muddati o'tgan`} to="/tasks" />
-            <StatCard icon={AlertCircle} label="Muddati yaqin" value={stats?.expiring_soon ?? 0} color="bg-warning-500" sublabel="7 kun ichida" to="/clients" />
+            <StatCard icon={Users} label="Jami mijozlar" value={stats?.total_clients ?? 0} color="bg-primary-600" sublabel={`${stats?.active_clients} faol`} to="/clients" isSuperAdmin={isSuperAdmin} />
+            <StatCard icon={CreditCard} label="Kassada kutilmoqda" value={pendingCashierCount} color="bg-amber-500" sublabel="To'lov kutilmoqda" to={canAccessCashier ? "/cashier" : "/clients"} isSuperAdmin={isSuperAdmin} />
+            <StatCard icon={CheckSquare} label="Kutilayotgan vazifalar" value={stats?.pending_tasks ?? 0} color="bg-secondary-600" sublabel={`${stats?.overdue_tasks} muddati o'tgan`} to="/tasks" isSuperAdmin={isSuperAdmin} />
+            <StatCard icon={AlertCircle} label="Muddati yaqin" value={stats?.expiring_soon ?? 0} color="bg-warning-500" sublabel="7 kun ichida" to="/clients" isSuperAdmin={isSuperAdmin} />
           </>
         )}
       </div>
@@ -281,20 +340,30 @@ export default function Dashboard() {
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+            <div className={clsx(
+              "w-6 h-6 rounded-lg flex items-center justify-center",
+              isSuperAdmin ? "bg-emerald-950/60 text-emerald-400 border border-emerald-500/30" : "bg-emerald-100 text-emerald-700"
+            )}>
               <DollarSign size={15} />
             </div>
-            <h2 className="text-base font-bold text-neutral-900">Moliyaviy ko'rsatkichlar & Foyda</h2>
+            <h2 className={clsx("text-base font-bold", isSuperAdmin ? "text-white" : "text-neutral-900")}>
+              Moliyaviy ko'rsatkichlar & Foyda
+            </h2>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="bg-neutral-100 p-0.5 rounded-xl flex items-center text-xs font-semibold">
+            <div className={clsx(
+              "p-0.5 rounded-xl flex items-center text-xs font-semibold",
+              isSuperAdmin ? "bg-slate-900/90 border border-slate-800" : "bg-neutral-100"
+            )}>
               <button
                 type="button"
                 onClick={() => setFinancePeriod('today')}
                 className={clsx(
                   "px-3 py-1.5 rounded-lg transition-all",
-                  financePeriod === 'today' ? "bg-white text-neutral-900 shadow-xs font-bold" : "text-neutral-500 hover:text-neutral-900"
+                  financePeriod === 'today'
+                    ? isSuperAdmin ? "bg-indigo-600 text-white shadow-xs font-bold" : "bg-white text-neutral-900 shadow-xs font-bold"
+                    : isSuperAdmin ? "text-slate-400 hover:text-slate-200" : "text-neutral-500 hover:text-neutral-900"
                 )}
               >
                 Bugun
@@ -304,7 +373,9 @@ export default function Dashboard() {
                 onClick={() => setFinancePeriod('month')}
                 className={clsx(
                   "px-3 py-1.5 rounded-lg transition-all",
-                  financePeriod === 'month' ? "bg-white text-neutral-900 shadow-xs font-bold" : "text-neutral-500 hover:text-neutral-900"
+                  financePeriod === 'month'
+                    ? isSuperAdmin ? "bg-indigo-600 text-white shadow-xs font-bold" : "bg-white text-neutral-900 shadow-xs font-bold"
+                    : isSuperAdmin ? "text-slate-400 hover:text-slate-200" : "text-neutral-500 hover:text-neutral-900"
                 )}
               >
                 Bu oy
@@ -314,14 +385,16 @@ export default function Dashboard() {
                 onClick={() => setFinancePeriod('all')}
                 className={clsx(
                   "px-3 py-1.5 rounded-lg transition-all",
-                  financePeriod === 'all' ? "bg-white text-neutral-900 shadow-xs font-bold" : "text-neutral-500 hover:text-neutral-900"
+                  financePeriod === 'all'
+                    ? isSuperAdmin ? "bg-indigo-600 text-white shadow-xs font-bold" : "bg-white text-neutral-900 shadow-xs font-bold"
+                    : isSuperAdmin ? "text-slate-400 hover:text-slate-200" : "text-neutral-500 hover:text-neutral-900"
                 )}
               >
                 Jami davr
               </button>
             </div>
 
-            <Link to="/reports" className="text-xs text-primary-600 hover:text-primary-700 font-bold ml-1">
+            <Link to="/reports" className="text-xs text-primary-500 hover:text-primary-400 font-bold ml-1">
               Barcha hisobotlar →
             </Link>
           </div>
@@ -342,6 +415,7 @@ export default function Dashboard() {
                 sublabel="Mijozlardan qabul qilingan summa"
                 color="bg-emerald-600"
                 icon={TrendingUp}
+                isSuperAdmin={isSuperAdmin}
               />
 
               {/* 2. Chiqim (Xarajatlar / Tannarx) - Qizil */}
@@ -353,6 +427,7 @@ export default function Dashboard() {
                 sublabel="Bojlar va xizmat xarajatlari"
                 color="bg-rose-600"
                 icon={ArrowDownRight}
+                isSuperAdmin={isSuperAdmin}
               />
 
               {/* 3. Sof Foyda - 1 ta yagona card */}
@@ -368,6 +443,7 @@ export default function Dashboard() {
                 sublabel={!isAdmin ? "Sizning arizalaringizdan sof daromad" : "Chiqimlar ayirilgandan keyingi sof daromad"}
                 color="bg-teal-600"
                 icon={Sparkles}
+                isSuperAdmin={isSuperAdmin}
               />
 
               {/* 4. Menejerlar Ulushi (40% Sof Foyda) */}
@@ -383,6 +459,7 @@ export default function Dashboard() {
                 sublabel={!isAdmin ? "Faqat sizga tegishli 40% ulush" : "Barcha menejerlarga sof foydadan ajratilgan ulush"}
                 color="bg-indigo-600"
                 icon={DollarSign}
+                isSuperAdmin={isSuperAdmin}
               />
             </>
           )}

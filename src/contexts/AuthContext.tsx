@@ -51,6 +51,36 @@ function getDeterministicId(str: string): string {
   return `user_${hex.substring(0, 16)}`
 }
 
+export const SESSION_MAX_DURATION_MS = 16 * 60 * 60 * 1000 // 16 hours in ms
+
+export function recordSessionLoginTime(): void {
+  try {
+    localStorage.setItem('crm_session_login_time', String(Date.now()))
+  } catch (e) {}
+}
+
+export function isSessionExpired(): boolean {
+  try {
+    const loginTimeStr = localStorage.getItem('crm_session_login_time')
+    if (!loginTimeStr) {
+      // If user had an existing session before this update without timestamp, initialize it now
+      recordSessionLoginTime()
+      return false
+    }
+    const loginTime = parseInt(loginTimeStr, 10)
+    if (isNaN(loginTime)) return true
+    return Date.now() - loginTime > SESSION_MAX_DURATION_MS
+  } catch (e) {
+    return false
+  }
+}
+
+export function clearSessionLoginTime(): void {
+  try {
+    localStorage.removeItem('crm_session_login_time')
+  } catch (e) {}
+}
+
 const AuthContext = createContext<AuthContextType | null>(null)
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -215,7 +245,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user?.uid, user?.id, user?.email])
 
+  // Periodic 16-hour session check (every 15 seconds + on window focus/visibility)
   useEffect(() => {
+    if (!user) return
+
+    const verifySession = () => {
+      if (isSessionExpired()) {
+        toast.error("Login vaqti (16 soat) tugadi. Iltimos, xavfsizlik uchun tizimga qaytadan kiring.")
+        signOut()
+      }
+    }
+
+    const checkSessionInterval = setInterval(verifySession, 15_000)
+    window.addEventListener('focus', verifySession)
+    document.addEventListener('visibilitychange', verifySession)
+
+    return () => {
+      clearInterval(checkSessionInterval)
+      window.removeEventListener('focus', verifySession)
+      document.removeEventListener('visibilitychange', verifySession)
+    }
+  }, [user])
+
+  useEffect(() => {
+    // Check 16-hour session expiration first
+    if (isSessionExpired()) {
+      localStorage.removeItem('crm_local_session')
+      localStorage.removeItem('crm_local_profile')
+      clearSessionLoginTime()
+      try { fbSignOut(auth) } catch (e) {}
+      setUser(null)
+      setProfile(null)
+      setLoading(false)
+      return
+    }
+
     // Check local session
     const localSessionStr = localStorage.getItem('crm_local_session')
     const localProfileStr = localStorage.getItem('crm_local_profile')
@@ -281,6 +345,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
+        if (isSessionExpired()) {
+          toast.error("Login vaqti (16 soat) tugadi. Iltimos, xavfsizlik uchun tizimga qaytadan kiring.")
+          await fbSignOut(auth)
+          clearSessionLoginTime()
+          localStorage.removeItem('crm_local_session')
+          localStorage.removeItem('crm_local_profile')
+          setUser(null)
+          setProfile(null)
+          setLoading(false)
+          return
+        }
         const prof = await fetchProfile(firebaseUser.uid, firebaseUser.email, firebaseUser.displayName)
         if (!prof || prof.is_active === false || prof.deleted_at || (prof as any).is_deleted) {
           toast.error("Sizning hisobingiz bloklangan yoki o'chirilgan. Tizimga kirish taqiqlangan.")
@@ -399,6 +474,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan yoki tizimdan o'chirilgan. Tizimga kirish taqiqlangan.") }
         }
 
+        recordSessionLoginTime()
         setUser(u)
         return { error: null }
       } catch (fbErr: any) {
@@ -476,6 +552,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
 
+        recordSessionLoginTime()
         setUser(mockUser)
         setProfile(fp)
         return { error: null }
@@ -509,6 +586,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           raw_password: cleanPassword || '123456',
         }, { merge: true })
       } catch (e) {}
+      recordSessionLoginTime()
       setUser(mockUser)
       setProfile(mockProfile)
       return { error: null }
@@ -529,8 +607,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile(null)
         localStorage.removeItem('crm_local_session')
         localStorage.removeItem('crm_local_profile')
+        clearSessionLoginTime()
         return { error: new Error("Sizning hisobingiz bloklangan. Tizimga kirish taqiqlangan.") }
       }
+      recordSessionLoginTime()
       setUser(u)
       return { error: null }
     } catch (err: any) {
@@ -562,6 +642,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, password)
         const u = userCredential.user
+        recordSessionLoginTime()
         setUser(u)
         await fetchProfile(u.uid, u.email, fullName)
         return { error: null }
@@ -584,6 +665,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         try {
           await setDoc(doc(db, 'profiles', userId), mockProfile, { merge: true })
         } catch (e) {}
+        recordSessionLoginTime()
         setUser(mockUser)
         setProfile(mockProfile)
         return { error: null }
@@ -680,6 +762,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = async () => {
     localStorage.removeItem('crm_local_session')
     localStorage.removeItem('crm_local_profile')
+    clearSessionLoginTime()
     setUser(null)
     setProfile(null)
     try {

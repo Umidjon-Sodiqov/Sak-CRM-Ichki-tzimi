@@ -1,0 +1,89 @@
+import { useState, useEffect } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  fetchDailySettlements,
+  setDailySettlementStatus,
+  getLocalDailySettlements,
+  saveLocalDailySettlements,
+  DailySettlement
+} from '../lib/commission'
+import { collection, onSnapshot } from 'firebase/firestore'
+import { db } from '../lib/firebase'
+import toast from 'react-hot-toast'
+import { soundNotifier } from '../lib/sound'
+
+export function useDailySettlements() {
+  const queryClient = useQueryClient()
+  const [localSettlements, setLocalSettlements] = useState<Record<string, DailySettlement>>(getLocalDailySettlements)
+
+  // Listen to Firestore real-time updates and custom window events
+  useEffect(() => {
+    const handleLocalChange = () => {
+      setLocalSettlements(getLocalDailySettlements())
+      queryClient.invalidateQueries({ queryKey: ['daily_settlements'] })
+    }
+
+    window.addEventListener('crm_settlements_changed', handleLocalChange)
+
+    let unsubscribe = () => {}
+    try {
+      unsubscribe = onSnapshot(
+        collection(db, 'daily_settlements'),
+        (snapshot) => {
+          const map: Record<string, DailySettlement> = { ...getLocalDailySettlements() }
+          snapshot.docs.forEach((docSnap) => {
+            map[docSnap.id] = { id: docSnap.id, ...(docSnap.data() as any) }
+          })
+          saveLocalDailySettlements(map)
+          setLocalSettlements(map)
+          queryClient.invalidateQueries({ queryKey: ['daily_settlements'] })
+        },
+        (error) => {
+          console.warn('Real-time daily_settlements error (using local cache):', error)
+        }
+      )
+    } catch (e) {
+      console.warn('onSnapshot daily_settlements failed:', e)
+    }
+
+    return () => {
+      window.removeEventListener('crm_settlements_changed', handleLocalChange)
+      unsubscribe()
+    }
+  }, [queryClient])
+
+  const { data: settlements = localSettlements, isLoading, refetch } = useQuery({
+    queryKey: ['daily_settlements'],
+    queryFn: fetchDailySettlements,
+    initialData: localSettlements,
+    staleTime: 10_000,
+  })
+
+  const markSettlementMutation = useMutation({
+    mutationFn: setDailySettlementStatus,
+    onSuccess: (settlement) => {
+      queryClient.invalidateQueries({ queryKey: ['daily_settlements'] })
+      queryClient.invalidateQueries({ queryKey: ['clients'] })
+      if (settlement.status === 'received') {
+        soundNotifier.playSuccessSound()
+        toast.success(`${settlement.manager_name}ning ${settlement.date} sanasidagi tushumi 'Olindi' deb belgilandi va yopildi!`, {
+          icon: '✅',
+          duration: 4000,
+        })
+      } else {
+        toast.success(`${settlement.manager_name}ning ${settlement.date} sanasidagi tushumi qayta ochildi.`)
+      }
+    },
+    onError: (err: any) => {
+      toast.error(err.message || 'Xatolik yuz berdi')
+    },
+  })
+
+  return {
+    settlements: settlements || localSettlements,
+    isLoading,
+    refetch,
+    markSettlement: markSettlementMutation.mutateAsync,
+    isMarking: markSettlementMutation.isPending,
+  }
+}

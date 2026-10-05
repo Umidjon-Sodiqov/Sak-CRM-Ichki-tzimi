@@ -2,7 +2,7 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users, Archive, FolderOpen, FileText,
   Bell, Settings, UserCog, Shield, X, ChevronLeft,
-  Building2, BarChart2, CreditCard, Sparkles, Plane
+  Building2, BarChart2, CreditCard, Sparkles, Plane, Crown, ShieldCheck
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useAuth } from '../../contexts/AuthContext'
@@ -11,6 +11,7 @@ import { useUnreadCount } from '../../hooks/useNotifications'
 import { useClients } from '../../hooks/useClients'
 import { computeManagerCommissions } from '../../lib/commission'
 import { formatUzbekCurrency } from '../../lib/services'
+import { isSuperAdminUser } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../modals/ManagerProfileModal'
 import { useMemo, useState } from 'react'
 import clsx from 'clsx'
@@ -36,7 +37,7 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
     return computeManagerCommissions(userId, profile?.full_name || '', allClients)
   }, [userId, profile?.full_name, allClients])
 
-  const isSuperAdmin = profile?.role === 'super_admin'
+  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
   const isCashier = profile?.role === 'cashier'
   const canAccessCashier = isCashier || isSuperAdmin
   const pendingCount = (clients || []).filter(c => c.status === 'pending' || c.payment_status === 'pending').length
@@ -63,19 +64,42 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
   const sidebarContent = (
     <div className="flex flex-col h-full">
       {/* Logo */}
-      <div className="flex items-center gap-3 px-4 py-5 border-b border-neutral-100">
-        <div className="w-9 h-9 bg-primary-600 rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm">
-          <Plane size={20} className="text-white" />
+      <div
+        className={clsx(
+          'flex items-center gap-3 px-4 py-5 border-b transition-colors',
+          isSuperAdmin ? 'border-slate-800/80 bg-slate-950/40' : 'border-neutral-100'
+        )}
+      >
+        <div
+          className={clsx(
+            'w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm transition-all',
+            isSuperAdmin
+              ? 'bg-gradient-to-tr from-indigo-600 to-blue-600 text-white shadow-indigo-500/25 ring-1 ring-indigo-400/40'
+              : 'bg-primary-600 text-white'
+          )}
+        >
+          {isSuperAdmin ? <Crown size={19} className="text-amber-300" /> : <Plane size={20} className="text-white" />}
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <h1 className="text-sm font-black text-neutral-900 truncate tracking-tight">
+            <h1
+              className={clsx(
+                'text-sm font-black truncate tracking-tight',
+                isSuperAdmin ? 'text-white' : 'text-neutral-900'
+              )}
+            >
               {company.company_name || 'SAK PRIME TRAVEL'}
             </h1>
-            <span className="px-1.5 py-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-800 rounded">Online</span>
+            {isSuperAdmin ? (
+              <span className="px-1.5 py-0.5 text-[9px] font-black tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded flex items-center gap-0.5">
+                SUPER
+              </span>
+            ) : (
+              <span className="px-1.5 py-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-800 rounded">Online</span>
+            )}
           </div>
-          <p className="text-xs text-neutral-400 truncate">
-            {profile?.full_name || ''} ({profile?.role === 'cashier' ? 'Kassir' : profile?.role === 'manager' ? 'Menejer' : profile?.role || 'Foydalanuvchi'})
+          <p className={clsx('text-xs truncate', isSuperAdmin ? 'text-slate-400' : 'text-neutral-400')}>
+            {profile?.full_name || ''} ({isSuperAdmin ? 'Super Admin' : profile?.role === 'cashier' ? 'Kassir' : profile?.role === 'manager' ? 'Menejer' : profile?.role || 'Foydalanuvchi'})
           </p>
         </div>
       </div>
@@ -91,7 +115,13 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
             className={({ isActive }) =>
               clsx(
                 'sidebar-link flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all',
-                isActive
+                isSuperAdmin
+                  ? isActive
+                    ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-600/30 border-l-2 border-indigo-400'
+                    : item.highlight && item.badgeCount && item.badgeCount > 0
+                    ? 'bg-amber-950/40 text-amber-300 border border-amber-500/30 hover:bg-amber-900/40'
+                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
+                  : isActive
                   ? 'bg-primary-600 text-white shadow-sm'
                   : item.highlight && item.badgeCount && item.badgeCount > 0
                   ? 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100'
@@ -116,8 +146,10 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
 
         {isSuperAdmin && (
           <>
-            <div className="pt-4 pb-1">
-              <p className="px-3 text-[10px] font-bold text-neutral-400 uppercase tracking-wider">Super Admin</p>
+            <div className="pt-4 pb-1 px-3">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Tizim boshqaruvi
+              </p>
             </div>
             {adminNavItems.map((item) => (
               <NavLink
@@ -128,8 +160,8 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
                   clsx(
                     'sidebar-link flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all',
                     isActive
-                      ? 'bg-primary-600 text-white shadow-sm'
-                      : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900'
+                      ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-600/30 border-l-2 border-indigo-400'
+                      : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
                   )
                 }
               >
@@ -148,37 +180,68 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
             onCloseMobile()
             setProfileModalOpen(true)
           }}
-          className="w-full text-left p-3 rounded-2xl bg-gradient-to-br from-emerald-500/10 via-teal-50 to-emerald-50 border border-emerald-200/80 hover:border-emerald-300 transition-all shadow-2xs group"
+          className={clsx(
+            'w-full text-left p-3 rounded-2xl transition-all shadow-2xs group border',
+            isSuperAdmin
+              ? 'bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/40 border-emerald-500/30 hover:border-emerald-400 text-slate-100'
+              : 'bg-gradient-to-br from-emerald-500/10 via-teal-50 to-emerald-50 border-emerald-200/80 hover:border-emerald-300'
+          )}
           title="Mening 40% ulushim: Profil va hisobot"
         >
           <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[10px] font-black text-emerald-800 uppercase tracking-wider flex items-center gap-1">
-              <Sparkles size={12} className="text-emerald-600" />
+            <span
+              className={clsx(
+                'text-[10px] font-black uppercase tracking-wider flex items-center gap-1',
+                isSuperAdmin ? 'text-emerald-400' : 'text-emerald-800'
+              )}
+            >
+              <Sparkles size={12} className="text-emerald-500" />
               <span>Ulushim (40%)</span>
             </span>
             <span className="text-[10px] font-bold px-1.5 py-0.2 bg-emerald-600 text-white rounded-md">
               Bugun
             </span>
           </div>
-          <p className="text-sm font-black text-emerald-900 truncate">
+          <p
+            className={clsx(
+              'text-sm font-black truncate',
+              isSuperAdmin ? 'text-emerald-300' : 'text-emerald-900'
+            )}
+          >
             +{formatUzbekCurrency(myStats.todayCommission)}
           </p>
-          <div className="text-[10px] text-emerald-700/80 mt-1 flex items-center justify-between font-medium">
+          <div
+            className={clsx(
+              'text-[10px] mt-1 flex items-center justify-between font-medium',
+              isSuperAdmin ? 'text-slate-400' : 'text-emerald-700/80'
+            )}
+          >
             <span>Jami jamg'arma:</span>
-            <span className="font-bold text-neutral-800">{formatUzbekCurrency(myStats.totalCommission)}</span>
+            <span className={clsx('font-bold', isSuperAdmin ? 'text-slate-200' : 'text-neutral-800')}>
+              {formatUzbekCurrency(myStats.totalCommission)}
+            </span>
           </div>
         </button>
       </div>
 
       {/* Settings at bottom */}
-      <div className="px-3 py-3 border-t border-neutral-100">
+      <div
+        className={clsx(
+          'px-3 py-3 border-t',
+          isSuperAdmin ? 'border-slate-800/80' : 'border-neutral-100'
+        )}
+      >
         <NavLink
           to="/settings"
           onClick={onCloseMobile}
           className={({ isActive }) =>
             clsx(
               'sidebar-link flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all',
-              isActive
+              isSuperAdmin
+                ? isActive
+                  ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-600/30'
+                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
+                : isActive
                 ? 'bg-primary-600 text-white shadow-sm'
                 : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900'
             )
@@ -196,7 +259,10 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
       {/* Desktop sidebar */}
       <aside
         className={clsx(
-          'hidden lg:flex flex-col bg-white border-r border-neutral-200 transition-sidebar overflow-hidden flex-shrink-0',
+          'hidden lg:flex flex-col transition-sidebar overflow-hidden flex-shrink-0',
+          isSuperAdmin
+            ? 'bg-[#080E1C] border-r border-slate-800/80 text-slate-100 shadow-xl'
+            : 'bg-white border-r border-neutral-200 text-neutral-900',
           open ? 'w-60' : 'w-0'
         )}
       >
@@ -206,13 +272,19 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
       {/* Mobile sidebar */}
       <aside
         className={clsx(
-          'fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-neutral-200 flex flex-col lg:hidden transition-transform duration-200',
+          'fixed inset-y-0 left-0 z-40 w-64 flex flex-col lg:hidden transition-transform duration-200',
+          isSuperAdmin
+            ? 'bg-[#080E1C] border-r border-slate-800 text-slate-100'
+            : 'bg-white border-r border-neutral-200 text-neutral-900',
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         )}
       >
         <button
           onClick={onCloseMobile}
-          className="absolute top-4 right-4 p-1 rounded-lg text-neutral-500 hover:bg-neutral-100"
+          className={clsx(
+            'absolute top-4 right-4 p-1 rounded-lg',
+            isSuperAdmin ? 'text-slate-400 hover:bg-slate-800' : 'text-neutral-500 hover:bg-neutral-100'
+          )}
         >
           <X size={18} />
         </button>
