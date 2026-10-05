@@ -51,7 +51,7 @@ function getDeterministicId(str: string): string {
   return `user_${hex.substring(0, 16)}`
 }
 
-export const SESSION_MAX_DURATION_MS = 16 * 60 * 60 * 1000 // 16 hours in ms
+export const SESSION_MAX_DURATION_MS = 15 * 60 * 1000 // 15 minutes in ms
 
 export function recordSessionLoginTime(): void {
   try {
@@ -99,12 +99,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user, profile])
 
   const fetchProfile = async (userId: string, email?: string | null, displayName?: string | null): Promise<Profile | null> => {
-    // 0. Check bans first
+    // 0. Check bans and deleted registry first
     const bans = await getAuthBansFromCloud()
-    const isBanned = isUserMatchedInBans({ id: userId, email }, bans)
+    const isBanned = isUserMatchedInBans({ id: userId, email, fullName: displayName }, bans)
     if (isBanned.banned) {
       return null
     }
+
+    try {
+      const delSnap = await getDoc(doc(db, 'system_metadata', 'deleted_registry'))
+      if (delSnap.exists()) {
+        const dData = delSnap.data() as any
+        const dIds: string[] = dData.ids || []
+        const dEmails: string[] = dData.emails || []
+        if (dIds.includes(userId) || (email && dEmails.includes(email.trim().toLowerCase()))) {
+          return null
+        }
+      }
+    } catch (e) {}
 
     // 1. Try Firestore profile by doc ID
     try {
@@ -128,11 +140,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const cleanEm = email.trim().toLowerCase()
         const qSnap = await getDocs(query(collection(db, 'profiles'), where('email', '==', cleanEm)))
         if (!qSnap.empty) {
+          for (const docSnap of qSnap.docs) {
+            const data = { id: docSnap.id, ...docSnap.data() } as Profile
+            if (data.is_active === false || data.deleted_at || (data as any).is_deleted) {
+              return null
+            }
+          }
           const docSnap = qSnap.docs[0]
           const data = { id: docSnap.id, ...docSnap.data() } as Profile
-          if (data.is_active === false || data.deleted_at || (data as any).is_deleted) {
-            return null
-          }
           setProfile(data)
           localStorage.setItem('crm_local_profile', JSON.stringify(data))
           return data
@@ -210,8 +225,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // 1. Direct profile doc listener
     const unsubscribeProfile = onSnapshot(doc(db, 'profiles', userId), (docSnap) => {
-      // If doc does not exist, user was deleted from Firestore by Super Admin!
-      if (!docSnap.exists()) {
+      // If doc does not exist or has is_deleted / deleted_at, user was deleted from Firestore by Super Admin!
+      if (!docSnap.exists() || (docSnap.data() as any)?.is_deleted || (docSnap.data() as any)?.deleted_at) {
         if (user?.email?.toLowerCase() !== 'umidjonsodiqov550@gmail.com') {
           toast.error("Sizning hisobingiz administrator tomonidan tizimdan o'chirildi. Tizimdan chiqarildingiz.")
           signOut()
@@ -220,7 +235,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       const data = docSnap.data() as Profile
-      if (data.is_active === false || data.deleted_at || (data as any).is_deleted) {
+      if (data.is_active === false) {
         toast.error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimdan chiqarildingiz.")
         signOut()
       } else {
@@ -239,24 +254,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     )
 
+    // 3. Realtime deleted_registry listener
+    const unsubscribeDeletedRegistry = onSnapshot(doc(db, 'system_metadata', 'deleted_registry'), (snap) => {
+      if (!snap.exists()) return
+      const d = snap.data() as any
+      const u = userRef.current
+      if (!u) return
+      if (u.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com') return
+
+      const uId = u.id
+      const uEmail = u.email?.toLowerCase().trim()
+      const uPrefix = uEmail ? uEmail.split('@')[0] : ''
+      const uPhone = (u.phone || '').replace(/\D/g, '')
+
+      const ids: string[] = d.ids || []
+      const emails: string[] = d.emails || []
+      const usernames: string[] = d.usernames || []
+      const phones: string[] = d.phones || []
+
+      if (
+        (uId && ids.includes(uId)) ||
+        (uEmail && emails.includes(uEmail)) ||
+        (uPrefix && (usernames.includes(uPrefix) || emails.includes(uPrefix))) ||
+        (uPhone && uPhone.length >= 7 && phones.some(p => p.endsWith(uPhone) || uPhone.endsWith(p)))
+      ) {
+        toast.error("Sizning hisobingiz administrator tomonidan tizimdan o'chirildi. Tizimdan chiqarildingiz.")
+        signOut()
+      }
+    }, () => {})
+
     return () => {
       unsubscribeProfile()
       unsubscribeBans()
+      unsubscribeDeletedRegistry()
     }
   }, [user?.uid, user?.id, user?.email])
 
-  // Periodic 16-hour session check (every 15 seconds + on window focus/visibility)
+  // Periodic 15-minute session check (every 10 seconds + on window focus/visibility)
   useEffect(() => {
     if (!user) return
 
     const verifySession = () => {
       if (isSessionExpired()) {
-        toast.error("Login vaqti (16 soat) tugadi. Iltimos, xavfsizlik uchun tizimga qaytadan kiring.")
+        toast.error("Login vaqti (15 daqiqa) tugadi. Iltimos, xavfsizlik uchun tizimga qaytadan kiring.")
         signOut()
       }
     }
 
-    const checkSessionInterval = setInterval(verifySession, 15_000)
+    const checkSessionInterval = setInterval(verifySession, 10_000)
     window.addEventListener('focus', verifySession)
     document.addEventListener('visibilitychange', verifySession)
 
@@ -268,7 +313,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user])
 
   useEffect(() => {
-    // Check 16-hour session expiration first
+    // Check 15-minute session expiration first
     if (isSessionExpired()) {
       localStorage.removeItem('crm_local_session')
       localStorage.removeItem('crm_local_profile')
@@ -346,7 +391,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         if (isSessionExpired()) {
-          toast.error("Login vaqti (16 soat) tugadi. Iltimos, xavfsizlik uchun tizimga qaytadan kiring.")
+          toast.error("Login vaqti (15 daqiqa) tugadi. Iltimos, xavfsizlik uchun tizimga qaytadan kiring.")
           await fbSignOut(auth)
           clearSessionLoginTime()
           localStorage.removeItem('crm_local_session')
@@ -448,15 +493,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return false
     }
 
-    // 0. Strict check against cloud auth_bans first
+    // 0. Strict check against cloud auth_bans & deleted registry first
     const bans = await getAuthBansFromCloud()
-    const banCheck = isUserMatchedInBans({ loginOrEmail: cleanInput }, bans)
+    const banCheck = isUserMatchedInBans({
+      loginOrEmail: cleanInput,
+      email: cleanInput.includes('@') ? cleanInput : undefined,
+      phone: inputDigits.length >= 7 ? inputDigits : undefined,
+    }, bans)
     if (banCheck.banned) {
       const msg = banCheck.record?.action === 'deleted'
         ? "Sizning hisobingiz administrator tomonidan tizimdan o'chirilgan. Tizimga kirish taqiqlangan."
         : "Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan."
       return { error: new Error(msg) }
     }
+
+    try {
+      const delSnap = await getDoc(doc(db, 'system_metadata', 'deleted_registry'))
+      if (delSnap.exists()) {
+        const dData = delSnap.data() as any
+        const dIds: string[] = dData.ids || []
+        const dEmails: string[] = dData.emails || []
+        const dUsernames: string[] = dData.usernames || []
+        const dPhones: string[] = dData.phones || []
+        const loginPref = cleanInput.includes('@') ? cleanInput.split('@')[0] : cleanInput
+
+        if (
+          dIds.includes(cleanInput) ||
+          dEmails.includes(cleanInput) ||
+          dUsernames.includes(loginPref) ||
+          dEmails.includes(`${loginPref}@crm.uz`) ||
+          dEmails.includes(`${loginPref}@crm.local`) ||
+          (inputDigits.length >= 7 && dPhones.some((p: string) => p.endsWith(inputDigits) || inputDigits.endsWith(p)))
+        ) {
+          return { error: new Error("Sizning hisobingiz administrator tomonidan tizimdan o'chirilgan. Tizimga kirish taqiqlangan.") }
+        }
+      }
+    } catch (e) {}
 
     // 1. Try Firebase Auth first (for accounts registered with Firebase Auth)
     if (cleanInput.includes('@')) {
@@ -471,7 +543,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setProfile(null)
           localStorage.removeItem('crm_local_session')
           localStorage.removeItem('crm_local_profile')
-          return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan yoki tizimdan o'chirilgan. Tizimga kirish taqiqlangan.") }
+          clearSessionLoginTime()
+          return { error: new Error("Sizning hisobingiz administrator tomonidan tizimdan o'chirilgan yoki bloklangan. Tizimga kirish taqiqlangan.") }
         }
 
         recordSessionLoginTime()
@@ -495,27 +568,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // 2. Check Firestore profiles collection (authoritative source of truth)
     try {
       const snap = await getDocs(collection(db, 'profiles'))
-      let foundProfile: (Profile & { password?: string; raw_password?: string; deleted_at?: string; is_deleted?: boolean }) | null = null
+      const matchingProfiles: any[] = []
 
       snap.forEach((d) => {
         const data = { id: d.id, ...d.data() } as any
         if (matchesUserRecord(data)) {
-          foundProfile = data
+          matchingProfiles.push(data)
         }
       })
 
-      if (foundProfile) {
-        const fp = foundProfile as any
-        
-        // Check if marked inactive or deleted in profile doc
-        if (fp.is_active === false || fp.deleted_at || fp.is_deleted) {
-          return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan yoki tizimdan o'chirilgan. Tizimga kirish taqiqlangan.") }
+      if (matchingProfiles.length > 0) {
+        // If ANY matching record is marked deleted or deactivated, immediately block login
+        const deletedMatch = matchingProfiles.find((p) => p.is_deleted === true || p.deleted_at || p.is_active === false)
+        if (deletedMatch) {
+          return { error: new Error("Sizning hisobingiz administrator tomonidan tizimdan o'chirilgan yoki bloklangan. Tizimga kirish taqiqlangan.") }
         }
 
         // Cross-check with bans collection
-        const profBanCheck = isUserMatchedInBans({ id: fp.id, email: fp.email, fullName: fp.full_name, phone: fp.phone }, bans)
-        if (profBanCheck.banned) {
-          return { error: new Error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan.") }
+        for (const mp of matchingProfiles) {
+          const profBanCheck = isUserMatchedInBans({ id: mp.id, email: mp.email, fullName: mp.full_name, phone: mp.phone }, bans)
+          if (profBanCheck.banned) {
+            const msg = profBanCheck.record?.action === 'deleted'
+              ? "Sizning hisobingiz administrator tomonidan tizimdan o'chirilgan. Tizimga kirish taqiqlangan."
+              : "Sizning hisobingiz administrator tomonidan bloklangan. Tizimga kirish taqiqlangan."
+            return { error: new Error(msg) }
+          }
+        }
+
+        const fp = matchingProfiles.find((p) => p.is_active !== false && !p.is_deleted && !p.deleted_at)
+        if (!fp) {
+          return { error: new Error("Sizning hisobingiz administrator tomonidan tizimdan o'chirilgan yoki bloklangan. Tizimga kirish taqiqlangan.") }
         }
 
         if (!checkPassword(fp, cleanPassword)) {
@@ -601,14 +683,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const result = await signInWithPopup(auth, provider)
       const u = result.user
       const prof = await fetchProfile(u.uid, u.email, u.displayName)
-      if (prof && prof.is_active === false) {
+      if (!prof || prof.is_active === false || prof.deleted_at || (prof as any).is_deleted) {
         await fbSignOut(auth)
         setUser(null)
         setProfile(null)
         localStorage.removeItem('crm_local_session')
         localStorage.removeItem('crm_local_profile')
         clearSessionLoginTime()
-        return { error: new Error("Sizning hisobingiz bloklangan. Tizimga kirish taqiqlangan.") }
+        return { error: new Error("Sizning hisobingiz administrator tomonidan o'chirilgan yoki bloklangan. Tizimga kirish taqiqlangan.") }
       }
       recordSessionLoginTime()
       setUser(u)

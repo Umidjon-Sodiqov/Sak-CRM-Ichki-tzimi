@@ -1,4 +1,4 @@
-import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore'
+import { doc, getDoc, setDoc, updateDoc, onSnapshot, collection, getDocs, deleteDoc } from 'firebase/firestore'
 import { db } from './firebase'
 import type { Profile, Client, FlightTicket } from '../types'
 
@@ -80,54 +80,98 @@ export function isUserMatchedInBans(
     email?: string | null
     loginOrEmail?: string | null
     fullName?: string | null
+    full_name?: string | null
     phone?: string | null
+    username?: string | null
   },
   bans: AuthBansData
 ): { banned: boolean; record?: BanRecord } {
+  if (!bans) return { banned: false }
+  const blockedIds = bans.blocked_ids || {}
+  const blockedEmails = bans.blocked_emails || {}
+  const blockedUsernames = bans.blocked_usernames || {}
+  const blockedPhones = bans.blocked_phones || {}
+  const blockedNames = bans.blocked_names || {}
+
   const targetId = target.id?.trim()
-  const rawEmail = (target.email || target.loginOrEmail || '').trim().toLowerCase()
-  const rawLogin = (target.loginOrEmail || '').trim().toLowerCase()
-  const rawName = normalizeStr(target.fullName)
-  const phoneDigits = cleanDigits(target.phone)
+  const rawEmail = (target.email || (target.loginOrEmail?.includes('@') ? target.loginOrEmail : '')).trim().toLowerCase()
+  const rawLogin = (target.loginOrEmail || target.username || '').trim().toLowerCase()
+  const rawName = normalizeStr(target.fullName || target.full_name || (!target.loginOrEmail?.includes('@') ? target.loginOrEmail : ''))
+  const phoneDigits = cleanDigits(target.phone || (!target.loginOrEmail?.includes('@') ? target.loginOrEmail : ''))
 
   // 1. Check ID
-  if (targetId && bans.blocked_ids[targetId]) {
-    return { banned: true, record: bans.blocked_ids[targetId] }
+  if (targetId) {
+    if (blockedIds[targetId]) return { banned: true, record: blockedIds[targetId] }
+    for (const [bId, rec] of Object.entries(blockedIds)) {
+      if (bId.toLowerCase() === targetId.toLowerCase()) return { banned: true, record: rec }
+    }
   }
 
-  // 2. Check Email directly
-  if (rawEmail && bans.blocked_emails[rawEmail]) {
-    return { banned: true, record: bans.blocked_emails[rawEmail] }
+  // 2. Check direct email match
+  if (rawEmail) {
+    if (blockedEmails[rawEmail]) {
+      return { banned: true, record: blockedEmails[rawEmail] }
+    }
+    const emailPrefix = rawEmail.includes('@') ? rawEmail.split('@')[0] : rawEmail
+    if (blockedUsernames[emailPrefix]) {
+      return { banned: true, record: blockedUsernames[emailPrefix] }
+    }
+    if (blockedEmails[`${emailPrefix}@crm.uz`]) {
+      return { banned: true, record: blockedEmails[`${emailPrefix}@crm.uz`] }
+    }
+    if (blockedEmails[`${emailPrefix}@crm.local`]) {
+      return { banned: true, record: blockedEmails[`${emailPrefix}@crm.local`] }
+    }
+    for (const [bannedEmail, rec] of Object.entries(blockedEmails)) {
+      if (bannedEmail.toLowerCase() === rawEmail || bannedEmail.split('@')[0] === emailPrefix) {
+        return { banned: true, record: rec }
+      }
+    }
   }
 
-  // Check username prefix as email (e.g. target typed "maftuna" and banned email is "maftuna@crm.uz" or "maftuna@crm.local")
+  // 3. Check login username match
   if (rawLogin) {
     const loginPrefix = rawLogin.includes('@') ? rawLogin.split('@')[0] : rawLogin
-    if (bans.blocked_usernames[loginPrefix]) {
-      return { banned: true, record: bans.blocked_usernames[loginPrefix] }
+    if (blockedUsernames[loginPrefix]) {
+      return { banned: true, record: blockedUsernames[loginPrefix] }
     }
-
-    for (const [bannedEmail, rec] of Object.entries(bans.blocked_emails)) {
+    if (blockedEmails[rawLogin]) {
+      return { banned: true, record: blockedEmails[rawLogin] }
+    }
+    if (blockedEmails[`${loginPrefix}@crm.uz`]) {
+      return { banned: true, record: blockedEmails[`${loginPrefix}@crm.uz`] }
+    }
+    if (blockedEmails[`${loginPrefix}@crm.local`]) {
+      return { banned: true, record: blockedEmails[`${loginPrefix}@crm.local`] }
+    }
+    for (const [bannedEmail, rec] of Object.entries(blockedEmails)) {
       if (bannedEmail.split('@')[0] === loginPrefix || bannedEmail === `${rawLogin}@crm.uz` || bannedEmail === `${rawLogin}@crm.local`) {
         return { banned: true, record: rec }
       }
     }
-  }
-
-  // 3. Check Phone
-  if (phoneDigits.length >= 7) {
-    for (const [bannedPhone, rec] of Object.entries(bans.blocked_phones)) {
-      const cleanBanned = cleanDigits(bannedPhone)
-      if (cleanBanned && (cleanBanned.endsWith(phoneDigits) || phoneDigits.endsWith(cleanBanned))) {
+    for (const [bId, rec] of Object.entries(blockedIds)) {
+      if (bId.toLowerCase() === rawLogin) {
         return { banned: true, record: rec }
       }
     }
   }
 
-  // 4. Check Normalized Full Name
+  // 4. Check Phone
+  if (phoneDigits.length >= 7) {
+    if (blockedPhones[phoneDigits]) return { banned: true, record: blockedPhones[phoneDigits] }
+    for (const [bannedPhone, rec] of Object.entries(blockedPhones)) {
+      const cleanBanned = cleanDigits(bannedPhone)
+      if (cleanBanned && (cleanBanned === phoneDigits || cleanBanned.endsWith(phoneDigits) || phoneDigits.endsWith(cleanBanned))) {
+        return { banned: true, record: rec }
+      }
+    }
+  }
+
+  // 5. Check Normalized Full Name
   if (rawName && rawName.length >= 3) {
-    for (const [bannedNormName, rec] of Object.entries(bans.blocked_names)) {
-      if (bannedNormName === rawName || bannedNormName.includes(rawName) || rawName.includes(bannedNormName)) {
+    if (blockedNames[rawName]) return { banned: true, record: blockedNames[rawName] }
+    for (const [bannedNormName, rec] of Object.entries(blockedNames)) {
+      if (bannedNormName === rawName || (bannedNormName.length >= 4 && (bannedNormName.includes(rawName) || rawName.includes(bannedNormName)))) {
         return { banned: true, record: rec }
       }
     }
@@ -137,7 +181,7 @@ export function isUserMatchedInBans(
 }
 
 /**
- * Super Admin bans or deletes a user in the cloud
+ * Super Admin bans or permanently deletes a user in the cloud
  */
 export async function banUserInCloud(params: {
   id: string
@@ -148,119 +192,195 @@ export async function banUserInCloud(params: {
   reason?: string
 }): Promise<void> {
   const timestamp = new Date().toISOString()
+  const targetEmail = params.email?.trim().toLowerCase()
+  const targetPhone = cleanDigits(params.phone)
+  const targetNormName = normalizeStr(params.fullName)
+  const targetPrefix = targetEmail ? targetEmail.split('@')[0] : ''
+
   const rec: BanRecord = {
     id: params.id,
-    email: params.email?.trim().toLowerCase() || undefined,
+    email: targetEmail || undefined,
     fullName: params.fullName?.trim() || undefined,
     phone: params.phone?.trim() || undefined,
     action: params.action,
-    reason: params.reason || (params.action === 'deleted' ? "Tizimdan o'chirilgan" : 'Administrator tomonidan bloklangan'),
+    reason: params.reason || (params.action === 'deleted' ? "Tizimdan butunlay o'chirilgan" : 'Administrator tomonidan bloklangan'),
     timestamp,
   }
 
-  // 1. Update cloud auth_bans in Firestore
+  // 1. Update cloud auth_bans in Firestore with all alias keys
   try {
     const currentBans = await getAuthBansFromCloud()
     const newBans: AuthBansData = {
-      blocked_ids: { ...currentBans.blocked_ids, [params.id]: rec },
-      blocked_emails: { ...currentBans.blocked_emails },
-      blocked_usernames: { ...currentBans.blocked_usernames },
-      blocked_phones: { ...currentBans.blocked_phones },
-      blocked_names: { ...currentBans.blocked_names },
+      blocked_ids: { ...(currentBans.blocked_ids || {}), [params.id]: rec },
+      blocked_emails: { ...(currentBans.blocked_emails || {}) },
+      blocked_usernames: { ...(currentBans.blocked_usernames || {}) },
+      blocked_phones: { ...(currentBans.blocked_phones || {}) },
+      blocked_names: { ...(currentBans.blocked_names || {}) },
       updated_at: timestamp,
     }
 
-    if (rec.email) {
-      newBans.blocked_emails[rec.email] = rec
-      const prefix = rec.email.split('@')[0]
-      if (prefix) newBans.blocked_usernames[prefix] = rec
+    if (targetEmail) {
+      newBans.blocked_emails[targetEmail] = rec
+      newBans.blocked_emails[`${targetPrefix}@crm.uz`] = rec
+      newBans.blocked_emails[`${targetPrefix}@crm.local`] = rec
+      if (targetPrefix) newBans.blocked_usernames[targetPrefix] = rec
     }
 
-    if (rec.fullName) {
-      const norm = normalizeStr(rec.fullName)
-      if (norm) newBans.blocked_names = { ...currentBans.blocked_names, [norm]: rec }
+    if (targetNormName && targetNormName.length >= 2) {
+      newBans.blocked_names[targetNormName] = rec
     }
 
-    const cleanPhone = cleanDigits(rec.phone)
-    if (cleanPhone) {
-      newBans.blocked_phones[cleanPhone] = rec
+    if (targetPhone) {
+      newBans.blocked_phones[targetPhone] = rec
     }
 
+    // 2. Scan ALL documents in Firestore `profiles` collection to find ALL duplicate or related profiles
+    const allProfilesSnap = await getDocs(collection(db, 'profiles'))
+    const matchingDocs: string[] = []
+
+    allProfilesSnap.forEach((d) => {
+      const data = d.data() as any
+      const dEmail = (data.email || '').toLowerCase().trim()
+      const dPrefix = dEmail ? dEmail.split('@')[0] : ''
+      const dPhone = cleanDigits(data.phone)
+      const dNormName = normalizeStr(data.full_name || data.fullName)
+
+      const isMatch =
+        d.id === params.id ||
+        (targetEmail && (dEmail === targetEmail || dEmail === `${targetPrefix}@crm.uz` || dEmail === `${targetPrefix}@crm.local` || dPrefix === targetPrefix)) ||
+        (targetPhone && dPhone && (dPhone === targetPhone || dPhone.endsWith(targetPhone) || targetPhone.endsWith(dPhone))) ||
+        (targetNormName && dNormName && (dNormName === targetNormName))
+
+      if (isMatch) {
+        matchingDocs.push(d.id)
+        newBans.blocked_ids[d.id] = rec
+        if (dEmail) {
+          newBans.blocked_emails[dEmail] = rec
+          if (dPrefix) newBans.blocked_usernames[dPrefix] = rec
+        }
+        if (dPhone) newBans.blocked_phones[dPhone] = rec
+        if (dNormName) newBans.blocked_names[dNormName] = rec
+      }
+    })
+
+    // Write persistent bans to Firestore
     await setDoc(doc(db, 'system_metadata', 'auth_bans'), newBans, { merge: true })
     localStorage.setItem('crm_cloud_auth_bans', JSON.stringify(newBans))
-  } catch (err) {
-    console.warn('Error updating system_metadata/auth_bans:', err)
-  }
 
-  // 2. Update/mark the profile in Firestore
-  try {
+    // 3. For ALL matching profiles in Firestore:
     if (params.action === 'deleted') {
-      // Mark as deleted and inactive in Firestore
-      await updateDoc(doc(db, 'profiles', params.id), {
-        is_active: false,
-        is_deleted: true,
-        deleted_at: timestamp,
-        updated_at: timestamp,
-      }).catch(async () => {
-        // If update failed (e.g. document deleted), set explicit tombstone
-        await setDoc(doc(db, 'profiles', params.id), {
-          id: params.id,
-          full_name: params.fullName || 'O\'chirilgan xodim',
-          email: params.email || null,
-          is_active: false,
-          is_deleted: true,
-          deleted_at: timestamp,
-          role: 'manager',
-          updated_at: timestamp,
-        }, { merge: true })
-      })
+      for (const docId of matchingDocs) {
+        // Leave permanent tombstone doc in profiles so no stale cache can revive it
+        try {
+          await setDoc(doc(db, 'profiles', docId), {
+            id: docId,
+            full_name: params.fullName || 'O\'chirilgan xodim',
+            email: targetEmail || null,
+            phone: targetPhone || null,
+            is_active: false,
+            is_deleted: true,
+            deleted_at: timestamp,
+            role: 'manager',
+            updated_at: timestamp,
+          })
+        } catch (e) {}
+      }
 
-      // Also clean password registry in Firestore
+      // Also maintain persistent cloud-wide deleted_registry
+      try {
+        const delDocRef = doc(db, 'system_metadata', 'deleted_registry')
+        const delSnap = await getDoc(delDocRef)
+        const delData = delSnap.exists() ? (delSnap.data() as any) : { ids: [], emails: [], usernames: [], phones: [] }
+        const ids = new Set<string>(delData.ids || [])
+        const emails = new Set<string>(delData.emails || [])
+        const usernames = new Set<string>(delData.usernames || [])
+        const phones = new Set<string>(delData.phones || [])
+
+        matchingDocs.forEach((dId) => ids.add(dId))
+        ids.add(params.id)
+        if (targetEmail) {
+          emails.add(targetEmail)
+          emails.add(`${targetPrefix}@crm.uz`)
+          emails.add(`${targetPrefix}@crm.local`)
+          if (targetPrefix) usernames.add(targetPrefix)
+        }
+        if (targetPhone) phones.add(targetPhone)
+
+        await setDoc(delDocRef, {
+          ids: Array.from(ids),
+          emails: Array.from(emails),
+          usernames: Array.from(usernames),
+          phones: Array.from(phones),
+          updated_at: timestamp,
+        })
+      } catch (e) {}
+
+      // Purge from passwords_registry
       try {
         const regSnap = await getDoc(doc(db, 'system_metadata', 'passwords_registry'))
         if (regSnap.exists()) {
           const regData = regSnap.data() as Record<string, any>
+          matchingDocs.forEach((id) => delete regData[id])
           delete regData[params.id]
-          if (params.email) delete regData[params.email.toLowerCase()]
-          if (params.fullName) {
-            delete regData[params.fullName.toLowerCase()]
-            delete regData[params.fullName.toLowerCase().replace(/\s+/g, '_')]
+          if (targetEmail) {
+            delete regData[targetEmail]
+            delete regData[`${targetPrefix}@crm.uz`]
+            delete regData[`${targetPrefix}@crm.local`]
+            if (targetPrefix) delete regData[targetPrefix]
+          }
+          if (targetNormName) {
+            delete regData[targetNormName]
+            delete regData[params.fullName?.toLowerCase() || '']
           }
           await setDoc(doc(db, 'system_metadata', 'passwords_registry'), regData)
         }
       } catch (e) {}
     } else {
-      // Blocked
-      await updateDoc(doc(db, 'profiles', params.id), {
-        is_active: false,
-        blocked_at: timestamp,
-        updated_at: timestamp,
-      }).catch(async () => {
-        await setDoc(doc(db, 'profiles', params.id), {
-          id: params.id,
-          is_active: false,
-          blocked_at: timestamp,
-          updated_at: timestamp,
-        }, { merge: true })
-      })
+      // Blocked - set is_active: false on ALL matching docs
+      for (const docId of matchingDocs) {
+        try {
+          await updateDoc(doc(db, 'profiles', docId), {
+            is_active: false,
+            blocked_at: timestamp,
+            updated_at: timestamp,
+          })
+        } catch (e) {}
+      }
     }
   } catch (err) {
-    console.warn('Error updating profile status in Firestore:', err)
+    console.warn('Error in banUserInCloud:', err)
   }
 
-  // 3. Purge from local storage on this browser
+  // 4. Purge from local storage on this browser
   try {
     const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-    const updatedUsers = localUsers.filter((u: any) => u.id !== params.id && (!params.email || u.email?.toLowerCase() !== params.email.toLowerCase()))
+    const updatedUsers = localUsers.filter((u: any) => {
+      const uEmail = (u.email || '').toLowerCase().trim()
+      const uPrefix = uEmail.split('@')[0]
+      if (u.id === params.id) return false
+      if (targetEmail && (uEmail === targetEmail || uPrefix === targetPrefix)) return false
+      return true
+    })
     localStorage.setItem('crm_local_users', JSON.stringify(updatedUsers))
 
     const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-    const updatedStaff = localStaff.filter((s: any) => s.id !== params.id && (!params.email || s.email?.toLowerCase() !== params.email.toLowerCase()))
+    const updatedStaff = localStaff.filter((s: any) => {
+      const sEmail = (s.email || '').toLowerCase().trim()
+      const sPrefix = sEmail.split('@')[0]
+      if (s.id === params.id) return false
+      if (targetEmail && (sEmail === targetEmail || sPrefix === targetPrefix)) return false
+      return true
+    })
     localStorage.setItem('crm_local_staff', JSON.stringify(updatedStaff))
 
     const reg = JSON.parse(localStorage.getItem('crm_passwords_registry') || '{}')
     delete reg[params.id]
-    if (params.email) delete reg[params.email.toLowerCase()]
+    if (targetEmail) {
+      delete reg[targetEmail]
+      delete reg[`${targetPrefix}@crm.uz`]
+      delete reg[`${targetPrefix}@crm.local`]
+      if (targetPrefix) delete reg[targetPrefix]
+    }
     localStorage.setItem('crm_passwords_registry', JSON.stringify(reg))
 
     // Track in deleted IDs
@@ -281,6 +401,16 @@ export async function unbanUserInCloud(params: {
   fullName?: string | null
   phone?: string | null
 }): Promise<void> {
+  // CRITICAL GUARD: Never unban or reactivate a permanently deleted user!
+  try {
+    const bans = await getAuthBansFromCloud()
+    const targetRec = bans.blocked_ids[params.id] || (params.email ? bans.blocked_emails[params.email.toLowerCase()] : undefined)
+    if (targetRec && targetRec.action === 'deleted') {
+      console.warn('Cannot unban permanently deleted user:', params.id)
+      return
+    }
+  } catch (e) {}
+
   const timestamp = new Date().toISOString()
 
   // 1. Remove from auth_bans in Firestore

@@ -412,16 +412,17 @@ export async function persistManagerCommission(
       updated_at: nowIso,
     }
 
-    // Update in Firestore
+    // Update in Firestore only if profile exists and is active (NEVER resurrect deleted manager)
     try {
-      await updateDoc(doc(db, 'profiles', managerId), updates)
-    } catch (e) {
-      // If doc does not exist, use setDoc with merge
-      try {
-        await setDoc(doc(db, 'profiles', managerId), updates, { merge: true })
-      } catch (err) {
-        console.warn('Persist commission in Firestore fallback:', err)
+      const profSnap = await getDoc(doc(db, 'profiles', managerId))
+      if (profSnap.exists()) {
+        const pData = profSnap.data()
+        if (pData.is_active !== false && !pData.is_deleted && !pData.deleted_at) {
+          await updateDoc(doc(db, 'profiles', managerId), updates)
+        }
       }
+    } catch (e) {
+      console.warn('Persist commission in Firestore note:', e)
     }
 
     // Save individual commission log entry in manager_commissions

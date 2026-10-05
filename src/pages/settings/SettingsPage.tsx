@@ -19,7 +19,7 @@ import { soundNotifier, SoundPreset } from '../../lib/sound'
 import { useClearAllClients, useClients } from '../../hooks/useClients'
 import { computeManagerCommissions, formatUzDateTime } from '../../lib/commission'
 import { getRegisteredPassword, saveRegisteredPassword } from '../../hooks/useProfiles'
-import { banUserInCloud, unbanUserInCloud, canUserManageSystemData } from '../../lib/authAccessControl'
+import { banUserInCloud, unbanUserInCloud, canUserManageSystemData, getAuthBansFromCloud, isUserMatchedInBans } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
 import Badge from '../../components/ui/Badge'
@@ -71,10 +71,12 @@ export default function SettingsPage() {
     queryKey: ['settings-staff-list'],
     queryFn: async () => {
       try {
+        const bans = await getAuthBansFromCloud()
         const snap = await getDocs(collection(db, 'profiles'))
-        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Profile))
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() } as Profile))
+          .filter((p) => !p.deleted_at && !(p as any).is_deleted && !(isUserMatchedInBans({ id: p.id, email: p.email, fullName: p.full_name, phone: p.phone }, bans).banned && isUserMatchedInBans({ id: p.id, email: p.email, fullName: p.full_name, phone: p.phone }, bans).record?.action === 'deleted'))
         const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-        const local = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
         
         const merged = list.map((p) => {
           const matchedUser = localUsers.find((u: any) => u.id === p.id || (p.email && u.email?.toLowerCase() === p.email.toLowerCase()))
@@ -89,36 +91,27 @@ export default function SettingsPage() {
           }
         })
 
-        local.forEach((ls: any) => {
-          if (!merged.some((m) => m.id === ls.id)) {
-            const matchedUser = localUsers.find((u: any) => u.id === ls.id || (ls.email && u.email?.toLowerCase() === ls.email.toLowerCase()))
-            const regPass = getRegisteredPassword(ls.id, ls.email, undefined, ls.full_name)
-            const resolvedPass = ls.password || ls.raw_password || regPass || matchedUser?.password || '123456'
-            merged.push({
-              ...ls,
-              email: ls.email || matchedUser?.email || null,
-              password: resolvedPass,
-              raw_password: resolvedPass,
-              is_active: ls.is_active !== false,
-            })
-          }
-        })
         return merged
       } catch (e) {
         const local = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
         const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-        return local.map((ls: any) => {
-          const matchedUser = localUsers.find((u: any) => u.id === ls.id)
-          return {
-            ...ls,
-            email: ls.email || matchedUser?.email || null,
-            password: ls.password || matchedUser?.password || null,
-            raw_password: ls.raw_password || ls.password || matchedUser?.password || null,
-            is_active: ls.is_active !== false,
-          }
-        }) as Profile[]
+        const bans = await getAuthBansFromCloud()
+        return local
+          .filter((ls: any) => !ls.deleted_at && !ls.is_deleted && !isUserMatchedInBans(ls, bans).banned)
+          .map((ls: any) => {
+            const matchedUser = localUsers.find((u: any) => u.id === ls.id)
+            return {
+              ...ls,
+              email: ls.email || matchedUser?.email || null,
+              password: ls.password || matchedUser?.password || null,
+              raw_password: ls.raw_password || ls.password || matchedUser?.password || null,
+              is_active: ls.is_active !== false,
+            }
+          }) as Profile[]
       }
     },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
 
   // Staff modal states
@@ -463,14 +456,12 @@ export default function SettingsPage() {
         action: 'deleted',
       })
 
-      await deleteDoc(doc(db, 'profiles', deleteStaffTarget.id)).catch(() => {})
-
       const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      const filteredStaff = localStaff.filter((s: any) => s.id !== deleteStaffTarget.id)
+      const filteredStaff = localStaff.filter((s: any) => s.id !== deleteStaffTarget.id && (!deleteStaffTarget.email || s.email?.toLowerCase() !== deleteStaffTarget.email.toLowerCase()))
       localStorage.setItem('crm_local_staff', JSON.stringify(filteredStaff))
 
       const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      const filteredUsers = localUsers.filter((u: any) => u.id !== deleteStaffTarget.id)
+      const filteredUsers = localUsers.filter((u: any) => u.id !== deleteStaffTarget.id && (!deleteStaffTarget.email || u.email?.toLowerCase() !== deleteStaffTarget.email.toLowerCase()))
       localStorage.setItem('crm_local_users', JSON.stringify(filteredUsers))
 
       const delIds = JSON.parse(localStorage.getItem('crm_deleted_user_ids') || '[]')

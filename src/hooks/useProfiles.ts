@@ -125,11 +125,13 @@ export function useProfiles() {
           .filter((p) => {
             if (deletedIds.includes(p.id)) return false
             if (p.deleted_at || (p as any).is_deleted) return false
-            if (bans.blocked_ids[p.id]?.action === 'deleted') return false
+            const isBanned = isUserMatchedInBans({ id: p.id, email: p.email, fullName: p.full_name, phone: p.phone }, bans)
+            if (isBanned.banned && isBanned.record?.action === 'deleted') return false
             return true
           })
           .map((p) => {
-            if (bans.blocked_ids[p.id]?.action === 'blocked') {
+            const isBanned = isUserMatchedInBans({ id: p.id, email: p.email, fullName: p.full_name, phone: p.phone }, bans)
+            if (isBanned.banned && isBanned.record?.action === 'blocked') {
               return { ...p, is_active: false }
             }
             return p
@@ -137,8 +139,6 @@ export function useProfiles() {
 
         const localUsers = (JSON.parse(localStorage.getItem('crm_local_users') || '[]') as any[])
           .filter((u) => !deletedIds.includes(u.id) && !isUserMatchedInBans(u, bans).banned)
-        const localStaff = (JSON.parse(localStorage.getItem('crm_local_staff') || '[]') as any[])
-          .filter((s) => !deletedIds.includes(s.id) && !isUserMatchedInBans(s, bans).banned)
         
         // Enrich Firestore profiles with passwords
         const merged = list.map((p) => {
@@ -163,53 +163,6 @@ export function useProfiles() {
           }
         })
 
-        // Also add any staff that only exists locally
-        localStaff.forEach((ls: any) => {
-          const existingIdx = merged.findIndex((m) => m.id === ls.id)
-          const matchedUser = localUsers.find((u: any) => u.id === ls.id || (ls.email && u.email?.toLowerCase() === ls.email.toLowerCase()))
-          const regPass = getRegisteredPassword(ls.id, ls.email, undefined, ls.full_name)
-          const resolvedPass = ls.password || ls.raw_password || regPass || matchedUser?.password || '123456'
-          if (existingIdx === -1) {
-            merged.push({
-              id: ls.id,
-              full_name: ls.full_name,
-              avatar_url: null,
-              phone: ls.phone || null,
-              email: ls.email || matchedUser?.email || null,
-              password: resolvedPass,
-              raw_password: resolvedPass,
-              role: ls.role || 'manager',
-              is_active: ls.is_active !== false,
-              language: 'uz',
-              created_at: ls.created_at || new Date().toISOString(),
-              updated_at: ls.created_at || new Date().toISOString(),
-            })
-          }
-        })
-
-        // Add local users if not in list
-        localUsers.forEach((lu: any) => {
-          const existingIdx = merged.findIndex((m) => m.id === lu.id || (lu.email && m.email?.toLowerCase() === lu.email.toLowerCase()))
-          const regPass = getRegisteredPassword(lu.id, lu.email, undefined, lu.fullName || lu.full_name)
-          const resolvedPass = lu.password || lu.raw_password || regPass || '123456'
-          if (existingIdx === -1) {
-            merged.push({
-              id: lu.id || `user_${Date.now()}`,
-              full_name: lu.fullName || lu.full_name || lu.email?.split('@')[0] || 'Xodim',
-              avatar_url: null,
-              phone: lu.phone || null,
-              email: lu.email,
-              password: resolvedPass,
-              raw_password: resolvedPass,
-              role: lu.role || 'manager',
-              is_active: lu.is_active !== false,
-              language: 'uz',
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            })
-          }
-        })
-
         try {
           localStorage.setItem('crm_passwords_registry', JSON.stringify(registry))
         } catch (e) {}
@@ -217,8 +170,10 @@ export function useProfiles() {
         return merged
       } catch (err) {
         console.warn('Could not load profiles from Firestore, loading from local staff:', err)
-        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
+        const bans = await getAuthBansFromCloud()
         const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
+          .filter((s: any) => !isUserMatchedInBans(s, bans).banned && !s.deleted_at && !s.is_deleted)
+        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
         return localStaff.map((ls: any) => {
           const matchedUser = localUsers.find((u: any) => u.id === ls.id)
           const regPass = getRegisteredPassword(ls.id, ls.email, undefined, ls.full_name)
@@ -460,7 +415,7 @@ export function useDeleteProfile() {
         }
       } catch (e) {}
 
-      // Ban/delete permanently in cloud auth_bans
+      // Ban/delete permanently in cloud auth_bans & mark permanent tombstone in Firestore
       try {
         await banUserInCloud({
           id,
@@ -473,20 +428,14 @@ export function useDeleteProfile() {
         console.warn('Error recording deletion in cloud auth_bans:', err)
       }
 
-      try {
-        await deleteDoc(doc(db, 'profiles', id))
-      } catch (err) {
-        console.warn('Firestore delete profile error:', err)
-      }
-
       // Remove from local staff
       const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      const filteredStaff = localStaff.filter((s: any) => s.id !== id)
+      const filteredStaff = localStaff.filter((s: any) => s.id !== id && (!targetEmail || s.email?.toLowerCase() !== targetEmail.toLowerCase()))
       localStorage.setItem('crm_local_staff', JSON.stringify(filteredStaff))
 
       // Remove from local users
       const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      const filteredUsers = localUsers.filter((u: any) => u.id !== id)
+      const filteredUsers = localUsers.filter((u: any) => u.id !== id && (!targetEmail || u.email?.toLowerCase() !== targetEmail.toLowerCase()))
       localStorage.setItem('crm_local_users', JSON.stringify(filteredUsers))
 
       // Track deleted profile IDs so it never reappears
@@ -505,6 +454,8 @@ export function useDeleteProfile() {
       })
       qc.invalidateQueries({ queryKey: ['profiles'] })
       qc.invalidateQueries({ queryKey: ['staff'] })
+      qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
     },
   })
 }

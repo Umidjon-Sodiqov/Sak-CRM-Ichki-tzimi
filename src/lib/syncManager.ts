@@ -85,25 +85,28 @@ class CloudSyncManager {
       const cloudMap = new Map<string, any>()
       snap.docs.forEach((d) => cloudMap.set(d.id, d.data()))
 
-      // 3. Keep local in sync with cloud - NEVER resurrect deleted profiles
-      let changed = false
-      for (const user of localUsers) {
-        if (!user.id) continue
+      // 3. Keep local in sync with cloud - Purge any users deleted in cloud
+      const activeCloudUsers = localUsers.filter((user: any) => {
+        if (!user.id) return false
         const cloudProf = cloudMap.get(user.id)
-        if (!cloudProf) {
-          // If deleted in cloud, do not recreate!
-          continue
-        }
-        if (cloudProf.is_active === false || cloudProf.deleted_at || cloudProf.is_deleted) {
-          if (user.is_active !== false) {
-            user.is_active = false
-            changed = true
-          }
-        }
-      }
+        if (!cloudProf) return false
+        if (cloudProf.is_active === false || cloudProf.deleted_at || cloudProf.is_deleted) return false
+        return true
+      })
 
-      if (changed) {
-        localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
+      const activeCloudStaff = localStaff.filter((staff: any) => {
+        if (!staff.id) return false
+        const cloudProf = cloudMap.get(staff.id)
+        if (!cloudProf) return false
+        if (cloudProf.is_active === false || cloudProf.deleted_at || cloudProf.is_deleted) return false
+        return true
+      })
+
+      if (activeCloudUsers.length !== localUsers.length) {
+        localStorage.setItem('crm_local_users', JSON.stringify(activeCloudUsers))
+      }
+      if (activeCloudStaff.length !== localStaff.length) {
+        localStorage.setItem('crm_local_staff', JSON.stringify(activeCloudStaff))
       }
     } catch (e) {
       console.warn('Could not sync staff to firestore:', e)
