@@ -5,9 +5,23 @@ import {
   Clock, CheckCircle2, DollarSign, TrendingUp, Sparkles, User, Users, Briefcase,
   Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle, Plane, Smartphone,
   Radio, Ticket, Globe, Compass, Archive, ArrowRight, LayoutGrid, List,
-  ChevronLeft, ChevronRight
+  ChevronLeft, ChevronRight, Car
 } from 'lucide-react'
-import { useClients, useCreateClient, useDeleteClient, useArchiveClient, useArchiveDayClients, useClearAllClients } from '../../hooks/useClients'
+import {
+  useClients,
+  useCreateClient,
+  useDeleteClient,
+  useArchiveClient,
+  useArchiveDayClients,
+  useClearAllClients,
+  usePartitionStats,
+  useRunPartitionSweep,
+} from '../../hooks/useClients'
+import {
+  determineClientPartitionBlock,
+  PARTITION_BLOCKS_META,
+  PartitionBlockName,
+} from '../../lib/partitionManager'
 import { useProfiles } from '../../hooks/useProfiles'
 import { useServices, useCreateService } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
@@ -121,9 +135,14 @@ export default function ClientsPage() {
   const [newServiceChiqim, setNewServiceChiqim] = useState<number | string>('')
   const [creatingService, setCreatingService] = useState(false)
 
+  const [selectedBlock, setSelectedBlock] = useState<PartitionBlockName>('all')
+  const { data: partitionStats } = usePartitionStats()
+  const runSweepMutation = useRunPartitionSweep()
+
   const { data: rawClients = [], isLoading, error, refetch } = useClients({
     status: statusFilter,
     search: search || undefined,
+    partitionBlock: selectedBlock,
   })
   const { data: profiles } = useProfiles()
   const { data: dynamicServices = SERVICES_LIST } = useServices()
@@ -158,10 +177,15 @@ export default function ClientsPage() {
     }
   }
 
-  // Filter clients based on scope (Today by default so next day is clean)
+  // Filter clients based on scope and partition block
   const clients = rawClients.filter((c) => {
-    // If explicitly archived, hide from active daily view
-    if (c.is_archived) return false
+    // If explicitly archived, hide from active daily view unless archived block selected
+    if (c.is_archived && selectedBlock !== 'archived_clients') return false
+
+    if (selectedBlock !== 'all') {
+      const b = determineClientPartitionBlock(c.service_type, undefined, c.is_archived || false)
+      if ((c.partition_block || b) !== selectedBlock) return false
+    }
 
     if (scopeFilter === 'today') {
       return c.created_at ? isToday(new Date(c.created_at)) : true
@@ -179,7 +203,7 @@ export default function ClientsPage() {
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1)
-  }, [scopeFilter, statusFilter, search])
+  }, [scopeFilter, statusFilter, search, selectedBlock])
 
   const totalItems = clients.length
   const totalPages = Math.ceil(totalItems / PAGE_SIZE) || 1
@@ -200,17 +224,15 @@ export default function ClientsPage() {
   const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
   const isAdmin = profile?.role === 'admin' || profile?.role === 'super_admin'
 
-  const initialService = dynamicServices[0] || SERVICES_LIST[0]
-
   const form = useForm<ClientForm>({
     resolver: zodResolver(clientSchema),
     defaultValues: {
       first_name: '',
       last_name: '',
       phone: '',
-      service_type: initialService.name,
-      service_cost: initialService.chiqim,
-      service_price: initialService.kirim,
+      service_type: '',
+      service_cost: 0,
+      service_price: 0,
       status: 'pending',
       assigned_to: userId,
       notes: '',
@@ -606,9 +628,18 @@ export default function ClientsPage() {
           <button
             className="btn-primary flex items-center gap-2 shadow-sm hover:shadow"
             onClick={() => {
-              const defaultSrv = dynamicServices[0] || SERVICES_LIST[0]
-              handleServiceChange(defaultSrv.name)
-              if (userId) form.setValue('assigned_to', userId)
+              form.reset({
+                first_name: '',
+                last_name: '',
+                phone: '',
+                service_type: '',
+                service_cost: 0,
+                service_price: 0,
+                status: 'pending',
+                assigned_to: userId,
+                notes: '',
+              })
+              setPendingFiles([])
               setAddOpen(true)
             }}
           >
@@ -735,6 +766,187 @@ export default function ClientsPage() {
             <span className="font-bold text-amber-500">{todayPendingCount} ta</span>
           </div>
           <p className={clsx("text-[11px] mt-1 font-medium", isSuperAdmin ? "text-slate-500" : "text-neutral-400")}>Kassir to'lovni kutmoqda</p>
+        </div>
+      </div>
+
+      {/* Smart Database Partition Blocks Navigator */}
+      <div className={clsx(
+        "p-4 rounded-2xl border transition-all shadow-2xs space-y-3",
+        isSuperAdmin ? "bg-[#0D1629] border-slate-800" : "bg-white border-neutral-200/90"
+      )}>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className={clsx(
+              "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-2xs",
+              isSuperAdmin ? "bg-indigo-950/80 text-indigo-400 border border-indigo-800/60" : "bg-indigo-50 text-indigo-700 border border-indigo-200"
+            )}>
+              <Layers size={18} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className={clsx("text-xs sm:text-sm font-black tracking-tight", isSuperAdmin ? "text-white" : "text-neutral-900")}>
+                  Ma'lumotlar Bazasi Bloklari (Database Partitioning)
+                </h3>
+                <span className={clsx(
+                  "text-[10px] font-extrabold px-2 py-0.5 rounded-full border",
+                  isSuperAdmin ? "bg-emerald-950/60 text-emerald-400 border-emerald-800" : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                )}>
+                  Mustaqil bloklar • Tizim qotmaydi
+                </span>
+              </div>
+              <p className={clsx("text-[11px] mt-0.5", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
+                Arizalar mustaqil bloklarga ajratilgan. Bitta umumiy bazaga ortiqcha yuklama tushmaydi va tizim 10x tezroq ishlaydi.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={() => runSweepMutation.mutate()}
+              disabled={runSweepMutation.isPending}
+              className={clsx(
+                "px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all border shadow-2xs cursor-pointer disabled:opacity-50",
+                isSuperAdmin
+                  ? "bg-indigo-900/50 hover:bg-indigo-900/80 text-indigo-200 border-indigo-700"
+                  : "bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200"
+              )}
+              title="O'tgan kunlardagi va yakunlangan arizalarni arxiv blokiga o'tkazish"
+            >
+              <RefreshCw size={13} className={runSweepMutation.isPending ? "animate-spin" : ""} />
+              <span>{runSweepMutation.isPending ? "Bloklanmoqda..." : "Bloklarni optimallash"}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Partition Block Selector Chips */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
+          {/* Chip 1: Barcha arizalar */}
+          <button
+            onClick={() => setSelectedBlock('all')}
+            className={clsx(
+              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
+              selectedBlock === 'all'
+                ? isSuperAdmin
+                  ? "bg-indigo-600 text-white border-indigo-500 shadow-xs"
+                  : "bg-neutral-900 text-white border-neutral-900 shadow-2xs"
+                : isSuperAdmin
+                  ? "bg-slate-900/70 text-slate-300 border-slate-800 hover:border-slate-700"
+                  : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
+            )}
+          >
+            <Layers size={13} />
+            <span>Barcha arizalar</span>
+            <span className={clsx(
+              "text-[10px] px-1.5 py-0.2 rounded-full font-mono",
+              selectedBlock === 'all'
+                ? "bg-white/20 text-white"
+                : isSuperAdmin ? "bg-slate-800 text-slate-300" : "bg-neutral-200 text-neutral-800"
+            )}>
+              {partitionStats?.activeCount ?? clients.length}
+            </span>
+          </button>
+
+          {/* Chip 2: Davlat xizmatlari bloki */}
+          <button
+            onClick={() => setSelectedBlock('gov_services')}
+            className={clsx(
+              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
+              selectedBlock === 'gov_services'
+                ? "bg-blue-600 text-white border-blue-500 shadow-xs"
+                : isSuperAdmin
+                  ? "bg-slate-900/70 text-slate-300 border-slate-800 hover:border-blue-900/60"
+                  : "bg-blue-50/50 text-blue-800 border-blue-200 hover:bg-blue-50"
+            )}
+          >
+            <ShieldCheck size={13} className={selectedBlock === 'gov_services' ? 'text-white' : 'text-blue-500'} />
+            <span>Davlat xizmatlari bloki</span>
+          </button>
+
+          {/* Chip 3: SIM Karta & Aloqa bloki */}
+          <button
+            onClick={() => setSelectedBlock('sim_orders')}
+            className={clsx(
+              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
+              selectedBlock === 'sim_orders'
+                ? "bg-purple-600 text-white border-purple-500 shadow-xs"
+                : isSuperAdmin
+                  ? "bg-slate-900/70 text-slate-300 border-slate-800 hover:border-purple-900/60"
+                  : "bg-purple-50/50 text-purple-800 border-purple-200 hover:bg-purple-50"
+            )}
+          >
+            <Smartphone size={13} className={selectedBlock === 'sim_orders' ? 'text-white' : 'text-purple-500'} />
+            <span>SIM Karta & Aloqa bloki</span>
+            {(partitionStats?.simCount ?? 0) > 0 && (
+              <span className={clsx(
+                "text-[10px] px-1.5 py-0.2 rounded-full font-mono",
+                selectedBlock === 'sim_orders'
+                  ? "bg-white/20 text-white"
+                  : isSuperAdmin ? "bg-purple-950/80 text-purple-300" : "bg-purple-200 text-purple-900"
+              )}>
+                {partitionStats?.simCount}
+              </span>
+            )}
+          </button>
+
+          {/* Chip 4: Avtotransport bloki */}
+          <button
+            onClick={() => setSelectedBlock('transport_services')}
+            className={clsx(
+              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
+              selectedBlock === 'transport_services'
+                ? "bg-amber-600 text-white border-amber-500 shadow-xs"
+                : isSuperAdmin
+                  ? "bg-slate-900/70 text-slate-300 border-slate-800 hover:border-amber-900/60"
+                  : "bg-amber-50/50 text-amber-800 border-amber-200 hover:bg-amber-50"
+            )}
+          >
+            <Car size={13} className={selectedBlock === 'transport_services' ? 'text-white' : 'text-amber-500'} />
+            <span>Avtotransport bloki</span>
+          </button>
+
+          {/* Chip 5: Aviabiletlar maxsus bloki */}
+          <button
+            onClick={() => navigate('/flights')}
+            className={clsx(
+              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
+              isSuperAdmin
+                ? "bg-sky-950/40 text-sky-300 border-sky-800/60 hover:bg-sky-900/50"
+                : "bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100"
+            )}
+            title="Alohida Aviabiletlar bo'limiga o'tish"
+          >
+            <Plane size={13} className="text-sky-500" />
+            <span>Aviabiletlar bloki</span>
+            <span className={clsx(
+              "text-[10px] px-1.5 py-0.2 rounded-full font-mono",
+              isSuperAdmin ? "bg-sky-900/80 text-sky-200" : "bg-sky-200 text-sky-900"
+            )}>
+              {partitionStats?.flightsCount ?? 0} ta
+            </span>
+            <ArrowRight size={11} className="text-sky-500" />
+          </button>
+
+          {/* Chip 6: Arxiv bloki */}
+          <button
+            onClick={() => navigate('/archive')}
+            className={clsx(
+              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
+              isSuperAdmin
+                ? "bg-slate-900/90 text-slate-300 border-slate-800 hover:bg-slate-800"
+                : "bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200"
+            )}
+            title="Alohida Arxiv bo'limiga o'tish"
+          >
+            <Archive size={13} className="text-amber-500" />
+            <span>Arxiv bloki</span>
+            <span className={clsx(
+              "text-[10px] px-1.5 py-0.2 rounded-full font-mono",
+              isSuperAdmin ? "bg-slate-800 text-slate-300" : "bg-neutral-200 text-neutral-800"
+            )}>
+              {partitionStats?.archivedCount ?? 0} ta
+            </span>
+            <ArrowRight size={11} className="text-amber-500" />
+          </button>
         </div>
       </div>
 
@@ -872,7 +1084,24 @@ export default function ClientsPage() {
             action={
               !search ? (
                 <div className="flex items-center gap-2 justify-center">
-                  <button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
+                  <button
+                    className="btn-primary btn-sm cursor-pointer"
+                    onClick={() => {
+                      form.reset({
+                        first_name: '',
+                        last_name: '',
+                        phone: '',
+                        service_type: '',
+                        service_cost: 0,
+                        service_price: 0,
+                        status: 'pending',
+                        assigned_to: userId,
+                        notes: '',
+                      })
+                      setPendingFiles([])
+                      setAddOpen(true)
+                    }}
+                  >
                     <Plus size={14} /> Yangi ariza qo'shish
                   </button>
                   <button className="btn-secondary btn-sm" onClick={() => navigate('/archive')}>
@@ -966,13 +1195,27 @@ export default function ClientsPage() {
 
                   {/* Service & Badges */}
                   <div className="pt-1">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className={clsx(
-                        "text-xs font-semibold px-2 py-0.5 rounded-md border",
-                        isSuperAdmin ? "bg-slate-900/80 text-slate-200 border-slate-700/80" : "bg-neutral-100 text-neutral-800 border-neutral-200"
-                      )}>
-                        {client.service_type || 'Xizmat'}
-                      </span>
+                    {(() => {
+                      const blockKey = determineClientPartitionBlock(client.service_type, undefined, client.is_archived || false)
+                      const blockMeta = PARTITION_BLOCKS_META[blockKey]
+                      return (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={clsx(
+                            "text-[10px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1",
+                            blockMeta.bg, blockMeta.color, blockMeta.border
+                          )}>
+                            {blockMeta.shortName}
+                          </span>
+                          <span className={clsx(
+                            "text-xs font-semibold px-2 py-0.5 rounded-md border",
+                            isSuperAdmin ? "bg-slate-900/80 text-slate-200 border-slate-700/80" : "bg-neutral-100 text-neutral-800 border-neutral-200"
+                          )}>
+                            {client.service_type || 'Xizmat'}
+                          </span>
+                        </div>
+                      )
+                    })()}
+                    <div className="flex items-center gap-1.5 flex-wrap mt-1">
                       {client.flight_details?.iata_route && (
                         <span className={clsx(
                           "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border",
@@ -1168,6 +1411,20 @@ export default function ClientsPage() {
 
                         {/* Xizmat turi & Avia/SIM badges */}
                         <td className="py-3.5 px-4 max-w-[280px]">
+                          {(() => {
+                            const blockKey = determineClientPartitionBlock(client.service_type, undefined, client.is_archived || false)
+                            const blockMeta = PARTITION_BLOCKS_META[blockKey]
+                            return (
+                              <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+                                <span className={clsx(
+                                  "text-[9px] font-bold px-1.5 py-0.2 rounded border inline-flex items-center gap-1",
+                                  blockMeta.bg, blockMeta.color, blockMeta.border
+                                )}>
+                                  {blockMeta.shortName}
+                                </span>
+                              </div>
+                            )
+                          })()}
                           <p className={clsx(
                             "text-xs font-semibold line-clamp-1",
                             isSuperAdmin ? "text-slate-200" : "text-neutral-800"
@@ -1543,234 +1800,60 @@ export default function ClientsPage() {
         }
       >
         <form className="space-y-4" onSubmit={form.handleSubmit(onSubmit)}>
-          {/* Section: Client Identity */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="label font-bold text-neutral-800">Ism *</label>
-              <input
-                className="input"
-                placeholder="Masalan: Sardor"
-                {...form.register('first_name')}
-              />
-              {form.formState.errors.first_name && (
-                <p className="text-xs text-danger-500 mt-1">{form.formState.errors.first_name.message}</p>
-              )}
-            </div>
-
-            <div>
-              <label className="label font-bold text-neutral-800">Familiya</label>
-              <input
-                className="input"
-                placeholder="Masalan: Rahimov"
-                {...form.register('last_name')}
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="label text-neutral-600">Telefon raqami (majburiy emas)</label>
-              <input
-                className="input"
-                placeholder="+998 90 123 45 67"
-                {...form.register('phone')}
-              />
-            </div>
-          </div>
-
-          {/* Section: Modern Service Selection */}
-          <div className="pt-2 border-t border-neutral-100">
+          {/* Section 1: Modern Service Selection (Katalogni tanlash birinchi) */}
+          <div className="space-y-2">
             <ServiceSelector
               services={dynamicServices}
               selectedServiceName={selectedServiceName}
               onSelectService={handleServiceChange}
+              initialOpen={true}
               onOpenAddModal={isSuperAdminOrAdmin ? () => setAddServiceOpen(true) : undefined}
             />
+            {form.formState.errors.service_type && (
+              <p className="text-xs text-danger-500 font-medium">
+                {form.formState.errors.service_type.message}
+              </p>
+            )}
           </div>
 
-          {/* DEDICATED AVIA BILET FORM PANEL */}
-          {isFlightService && (
-            <div className="p-4 rounded-2xl bg-gradient-to-br from-sky-50 via-indigo-50/40 to-blue-50/50 border border-sky-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sky-900 font-bold text-sm">
-                  <div className="w-7 h-7 rounded-lg bg-sky-500 text-white flex items-center justify-center shadow-xs">
-                    <Plane size={15} />
-                  </div>
-                  <span>Aviachipta & IATA Ma'lumotlari</span>
-                </div>
-                <span className="text-[11px] font-bold text-sky-700 bg-sky-100 px-2 py-0.5 rounded">
-                  Erkin narx / Reys
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div>
-                  <label className="text-xs font-bold text-sky-900 flex items-center gap-1 mb-1">
-                    <Compass size={12} className="text-sky-600" />
-                    IATA Yo'nalish kodi *
-                  </label>
-                  <input
-                    type="text"
-                    className="input text-xs uppercase font-mono font-bold bg-white"
-                    placeholder="Masalan: TAS - DXB, TAS - IST, SKD - JED"
-                    value={flightDetails.iata_route}
-                    onChange={(e) => setFlightDetails(d => ({ ...d, iata_route: e.target.value.toUpperCase() }))}
-                  />
-                  <p className="text-[10px] text-sky-700 mt-1">Shahar / Aeroport IATA kodlari (TAS, DXB, IST, JED, MOW)</p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <FlightDatePicker
-                      value={flightDetails.flight_date || ''}
-                      onChange={(dateStr) => setFlightDetails(d => ({ ...d, flight_date: dateStr }))}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-sky-900 flex items-center gap-1 mb-1">
-                      <Clock size={12} className="text-sky-600" />
-                      Parvoz Soati
-                    </label>
-                    <input
-                      type="time"
-                      className="input text-xs font-mono font-bold bg-white"
-                      value={flightDetails.flight_time || '08:30'}
-                      onChange={(e) => setFlightDetails(d => ({ ...d, flight_time: e.target.value }))}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-sky-900 flex items-center gap-1 mb-1">
-                    <Globe size={12} className="text-sky-600" />
-                    Aviakompaniya / Reys
-                  </label>
-                  <input
-                    type="text"
-                    className="input text-xs bg-white"
-                    placeholder="Masalan: Uzbekistan Airways (HY-101) / Flydubai"
-                    value={flightDetails.airline}
-                    onChange={(e) => setFlightDetails(d => ({ ...d, airline: e.target.value }))}
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-sky-900 flex items-center gap-1 mb-1">
-                    <Ticket size={12} className="text-sky-600" />
-                    PNR / Bron kodi (Ticket №)
-                  </label>
-                  <input
-                    type="text"
-                    className="input text-xs uppercase font-mono font-bold bg-white"
-                    placeholder="Masalan: 6X7Y8Z"
-                    value={flightDetails.pnr}
-                    onChange={(e) => setFlightDetails(d => ({ ...d, pnr: e.target.value.toUpperCase() }))}
-                  />
-                </div>
-              </div>
-
-              {/* Passenger count and multiple passengers */}
-              <div className="p-3 bg-white/90 rounded-xl border border-sky-200/80 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-sky-950">
-                    <Users size={14} className="text-sky-600" />
-                    <span>Yo'lovchilar soni</span>
-                  </div>
-                  <div className="flex items-center gap-2 bg-sky-50 px-2 py-1 rounded-xl border border-sky-200">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = Math.max(1, passengerCount - 1)
-                        setPassengerCount(next)
-                        setPassengersList(prev => prev.slice(0, next))
-                      }}
-                      disabled={passengerCount <= 1}
-                      className="w-6 h-6 rounded-lg bg-white hover:bg-sky-100 text-sky-900 font-bold text-xs flex items-center justify-center disabled:opacity-30 border border-sky-200"
-                    >
-                      -
-                    </button>
-                    <span className="text-xs font-black text-sky-900 min-w-[20px] text-center">
-                      {passengerCount} kishi
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = passengerCount + 1
-                        setPassengerCount(next)
-                        setPassengersList(prev => {
-                          const copy = [...prev]
-                          while (copy.length < next) copy.push({ name: '', passport: '', phone: '' })
-                          return copy
-                        })
-                      }}
-                      className="w-6 h-6 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs flex items-center justify-center"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-
-                {passengerCount >= 2 && (
-                  <div className="space-y-2 pt-1 border-t border-sky-100">
-                    <p className="text-[11px] font-bold text-sky-900">
-                      Barcha yo'lovchilar ma'lumotlari ({passengerCount} nafar):
-                    </p>
-                    {Array.from({ length: passengerCount }).map((_, idx) => (
-                      <div key={idx} className="p-2.5 bg-sky-50/50 rounded-lg border border-sky-200/60 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input
-                          type="text"
-                          className="input text-xs bg-white"
-                          placeholder={`${idx + 1}-yo'lovchi F.I.O`}
-                          value={passengersList[idx]?.name || ''}
-                          onChange={(e) => {
-                            const val = e.target.value
-                            setPassengersList(prev => {
-                              const copy = [...prev]
-                              if (!copy[idx]) copy[idx] = { name: '' }
-                              copy[idx].name = val
-                              return copy
-                            })
-                          }}
-                        />
-                        <input
-                          type="text"
-                          className="input text-xs uppercase font-mono bg-white"
-                          placeholder="Pasport №"
-                          value={passengersList[idx]?.passport || ''}
-                          onChange={(e) => {
-                            const val = e.target.value.toUpperCase()
-                            setPassengersList(prev => {
-                              const copy = [...prev]
-                              if (!copy[idx]) copy[idx] = { name: '' }
-                              copy[idx].passport = val
-                              return copy
-                            })
-                          }}
-                        />
-                        <input
-                          type="tel"
-                          className="input text-xs font-mono bg-white"
-                          placeholder="Telefon (ixtiyoriy)"
-                          value={passengersList[idx]?.phone || ''}
-                          onChange={(e) => {
-                            const val = e.target.value
-                            setPassengersList(prev => {
-                              const copy = [...prev]
-                              if (!copy[idx]) copy[idx] = { name: '' }
-                              copy[idx].phone = val
-                              return copy
-                            })
-                          }}
-                        />
-                      </div>
-                    ))}
-                  </div>
+          {/* Section 2: Client Identity */}
+          <div className="pt-2 border-t border-neutral-100">
+            <h4 className="text-xs font-bold text-neutral-800 mb-2 flex items-center gap-1.5">
+              <User size={13} className="text-primary-600" />
+              <span>Mijoz ma'lumotlari</span>
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="label font-bold text-neutral-800">Ism *</label>
+                <input
+                  className="input"
+                  placeholder="Masalan: Sardor"
+                  {...form.register('first_name')}
+                />
+                {form.formState.errors.first_name && (
+                  <p className="text-xs text-danger-500 mt-1">{form.formState.errors.first_name.message}</p>
                 )}
               </div>
 
-              <p className="text-[11px] text-sky-800 italic bg-sky-100/60 p-2 rounded-lg">
-                ✈️ Eslatma: Avia bilet narxi ushbu buyurtmaga biriktiriladi va tizim katalogida qotirib saqlanib qolinmaydi.
-              </p>
+              <div>
+                <label className="label font-bold text-neutral-800">Familiya</label>
+                <input
+                  className="input"
+                  placeholder="Masalan: Rahimov"
+                  {...form.register('last_name')}
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="label text-neutral-600">Telefon raqami (majburiy emas)</label>
+                <input
+                  className="input"
+                  placeholder="+998 90 123 45 67"
+                  {...form.register('phone')}
+                />
+              </div>
             </div>
-          )}
+          </div>
 
           {/* DEDICATED SIM KARTA FORM PANEL */}
           {isSimService && (

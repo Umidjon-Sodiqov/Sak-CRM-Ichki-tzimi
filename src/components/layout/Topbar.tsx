@@ -248,7 +248,17 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
                     {t('settings')}
                   </button>
 
-                  <hr className={isSuperAdmin ? 'my-1 border-slate-800' : 'my-1 border-neutral-100'} />
+                  <div
+                    className={clsx(
+                      'px-4 py-1.5 text-[11px] font-medium flex items-center gap-1.5 border-t border-b',
+                      isSuperAdmin
+                        ? 'border-slate-800 bg-slate-900/40 text-slate-400'
+                        : 'border-neutral-100 bg-neutral-50 text-neutral-500'
+                    )}
+                  >
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span>Sessiya xavfsizligi: 15 daqiqa faol</span>
+                  </div>
 
                   <button
                     onClick={() => {

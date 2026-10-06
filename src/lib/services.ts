@@ -13,17 +13,15 @@ export interface ServiceDefinition {
 }
 
 export const SERVICES_LIST: ServiceDefinition[] = [
-  // 1. Maxsus Sayohat & Aviabilet xizmatlari (Dinamik / Erkin narx)
+  // 1. Ommabop Davlat xizmatlari (Belgilangan davlat bojlari va qat'iy stavkalar)
   {
-    id: 'avia_bilet',
-    name: 'Avia bilet (Aviachipta)',
-    category: 'Avia biletlar',
-    chiqim: 0,
-    kirim: 0,
-    isDynamic: true,
-    isGov: false,
-    serviceKind: 'flight',
-    description: 'Mahalliy va xalqaro aviachiptalarni bron qilish va sotish (IATA yo\'nalishi, reys, PNR)',
+    id: 'sudlanmaganlik',
+    name: 'Sudlanmaganlik (yoki sudlanganlik) to‘g‘risida ma’lumotnoma berish',
+    category: 'Ma\'lumotnomalar',
+    chiqim: 11124,
+    kirim: 50000,
+    isGov: true,
+    serviceKind: 'standard',
   },
   {
     id: 'sim_karta',
@@ -35,17 +33,6 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     isGov: false,
     serviceKind: 'sim',
     description: 'Xorijiy va mahalliy SIM karta xizmati (Saudiya STC, Mobily, Zain, Turkiya va boshqalar)',
-  },
-
-  // 2. Davlat xizmatlari (Belgilangan davlat bojlari va qat\'iy stavkalar)
-  {
-    id: 'sudlanmaganlik',
-    name: 'Sudlanmaganlik (yoki sudlanganlik) to‘g‘risida ma’lumotnoma berish',
-    category: 'Ma\'lumotnomalar',
-    chiqim: 11124,
-    kirim: 50000,
-    isGov: true,
-    serviceKind: 'standard',
   },
   {
     id: 'narkologiya',
@@ -73,6 +60,27 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     kirim: 100000,
     isGov: true,
     serviceKind: 'standard',
+  },
+  {
+    id: 'tonirovka',
+    name: "Avtotransport vositasi oynalarining tusini o'zgartirishga (qoraytirish) ruxsatnoma olish",
+    category: 'Avtotransport',
+    chiqim: 2966400,
+    kirim: 3200000,
+    isGov: true,
+    serviceKind: 'standard',
+  },
+  // Aviabilet (Alohida "Aviabiletlar" bo'limida rasmiylashtiriladi)
+  {
+    id: 'avia_bilet',
+    name: 'Avia bilet (Aviachipta)',
+    category: 'Avia biletlar',
+    chiqim: 0,
+    kirim: 0,
+    isDynamic: true,
+    isGov: false,
+    serviceKind: 'flight',
+    description: 'Mahalliy va xalqaro aviachiptalarni bron qilish va sotish (Alohida "Aviabiletlar" bo\'limidan qo\'shiladi)',
   },
   {
     id: 'litsenziya_transport',

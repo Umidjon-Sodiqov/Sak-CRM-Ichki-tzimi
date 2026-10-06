@@ -4,6 +4,7 @@ import {
   doc,
   getDocs,
   getDoc,
+  setDoc,
   addDoc,
   updateDoc,
   deleteDoc,
@@ -13,6 +14,7 @@ import {
 } from 'firebase/firestore'
 import { db, handleFirestoreError, OperationType } from '../lib/firebase'
 import type { Client, ClientNote, ClientAttachment } from '../types'
+import { determineClientPartitionBlock, PartitionBlockName } from '../lib/partitionManager'
 import toast from 'react-hot-toast'
 
 export function useClients(filters?: {
@@ -22,11 +24,13 @@ export function useClients(filters?: {
   includeArchived?: boolean
   onlyArchived?: boolean
   onlyToday?: boolean
+  partitionBlock?: PartitionBlockName
 }) {
   return useQuery({
     queryKey: ['clients', filters],
     queryFn: async () => {
       try {
+        // Query active clients block (clients)
         const clientsRef = collection(db, 'clients')
         let q = query(clientsRef)
 
@@ -41,6 +45,33 @@ export function useClients(filters?: {
 
         // Filter out deleted
         list = list.filter((c) => !c.deleted_at)
+
+        // If includeArchived is requested, optionally merge from archived_clients block
+        if (filters?.includeArchived || filters?.partitionBlock === 'archived_clients') {
+          try {
+            const archSnap = await getDocs(collection(db, 'archived_clients'))
+            const archList = archSnap.docs
+              .map((d) => ({ id: d.id, ...d.data() } as Client))
+              .filter((c) => !c.deleted_at)
+            if (filters?.partitionBlock === 'archived_clients') {
+              list = archList
+            } else {
+              list = [...list, ...archList]
+            }
+          } catch (e) {}
+        } else if (!filters?.onlyArchived) {
+          // Normal active queries: exclude archived items to keep active table fast and light
+          list = list.filter((c) => !c.is_archived)
+        }
+
+        // Partition block filtering
+        if (filters?.partitionBlock && filters.partitionBlock !== 'all') {
+          const pb = filters.partitionBlock
+          list = list.filter((c) => {
+            const calculatedBlock = determineClientPartitionBlock(c.service_type, undefined, c.is_archived || false)
+            return (c.partition_block || calculatedBlock) === pb
+          })
+        }
 
         if (filters?.status && filters.status !== 'all') {
           list = list.filter((c) => c.status === filters.status)
@@ -62,24 +93,29 @@ export function useClients(filters?: {
         // Sort descending by created_at
         list.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
 
-        // Save local backup asynchronously without blocking main UI thread
+        // Save local active block backup asynchronously
         if (typeof window !== 'undefined') {
           setTimeout(() => {
             try {
-              // Compact serialization to preserve memory
               const jsonStr = JSON.stringify(list)
+              localStorage.setItem('crm_block_active_clients', jsonStr)
               localStorage.setItem('crm_local_clients', jsonStr)
-            } catch (e) {
-              console.warn('Local client cache quota protected')
-            }
+            } catch (e) {}
           }, 50)
         }
 
         return list
       } catch (err) {
         console.warn('Could not load clients from Firestore, loading from local backup:', err)
-        const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+        const localClients = JSON.parse(
+          localStorage.getItem('crm_block_active_clients') ||
+          localStorage.getItem('crm_local_clients') ||
+          '[]'
+        )
         let result = localClients.filter((c: any) => !c.deleted_at)
+        if (!filters?.includeArchived && !filters?.onlyArchived) {
+          result = result.filter((c: any) => !c.is_archived)
+        }
         if (filters?.status && filters.status !== 'all') {
           result = result.filter((c: any) => c.status === filters.status)
         }
@@ -100,6 +136,76 @@ export function useClients(filters?: {
       }
     },
     staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  })
+}
+
+/**
+ * Dedicated hook for Archived Block (`archived_clients`)
+ * Loads historical data on-demand without overloading active workspace!
+ */
+export function useArchivedClients(filters?: {
+  search?: string
+  status?: string
+}) {
+  return useQuery({
+    queryKey: ['archived_clients', filters],
+    queryFn: async () => {
+      try {
+        const archSnap = await getDocs(collection(db, 'archived_clients'))
+        let list: Client[] = archSnap.docs
+          .map((d) => ({ id: d.id, ...d.data() } as Client))
+          .filter((c) => !c.deleted_at)
+
+        // In case any legacy archived record still exists in clients collection, merge safely
+        try {
+          const activeSnap = await getDocs(collection(db, 'clients'))
+          const legacyArchived = activeSnap.docs
+            .map((d) => ({ id: d.id, ...d.data() } as Client))
+            .filter((c) => c.is_archived === true && !c.deleted_at)
+          
+          const existingIds = new Set(list.map((c) => c.id))
+          legacyArchived.forEach((c) => {
+            if (!existingIds.has(c.id)) {
+              list.push(c)
+            }
+          })
+        } catch (e) {}
+
+        if (filters?.status && filters.status !== 'all') {
+          list = list.filter((c) => c.status === filters.status)
+        }
+        if (filters?.search) {
+          const s = filters.search.toLowerCase()
+          list = list.filter(
+            (c) =>
+              c.first_name?.toLowerCase().includes(s) ||
+              c.last_name?.toLowerCase().includes(s) ||
+              c.phone?.toLowerCase().includes(s) ||
+              c.service_type?.toLowerCase().includes(s)
+          )
+        }
+
+        // Sort descending by created_at / archived_at
+        list.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+
+        // Save local archive block backup
+        if (typeof window !== 'undefined') {
+          setTimeout(() => {
+            try {
+              localStorage.setItem('crm_block_archived_clients', JSON.stringify(list))
+            } catch (e) {}
+          }, 50)
+        }
+
+        return list
+      } catch (err) {
+        console.warn('Could not load archived clients from Firestore, loading from local backup:', err)
+        const localArch = JSON.parse(localStorage.getItem('crm_block_archived_clients') || '[]')
+        return localArch as Client[]
+      }
+    },
+    staleTime: 60_000,
     refetchOnWindowFocus: false,
   })
 }
@@ -164,6 +270,7 @@ export function useCreateClient() {
         deleted_at: null,
         created_at: now,
         updated_at: now,
+        partition_block: determineClientPartitionBlock(data.service_type, undefined, data.is_archived || false),
       }
 
       let createdClient: Client
@@ -174,6 +281,16 @@ export function useCreateClient() {
           id: docRef.id,
           ...newClientData,
         } as Client
+
+        // If SIM order, mirror to dedicated sim_orders block
+        if (newClientData.partition_block === 'sim_orders') {
+          try {
+            await setDoc(doc(db, 'sim_orders', docRef.id), {
+              ...newClientData,
+              id: docRef.id,
+            }, { merge: true })
+          } catch (e) {}
+        }
       } catch (err: any) {
         console.warn('Firestore addDoc error, saving locally:', err)
         const generatedId = `client_${Date.now()}`
@@ -383,68 +500,168 @@ export function useDeleteClientAttachment() {
   })
 }
 
-// Toggle archive single client
+// Toggle archive single client (Moves document between Active `clients` and Archive `archived_clients` blocks)
 export function useArchiveClient() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async ({ id, is_archived = true }: { id: string; is_archived?: boolean }) => {
       const now = new Date().toISOString()
-      const updates = {
-        is_archived,
-        archived_at: is_archived ? now : null,
-        updated_at: now,
-      }
+
       try {
-        await updateDoc(doc(db, 'clients', id), updates)
+        if (is_archived) {
+          // Move from clients to archived_clients
+          const clientDocSnap = await getDoc(doc(db, 'clients', id))
+          if (clientDocSnap.exists()) {
+            const clientData = clientDocSnap.data()
+            await setDoc(doc(db, 'archived_clients', id), {
+              ...clientData,
+              id,
+              is_archived: true,
+              partition_block: 'archived_clients',
+              archived_at: now,
+              updated_at: now,
+            }, { merge: true })
+            await deleteDoc(doc(db, 'clients', id))
+          } else {
+            // Document might already be in archive or local
+            await updateDoc(doc(db, 'archived_clients', id), {
+              is_archived: true,
+              archived_at: now,
+              updated_at: now,
+            })
+          }
+        } else {
+          // Unarchive: Move from archived_clients back to clients
+          const archDocSnap = await getDoc(doc(db, 'archived_clients', id))
+          if (archDocSnap.exists()) {
+            const archData = archDocSnap.data()
+            await setDoc(doc(db, 'clients', id), {
+              ...archData,
+              id,
+              is_archived: false,
+              partition_block: 'clients',
+              updated_at: now,
+            }, { merge: true })
+            await deleteDoc(doc(db, 'archived_clients', id))
+          }
+        }
       } catch (err) {
-        console.warn('Firestore archive client error:', err)
+        console.warn('Partition move archive client error:', err)
       }
 
-      const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
-      const updated = localClients.map((c: any) =>
-        c.id === id ? { ...c, ...updates } : c
-      )
-      localStorage.setItem('crm_local_clients', JSON.stringify(updated))
+      // Update local storage partitions
+      const localClients = JSON.parse(localStorage.getItem('crm_block_active_clients') || localStorage.getItem('crm_local_clients') || '[]')
+      const localArch = JSON.parse(localStorage.getItem('crm_block_archived_clients') || '[]')
+
+      if (is_archived) {
+        const itemToArchive = localClients.find((c: any) => c.id === id)
+        const filteredActive = localClients.filter((c: any) => c.id !== id)
+        localStorage.setItem('crm_block_active_clients', JSON.stringify(filteredActive))
+        localStorage.setItem('crm_local_clients', JSON.stringify(filteredActive))
+
+        if (itemToArchive) {
+          const updatedItem = { ...itemToArchive, is_archived: true, archived_at: now }
+          localArch.unshift(updatedItem)
+          localStorage.setItem('crm_block_archived_clients', JSON.stringify(localArch))
+        }
+      } else {
+        const itemToRestore = localArch.find((c: any) => c.id === id)
+        const filteredArch = localArch.filter((c: any) => c.id !== id)
+        localStorage.setItem('crm_block_archived_clients', JSON.stringify(filteredArch))
+
+        if (itemToRestore) {
+          const restoredItem = { ...itemToRestore, is_archived: false }
+          localClients.unshift(restoredItem)
+          localStorage.setItem('crm_block_active_clients', JSON.stringify(localClients))
+          localStorage.setItem('crm_local_clients', JSON.stringify(localClients))
+        }
+      }
     },
     onSuccess: (_, { is_archived }) => {
       qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['archived_clients'] })
       qc.invalidateQueries({ queryKey: ['cashier-clients'] })
-      toast.success(is_archived ? "Ariza arxivga o'tkazildi" : "Ariza arxivdan qaytarildi")
+      qc.invalidateQueries({ queryKey: ['partition_stats'] })
+      toast.success(is_archived ? "Ariza Arxiv blokiga muvaffaqiyatli o'tkazildi" : "Ariza Faol arizalar blokiga qaytarildi")
     },
   })
 }
 
-// Bulk archive clients by IDs or day
+// Bulk archive clients by IDs or day (Partitions batch of clients to `archived_clients` block)
 export function useArchiveDayClients() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (clientIds: string[]) => {
       const now = new Date().toISOString()
-      const updates = {
-        is_archived: true,
-        archived_at: now,
-        updated_at: now,
-      }
 
       try {
-        const promises = clientIds.map((id) =>
-          updateDoc(doc(db, 'clients', id), updates)
-        )
+        const promises = clientIds.map(async (id) => {
+          const clientDocSnap = await getDoc(doc(db, 'clients', id))
+          if (clientDocSnap.exists()) {
+            const clientData = clientDocSnap.data()
+            await setDoc(doc(db, 'archived_clients', id), {
+              ...clientData,
+              id,
+              is_archived: true,
+              partition_block: 'archived_clients',
+              archived_at: now,
+              updated_at: now,
+            }, { merge: true })
+            await deleteDoc(doc(db, 'clients', id))
+          }
+        })
         await Promise.allSettled(promises)
       } catch (err) {
-        console.warn('Firestore bulk archive error:', err)
+        console.warn('Firestore bulk archive partition error:', err)
       }
 
-      const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
-      const updated = localClients.map((c: any) =>
-        clientIds.includes(c.id) ? { ...c, ...updates } : c
-      )
-      localStorage.setItem('crm_local_clients', JSON.stringify(updated))
+      // Local storage partition update
+      const localClients = JSON.parse(localStorage.getItem('crm_block_active_clients') || localStorage.getItem('crm_local_clients') || '[]')
+      const localArch = JSON.parse(localStorage.getItem('crm_block_archived_clients') || '[]')
+
+      const remainingActive = localClients.filter((c: any) => !clientIds.includes(c.id))
+      const archivedItems = localClients.filter((c: any) => clientIds.includes(c.id)).map((c: any) => ({ ...c, is_archived: true, archived_at: now }))
+
+      localStorage.setItem('crm_block_active_clients', JSON.stringify(remainingActive))
+      localStorage.setItem('crm_local_clients', JSON.stringify(remainingActive))
+      localStorage.setItem('crm_block_archived_clients', JSON.stringify([...archivedItems, ...localArch]))
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['archived_clients'] })
       qc.invalidateQueries({ queryKey: ['cashier-clients'] })
-      toast.success("Kunlik arizalar arxivga muhrlandi")
+      qc.invalidateQueries({ queryKey: ['partition_stats'] })
+      toast.success("Kunlik arizalar Arxiv blokiga muhrlandi")
+    },
+  })
+}
+
+// Hook to get real-time stats of all partition blocks
+export function usePartitionStats() {
+  return useQuery({
+    queryKey: ['partition_stats'],
+    queryFn: async () => {
+      const { DatabasePartitionManager } = await import('../lib/partitionManager')
+      return DatabasePartitionManager.getPartitionStats()
+    },
+    staleTime: 15_000,
+  })
+}
+
+// Hook to trigger smart partition sweep
+export function useRunPartitionSweep() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async () => {
+      const { DatabasePartitionManager } = await import('../lib/partitionManager')
+      return DatabasePartitionManager.runPartitionSweep()
+    },
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['archived_clients'] })
+      qc.invalidateQueries({ queryKey: ['partition_stats'] })
+      qc.invalidateQueries({ queryKey: ['sim_orders'] })
+      toast.success(`Baza bloklari optimallashtirildi! ${res.migrated} ta ariza Arxivga, ${res.simSynced} ta SIM arizasi maxsus blokga ajratildi.`)
     },
   })
 }

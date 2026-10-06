@@ -59,6 +59,19 @@ export function recordSessionLoginTime(): void {
   } catch (e) {}
 }
 
+export function getSessionRemainingMs(): number {
+  try {
+    const loginTimeStr = localStorage.getItem('crm_session_login_time')
+    if (!loginTimeStr) return SESSION_MAX_DURATION_MS
+    const loginTime = parseInt(loginTimeStr, 10)
+    if (isNaN(loginTime)) return 0
+    const elapsed = Date.now() - loginTime
+    return Math.max(0, SESSION_MAX_DURATION_MS - elapsed)
+  } catch (e) {
+    return SESSION_MAX_DURATION_MS
+  }
+}
+
 export function isSessionExpired(): boolean {
   try {
     const loginTimeStr = localStorage.getItem('crm_session_login_time')
@@ -294,10 +307,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return
 
+    let warned1Min = false
+
     const verifySession = () => {
-      if (isSessionExpired()) {
-        toast.error("Login vaqti (15 daqiqa) tugadi. Iltimos, xavfsizlik uchun tizimga qaytadan kiring.")
+      const remainingMs = getSessionRemainingMs()
+      if (remainingMs <= 0 || isSessionExpired()) {
+        toast.error("Login vaqti (15 daqiqa) tugadi. Iltimos, xavfsizlik uchun tizimga qaytadan kiring.", {
+          id: 'session-expired-toast',
+          duration: 6000,
+        })
         signOut()
+      } else if (remainingMs <= 60_000 && !warned1Min) {
+        warned1Min = true
+        toast("Sessiya xavfsizligi: Tizimdan chiqishga 1 daqiqa qoldi.", {
+          icon: '⏱️',
+          id: 'session-warning-1m',
+          duration: 5000,
+        })
       }
     }
 

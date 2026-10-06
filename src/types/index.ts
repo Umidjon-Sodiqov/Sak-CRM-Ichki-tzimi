@@ -124,6 +124,7 @@ export interface Client {
   sim_details?: SimDetails | null
   is_archived?: boolean | null
   archived_at?: string | null
+  partition_block?: string | null
   net_profit?: number | null
   manager_commission_rate?: number | null
   manager_commission_amount?: number | null
