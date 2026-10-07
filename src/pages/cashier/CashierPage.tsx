@@ -191,101 +191,124 @@ export default function CashierPage() {
     return true
   })
 
-  // Confirm Payment & Mark as Completed
+  // Confirm Payment & Mark as Completed (Instant Optimistic Execution)
   const confirmPayment = async () => {
     if (!selectedClient) return
-    setProcessing(true)
 
-    const amount = Number(selectedClient.service_price || selectedClient.amount || 0)
-    const cost = Number(selectedClient.service_cost || 0)
+    const target = selectedClient
+    const amount = Number(target.service_price || target.amount || 0)
+    const cost = Number(target.service_cost || 0)
+    const nowIso = new Date().toISOString()
 
+    const updateData: Partial<Client> = {
+      status: 'completed',
+      payment_status: 'completed',
+      cashier_id: profile?.id || null,
+      cashier_confirmed_at: nowIso,
+      updated_at: nowIso,
+    }
+
+    const updatedClient: Client = { ...target, ...updateData } as Client
+
+    // 1. Instantly update React Query cache in memory (0ms UI latency)
+    qc.setQueryData<Client[]>(['cashier-clients'], (prev = []) =>
+      prev.map((c) => (c.id === target.id ? updatedClient : c))
+    )
+    qc.setQueryData<Client[]>(['clients'], (prev = []) =>
+      prev.map((c) => (c.id === target.id ? updatedClient : c))
+    )
+
+    // 2. Instantly update local storage cache
     try {
-      // 1. Update client status in Firestore
-      const updateData = {
-        status: 'completed',
-        payment_status: 'completed',
-        cashier_id: profile?.id || null,
-        cashier_confirmed_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+      const local = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+      const idx = local.findIndex((c: any) => c.id === target.id)
+      if (idx !== -1) {
+        local[idx] = updatedClient
+      } else {
+        local.unshift(updatedClient)
       }
+      localStorage.setItem('crm_local_clients', JSON.stringify(local))
+    } catch (e) {}
 
+    // 3. Close confirmation modal immediately & open printable receipt
+    setSelectedClient(null)
+    setProcessing(false)
+    setReceiptClient(updatedClient)
+    setReceiptPaymentMethod(
+      paymentType === 'card' ? 'Plastik karta' : paymentType === 'transfer' ? "O'tkazma" : 'Naqd pul'
+    )
+    setReceiptAmount(amount)
+    setReceiptModalOpen(true)
+
+    // 4. Sound & feedback immediately
+    if (soundEnabled) soundNotifier.playSuccessSound()
+    toast.success(`To'lov muvaffaqiyatli qabul qilindi: ${formatUzbekCurrency(amount)}`)
+
+    // 5. Broadcast across tabs
+    if (typeof BroadcastChannel !== 'undefined') {
       try {
-        await updateDoc(doc(db, 'clients', selectedClient.id), updateData)
+        const bc = new BroadcastChannel('crm_realtime_sync')
+        bc.postMessage({ type: 'PAYMENT_CONFIRMED', clientId: target.id })
+        bc.close()
+      } catch (e) {}
+    }
+
+    // 6. Asynchronous persistence to Firestore (non-blocking with timeout)
+    ;(async () => {
+      try {
+        await Promise.race([
+          updateDoc(doc(db, 'clients', target.id), updateData),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000)),
+        ])
       } catch (clientError: any) {
-        console.warn('Firestore client update failed, falling back locally:', clientError.message)
+        console.warn('Firestore client update non-blocking note:', clientError?.message)
       }
 
-      // 2. Insert record into payments table
+      // If mirrored in sim_orders, update too
+      try {
+        if (target.partition_block === 'sim_orders' || target.service_type?.toLowerCase().includes('sim')) {
+          await updateDoc(doc(db, 'sim_orders', target.id), updateData).catch(() => {})
+        }
+      } catch (e) {}
+
+      // Insert record into payments table
       try {
         await addDoc(collection(db, 'payments'), {
-          client_id: selectedClient.id,
+          client_id: target.id,
           amount: amount,
           payment_type: paymentType,
           payment_status: 'paid',
-          payment_date: new Date().toISOString(),
-          description: `Kassa to'lovi: ${selectedClient.service_type || 'Xizmat'} (${selectedClient.first_name} ${selectedClient.last_name || ''})`,
-          created_by: profile?.id || selectedClient.created_by || null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          payment_date: nowIso,
+          description: `Kassa to'lovi: ${target.service_type || 'Xizmat'} (${target.first_name} ${target.last_name || ''})`,
+          created_by: profile?.id || target.created_by || null,
+          created_at: nowIso,
+          updated_at: nowIso,
         })
       } catch (pErr) {
-        console.warn('Payment insert fallback:', pErr)
+        console.warn('Payment insert fallback note:', pErr)
       }
 
-      // 3. Update local cache
-      const local = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
-      const idx = local.findIndex((c: any) => c.id === selectedClient.id)
-      if (idx !== -1) {
-        local[idx] = { ...local[idx], ...updateData }
-        localStorage.setItem('crm_local_clients', JSON.stringify(local))
-      }
-
-      // 4. Update manager 40% commission records
-      const netProfit = Math.max(0, (selectedClient.service_price || amount) - (selectedClient.service_cost || 0))
-      const commission = Math.round(netProfit * 0.40)
-      const mgrId = selectedClient.assigned_to || selectedClient.created_by
+      // Update manager 40% commission records
+      const netProfit = Math.max(0, (target.service_price || amount) - cost)
+      const commission = Math.round(netProfit * 0.4)
+      const mgrId = target.assigned_to || target.created_by
       if (mgrId) {
         persistManagerCommission(mgrId, {
-          clientId: selectedClient.id,
-          clientName: `${selectedClient.first_name} ${selectedClient.last_name || ''}`.trim(),
-          serviceType: selectedClient.service_type || 'Xizmat',
-          revenue: selectedClient.service_price || amount,
-          cost: selectedClient.service_cost || 0,
+          clientId: target.id,
+          clientName: `${target.first_name} ${target.last_name || ''}`.trim(),
+          serviceType: target.service_type || 'Xizmat',
+          revenue: target.service_price || amount,
+          cost: cost,
           netProfit: netProfit,
           commission: commission,
-          dateStr: format(new Date(), 'yyyy-MM-dd')
+          dateStr: format(new Date(), 'yyyy-MM-dd'),
         }).catch((err) => console.warn('Manager commission update err:', err))
       }
 
-      // 5. Broadcast to other tabs/devices
-      if (typeof BroadcastChannel !== 'undefined') {
-        const bc = new BroadcastChannel('crm_realtime_sync')
-        bc.postMessage({ type: 'PAYMENT_CONFIRMED', clientId: selectedClient.id })
-        bc.close()
-      }
-
-      // 6. Sound & feedback
-      if (soundEnabled) soundNotifier.playSuccessSound()
-      toast.success(`To'lov qabul qilindi: ${formatUzbekCurrency(amount)}`)
-
-      // Refetch queries
-      qc.invalidateQueries({ queryKey: ['cashier-clients'] })
-      qc.invalidateQueries({ queryKey: ['clients'] })
+      // Invalidate background financial queries
       qc.invalidateQueries({ queryKey: ['revenue-stats'] })
       qc.invalidateQueries({ queryKey: ['payments'] })
-
-      // Open printable receipt immediately
-      setReceiptClient(selectedClient)
-      setReceiptPaymentMethod(paymentType === 'card' ? 'Plastik karta' : paymentType === 'transfer' ? "O'tkazma" : 'Naqd pul')
-      setReceiptAmount(amount)
-      setReceiptModalOpen(true)
-
-      setSelectedClient(null)
-    } catch (err: any) {
-      toast.error(err.message || 'Xatolik yuz berdi')
-    } finally {
-      setProcessing(false)
-    }
+    })()
   }
 
   return (

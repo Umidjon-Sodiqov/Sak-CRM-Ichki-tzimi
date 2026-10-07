@@ -380,6 +380,7 @@ export function useUpdateClient() {
     },
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['cashier-clients'] })
       qc.invalidateQueries({ queryKey: ['clients', id] })
       qc.invalidateQueries({ queryKey: ['payments'] })
       qc.invalidateQueries({ queryKey: ['revenue-stats'] })

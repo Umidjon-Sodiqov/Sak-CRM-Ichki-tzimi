@@ -1,6 +1,6 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useEffect } from 'react'
-import { AuthProvider, useAuth } from './contexts/AuthContext'
+import { AuthProvider, useAuth, isSessionExpired } from './contexts/AuthContext'
 import { ClientAuthProvider, useClientAuth } from './contexts/ClientAuthContext'
 import { SecurityProvider, useSecurity } from './contexts/SecurityContext'
 import { CompanyProvider } from './contexts/CompanyContext'
@@ -45,8 +45,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, profile, loading } = useAuth()
   const { deviceStatus } = useSecurity()
 
-  if (loading || (user && !profile)) return <FullPageSpinner label="Yuklanmoqda..." />
-  if (!user) return <Navigate to="/auth" replace />
+  if (loading) return <FullPageSpinner label="Yuklanmoqda..." />
+  if (!user || isSessionExpired()) return <Navigate to="/auth" replace />
+  if (!profile) return <Navigate to="/auth" replace />
   if (profile && (profile.is_active === false || profile.deleted_at || (profile as any).is_deleted)) {
     return <Navigate to="/auth" replace />
   }
@@ -68,17 +69,18 @@ function AppRoutes() {
   const { user, profile, loading } = useAuth()
   const location = useLocation()
 
-  // Remember active location across refreshes
+  // Remember active location across refreshes only during valid session
   useEffect(() => {
-    if (location.pathname && location.pathname !== '/auth') {
+    if (location.pathname && location.pathname !== '/auth' && !isSessionExpired()) {
       sessionStorage.setItem('crm_last_route', location.pathname + location.search)
     }
   }, [location.pathname, location.search])
 
-  if (loading || (user && !profile)) {
+  if (loading) {
     return <FullPageSpinner label="Tizim yuklanmoqda..." />
   }
 
+  const isValidUser = user && profile && !isSessionExpired()
   const isSuperAdmin = profile?.role === 'super_admin' || (profile?.email || '').toLowerCase() === 'umidjonsodiqov550@gmail.com'
   const isCashier = profile?.role === 'cashier'
   const canAccessCashier = isCashier || isSuperAdmin
@@ -88,7 +90,7 @@ function AppRoutes() {
       <Route
         path="/auth"
         element={
-          user ? (
+          isValidUser ? (
             <Navigate to={sessionStorage.getItem('crm_last_route') || (isCashier ? "/cashier" : "/")} replace />
           ) : (
             <AuthPage />

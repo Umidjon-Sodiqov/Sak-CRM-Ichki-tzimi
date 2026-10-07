@@ -76,9 +76,12 @@ export function isSessionExpired(): boolean {
   try {
     const loginTimeStr = localStorage.getItem('crm_session_login_time')
     if (!loginTimeStr) {
-      // If user had an existing session before this update without timestamp, initialize it now
-      recordSessionLoginTime()
-      return false
+      const localSession = localStorage.getItem('crm_local_session')
+      if (localSession) {
+        recordSessionLoginTime()
+        return false
+      }
+      return true
     }
     const loginTime = parseInt(loginTimeStr, 10)
     if (isNaN(loginTime)) return true
@@ -311,12 +314,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const verifySession = () => {
       const remainingMs = getSessionRemainingMs()
-      if (remainingMs <= 0 || isSessionExpired()) {
+      const expired = isSessionExpired() || remainingMs <= 0
+      if (expired) {
         toast.error("Login vaqti (15 daqiqa) tugadi. Iltimos, xavfsizlik uchun tizimga qaytadan kiring.", {
           id: 'session-expired-toast',
           duration: 6000,
         })
-        signOut()
+        signOut('session_expired')
       } else if (remainingMs <= 60_000 && !warned1Min) {
         warned1Min = true
         toast("Sessiya xavfsizligi: Tizimdan chiqishga 1 daqiqa qoldi.", {
@@ -341,13 +345,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // Check 15-minute session expiration first
     if (isSessionExpired()) {
-      localStorage.removeItem('crm_local_session')
-      localStorage.removeItem('crm_local_profile')
-      clearSessionLoginTime()
+      try {
+        localStorage.removeItem('crm_local_session')
+        localStorage.removeItem('crm_local_profile')
+        clearSessionLoginTime()
+        sessionStorage.removeItem('crm_last_route')
+      } catch (e) {}
       try { fbSignOut(auth) } catch (e) {}
       setUser(null)
       setProfile(null)
       setLoading(false)
+      if (window.location.pathname !== '/auth' && !window.location.pathname.startsWith('/client')) {
+        window.location.href = '/auth'
+      }
       return
     }
 
@@ -867,16 +877,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const signOut = async () => {
-    localStorage.removeItem('crm_local_session')
-    localStorage.removeItem('crm_local_profile')
-    clearSessionLoginTime()
+  const signOut = async (_reason?: string) => {
+    try {
+      localStorage.removeItem('crm_local_session')
+      localStorage.removeItem('crm_local_profile')
+      sessionStorage.removeItem('crm_last_route')
+      clearSessionLoginTime()
+    } catch (e) {}
+
     setUser(null)
     setProfile(null)
+    setLoading(false)
+
     try {
       await fbSignOut(auth)
     } catch (e) {
       console.warn('Signout failed:', e)
+    }
+
+    // Force hard redirect to /auth so no leftover memory state or guards block the login screen
+    if (window.location.pathname !== '/auth' && !window.location.pathname.startsWith('/client')) {
+      window.location.href = '/auth'
     }
   }
 
