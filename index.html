@@ -22,6 +22,17 @@
         } catch (err) {}
       })();
     </script>
+    <script>
+      (function() {
+        try {
+          if (window.location.pathname && window.location.pathname !== '/' && window.location.pathname !== '/index.html') {
+            var raw = window.location.pathname.replace(/^\/+/, '');
+            var newUrl = '/#/' + raw + window.location.search;
+            window.location.replace(newUrl);
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/crm-icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SAK PRIME TRAVEL</title>

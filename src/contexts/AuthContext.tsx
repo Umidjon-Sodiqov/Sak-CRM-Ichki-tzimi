@@ -355,8 +355,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null)
       setProfile(null)
       setLoading(false)
-      if (window.location.pathname !== '/auth' && !window.location.pathname.startsWith('/client')) {
-        window.location.href = '/auth'
+      // In HashRouter, navigate to /#/auth cleanly
+      if (window.location.pathname !== '/' && window.location.pathname !== '/index.html') {
+        window.location.replace('/#/auth')
+      } else {
+        window.location.hash = '#/auth'
       }
       return
     }
@@ -895,9 +898,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       console.warn('Signout failed:', e)
     }
 
-    // Force hard redirect to /auth so no leftover memory state or guards block the login screen
-    if (window.location.pathname !== '/auth' && !window.location.pathname.startsWith('/client')) {
-      window.location.href = '/auth'
+    // Force redirect to /#/auth in HashRouter
+    if (window.location.pathname !== '/' && window.location.pathname !== '/index.html') {
+      window.location.replace('/#/auth')
+    } else {
+      window.location.hash = '#/auth'
     }
   }
 

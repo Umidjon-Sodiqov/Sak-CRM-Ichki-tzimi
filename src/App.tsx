@@ -97,6 +97,7 @@ function AppRoutes() {
           )
         }
       />
+      <Route path="/login" element={<Navigate to="/auth" replace />} />
 
       <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
         <Route index element={isCashier ? <Navigate to="/cashier" replace /> : <Dashboard />} />
