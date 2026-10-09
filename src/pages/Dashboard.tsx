@@ -156,7 +156,9 @@ export default function Dashboard() {
   const isCashier = profile?.role === 'cashier'
   const canAccessCashier = isCashier || isAdmin
 
-  const pendingCashierCount = (allClients || []).filter(c => c.status === 'pending' || c.payment_status === 'pending').length
+  const pendingCashierCount = (allClients || []).filter(
+    (c) => (c.status === 'pending' || c.payment_status === 'pending') && (c.created_at ? isToday(new Date(c.created_at)) : false)
+  ).length
 
   // Financial calculations: Kirim, Chiqim, Sof Foyda
   const financialStats = useMemo(() => {

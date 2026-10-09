@@ -16,6 +16,7 @@ import ManagerProfileModal from '../modals/ManagerProfileModal'
 import SmartOptimizerModal from '../modals/SmartOptimizerModal'
 import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
 import { useMemo, useState } from 'react'
+import { isToday } from 'date-fns'
 import clsx from 'clsx'
 
 interface SidebarProps {
@@ -43,7 +44,9 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
   const isCashier = profile?.role === 'cashier'
   const canAccessCashier = isCashier || isSuperAdmin
-  const pendingCount = allClients.filter(c => c.status === 'pending' || c.payment_status === 'pending').length
+  const pendingCount = allClients.filter(
+    (c) => (c.status === 'pending' || c.payment_status === 'pending') && (c.created_at ? isToday(new Date(c.created_at)) : false)
+  ).length
 
   const navItems = [
     { key: 'dashboard', path: '/', icon: LayoutDashboard, end: true, label: 'Dashboard' },

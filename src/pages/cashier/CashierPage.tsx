@@ -32,12 +32,24 @@ export default function CashierPage() {
 
   const [soundEnabled, setSoundEnabled] = useState(true)
   const [soundPreset, setSoundPreset] = useState<SoundPreset>(soundNotifier.getPreset())
-  const [filterTab, setFilterTab] = useState<'pending' | 'completed' | 'all'>('pending')
+  const [filterTab, setFilterTab] = useState<'pending' | 'completed' | 'all' | 'history'>('pending')
   const [search, setSearch] = useState('')
   const [selectedClient, setSelectedClient] = useState<Client | null>(null)
   const [paymentType, setPaymentType] = useState<PaymentType>('cash')
   const [processing, setProcessing] = useState(false)
   const previousPendingCount = useRef<number | null>(null)
+
+  // Safe daily date checker (Kunlik tekshiruv)
+  const isClientToday = (dateVal?: any): boolean => {
+    if (!dateVal) return false
+    try {
+      const d = new Date(dateVal)
+      if (isNaN(d.getTime())) return false
+      return isToday(d)
+    } catch {
+      return false
+    }
+  }
 
   // Manager details resolver
   const getManager = (c: Client) => {
@@ -97,14 +109,15 @@ export default function CashierPage() {
             qc.invalidateQueries({ queryKey: ['revenue-stats'] })
             qc.invalidateQueries({ queryKey: ['payments'] })
 
-            if (newClient.status === 'pending' || newClient.payment_status === 'pending') {
+            // Only trigger notifications for TODAY'S pending items
+            if ((newClient.status === 'pending' || newClient.payment_status === 'pending') && isClientToday(newClient.created_at)) {
               if (soundEnabled) soundNotifier.playNewOrderSound()
               const mgrInfo = getManager(newClient)
               toast.custom((t) => (
                 <div id={`toast-order-${newClient.id}`} className={`${t.visible ? 'animate-enter' : 'animate-leave'} bg-amber-500 text-white p-4 rounded-xl shadow-lg flex items-center gap-3 border border-amber-400`}>
                   <Sparkles size={20} className="animate-spin text-white flex-shrink-0" />
                   <div>
-                    <p className="font-bold text-sm">Yangi ariza keldi!</p>
+                    <p className="font-bold text-sm">Yangi kunlik ariza keldi!</p>
                     <p className="text-xs text-amber-100 font-semibold">Menejer: {mgrInfo.name}</p>
                     <p className="text-xs text-amber-50">{newClient.first_name} {newClient.last_name || ''} · {newClient.service_type || 'Xizmat'}</p>
                   </div>
@@ -137,20 +150,29 @@ export default function CashierPage() {
     }
   }, [user, qc, soundEnabled])
 
-  // Detect new pending items for sound notification
+  // Detect new pending items for sound notification (only today's pending items)
   useEffect(() => {
     if (!clients) return
-    const currentPending = clients.filter(c => c.status === 'pending' || c.payment_status === 'pending').length
+    const currentPending = clients.filter(c => (c.status === 'pending' || c.payment_status === 'pending') && isClientToday(c.created_at)).length
     if (previousPendingCount.current !== null && currentPending > previousPendingCount.current) {
       if (soundEnabled) soundNotifier.playNewOrderSound()
     }
     previousPendingCount.current = currentPending
   }, [clients, soundEnabled])
 
-  // Statistics calculation for today
-  const todayClients = (clients || []).filter(c => isToday(new Date(c.created_at)))
-  const todayCompleted = todayClients.filter(c => c.status === 'completed' || c.payment_status === 'completed' || c.status === 'active')
-  const pendingList = (clients || []).filter(c => c.status === 'pending' || c.payment_status === 'pending')
+  // Statistics calculation for today (kunlik)
+  const todayClients = (clients || []).filter(c => isClientToday(c.created_at))
+  const todayCompleted = (clients || []).filter(c => {
+    const isCompleted = c.status === 'completed' || c.payment_status === 'completed' || c.status === 'active'
+    const dateStr = c.cashier_confirmed_at || c.updated_at || c.created_at
+    return isCompleted && isClientToday(dateStr)
+  })
+
+  // KUNLIK to'lov kutayotganlar (umumiy to'lov kutishdagilar chiqarilmaydi, faqat bugungi)
+  const pendingList = (clients || []).filter(c => {
+    const isPending = c.status === 'pending' || c.payment_status === 'pending'
+    return isPending && isClientToday(c.created_at)
+  })
 
   const todayIncome = todayCompleted.reduce((acc, c) => acc + (Number(c.service_price || c.amount) || 0), 0)
   const todayExpense = todayCompleted.reduce((acc, c) => acc + (Number(c.service_cost) || 0), 0)
@@ -171,13 +193,25 @@ export default function CashierPage() {
   })
   const managerStats = Array.from(managerStatsMap.values())
 
-  // Filtered clients
+  // Filtered clients: strictly kunlik to'lov kutilmoqda
   const filteredClients = (clients || []).filter(c => {
     const isPending = c.status === 'pending' || c.payment_status === 'pending'
     const isCompleted = c.status === 'completed' || c.payment_status === 'completed' || c.status === 'active'
 
-    if (filterTab === 'pending' && !isPending) return false
-    if (filterTab === 'completed' && !isCompleted) return false
+    if (filterTab === 'pending') {
+      // FAQAT BUGUNGI TO'LOV KUTILAYOTGANLAR (UMUMIY KUTILAYOTGANLAR CHIQARILMAYDI)
+      if (!isPending || !isClientToday(c.created_at)) return false
+    } else if (filterTab === 'completed') {
+      // Bugun to'langanlar
+      const isCompletedToday = isCompleted && isClientToday(c.cashier_confirmed_at || c.updated_at || c.created_at)
+      if (!isCompletedToday) return false
+    } else if (filterTab === 'all') {
+      // Bugungi barcha arizalar
+      if (!isClientToday(c.created_at)) return false
+    } else if (filterTab === 'history') {
+      // Barcha vaqt bo'yicha to'langanlar (tarix)
+      if (!isCompleted) return false
+    }
 
     if (search.trim()) {
       const q = search.toLowerCase()
@@ -430,13 +464,16 @@ export default function CashierPage() {
 
         <div className="card p-5 border-l-4 border-l-amber-500 bg-white">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">Kutilayotgan To'lovlar</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">Kunlik Kutilayotgan To'lovlar</span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">Faqat Bugun</span>
+            </div>
             <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
               <Clock size={18} />
             </div>
           </div>
           <p className="text-2xl font-black text-amber-600 mt-2">{pendingList.length} ta ariza</p>
-          <p className="text-xs text-neutral-400 mt-1">{formatUzbekCurrency(pendingTotal)} kutilmoqda</p>
+          <p className="text-xs text-neutral-400 mt-1">{formatUzbekCurrency(pendingTotal)} kutilmoqda (kunlik)</p>
         </div>
       </div>
 
@@ -444,7 +481,7 @@ export default function CashierPage() {
       <div className="card overflow-hidden">
         {/* Navigation Tabs and Search */}
         <div className="p-4 border-b border-neutral-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={() => setFilterTab('pending')}
               className={clsx(
@@ -455,7 +492,7 @@ export default function CashierPage() {
               )}
             >
               <Clock size={16} />
-              <span>To'lov kutilmoqda</span>
+              <span>To'lov kutilmoqda (Kunlik)</span>
               {pendingList.length > 0 && (
                 <span className={clsx(
                   'px-2 py-0.5 text-xs rounded-full font-black',
@@ -476,7 +513,7 @@ export default function CashierPage() {
               )}
             >
               <CheckCircle2 size={16} />
-              <span>Bajarilgan / To'langan</span>
+              <span>Bugun to'langan ({todayCompleted.length})</span>
             </button>
 
             <button
@@ -488,7 +525,20 @@ export default function CashierPage() {
                   : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
               )}
             >
-              <span>Barchasi</span>
+              <span>Bugungi barchasi ({todayClients.length})</span>
+            </button>
+
+            <button
+              onClick={() => setFilterTab('history')}
+              className={clsx(
+                'px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all',
+                filterTab === 'history'
+                  ? 'bg-slate-700 text-white shadow-sm'
+                  : 'bg-neutral-100 text-neutral-500 hover:bg-neutral-200'
+              )}
+              title="Barcha to'langanlar tarixi (chekni qayta chiqarish uchun)"
+            >
+              <span>Barcha to'langanlar (Tarix)</span>
             </button>
           </div>
 
