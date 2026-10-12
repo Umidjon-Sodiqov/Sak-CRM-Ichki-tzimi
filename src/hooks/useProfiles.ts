@@ -123,8 +123,12 @@ export function useProfiles() {
             ...d.data(),
           } as Profile))
           .filter((p) => {
-            if (deletedIds.includes(p.id)) return false
+            // If profile is explicitly restored/active in Firestore, do NOT filter by stale localStorage
+            if (p.is_deleted === false && !p.deleted_at) {
+              return true
+            }
             if (p.deleted_at || (p as any).is_deleted) return false
+            if (deletedIds.includes(p.id)) return false
             const isBanned = isUserMatchedInBans({ id: p.id, email: p.email, fullName: p.full_name, phone: p.phone }, bans)
             if (isBanned.banned && isBanned.record?.action === 'deleted') return false
             return true
@@ -136,6 +140,15 @@ export function useProfiles() {
             }
             return p
           })
+
+        // Clean up any stale entries in localStorage crm_deleted_user_ids for restored profiles
+        try {
+          const restoredIds = list.map((p) => p.id)
+          const updatedDeletedIds = deletedIds.filter((id) => !restoredIds.includes(id))
+          if (updatedDeletedIds.length !== deletedIds.length) {
+            localStorage.setItem('crm_deleted_user_ids', JSON.stringify(updatedDeletedIds))
+          }
+        } catch (e) {}
 
         const localUsers = (JSON.parse(localStorage.getItem('crm_local_users') || '[]') as any[])
           .filter((u) => !deletedIds.includes(u.id) && !isUserMatchedInBans(u, bans).banned)

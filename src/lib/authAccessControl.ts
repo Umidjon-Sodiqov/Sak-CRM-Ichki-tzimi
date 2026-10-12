@@ -401,16 +401,6 @@ export async function unbanUserInCloud(params: {
   fullName?: string | null
   phone?: string | null
 }): Promise<void> {
-  // CRITICAL GUARD: Never unban or reactivate a permanently deleted user!
-  try {
-    const bans = await getAuthBansFromCloud()
-    const targetRec = bans.blocked_ids[params.id] || (params.email ? bans.blocked_emails[params.email.toLowerCase()] : undefined)
-    if (targetRec && targetRec.action === 'deleted') {
-      console.warn('Cannot unban permanently deleted user:', params.id)
-      return
-    }
-  } catch (e) {}
-
   const timestamp = new Date().toISOString()
 
   // 1. Remove from auth_bans in Firestore
@@ -436,7 +426,31 @@ export async function unbanUserInCloud(params: {
     console.warn('Error removing ban from Firestore:', err)
   }
 
-  // 2. Update profile in Firestore to is_active: true
+  // Also remove from deleted_registry if user was previously deleted
+  try {
+    const delSnap = await getDoc(doc(db, 'system_metadata', 'deleted_registry'))
+    if (delSnap.exists()) {
+      const dData = delSnap.data() as any
+      const ids = (dData.ids || []).filter((id: string) => id !== params.id)
+      const targetEmail = params.email?.toLowerCase().trim()
+      const prefix = targetEmail ? targetEmail.split('@')[0] : ''
+      const emails = (dData.emails || []).filter(
+        (e: string) => e !== targetEmail && (!prefix || !e.startsWith(`${prefix}@`))
+      )
+      const usernames = (dData.usernames || []).filter((u: string) => !prefix || u !== prefix)
+      const targetPhone = cleanDigits(params.phone)
+      const phones = (dData.phones || []).filter((p: string) => !targetPhone || p !== targetPhone)
+      await setDoc(doc(db, 'system_metadata', 'deleted_registry'), {
+        ids,
+        emails,
+        usernames,
+        phones,
+        updated_at: timestamp,
+      })
+    }
+  } catch (e) {}
+
+  // 2. Update profile in Firestore to is_active: true, is_deleted: false
   try {
     await updateDoc(doc(db, 'profiles', params.id), {
       is_active: true,
@@ -452,12 +466,20 @@ export async function unbanUserInCloud(params: {
   // 3. Update local caches
   try {
     const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-    const updatedUsers = localUsers.map((u: any) => (u.id === params.id ? { ...u, is_active: true } : u))
+    const updatedUsers = localUsers.map((u: any) =>
+      u.id === params.id ? { ...u, is_active: true, is_deleted: false } : u
+    )
     localStorage.setItem('crm_local_users', JSON.stringify(updatedUsers))
 
     const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-    const updatedStaff = localStaff.map((s: any) => (s.id === params.id ? { ...s, is_active: true } : s))
+    const updatedStaff = localStaff.map((s: any) =>
+      s.id === params.id ? { ...s, is_active: true, is_deleted: false } : s
+    )
     localStorage.setItem('crm_local_staff', JSON.stringify(updatedStaff))
+
+    const delIds = JSON.parse(localStorage.getItem('crm_deleted_user_ids') || '[]')
+    const cleanedDelIds = delIds.filter((id: string) => id !== params.id)
+    localStorage.setItem('crm_deleted_user_ids', JSON.stringify(cleanedDelIds))
   } catch (e) {}
 }
 
