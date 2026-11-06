@@ -4,7 +4,8 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   ArrowLeft, Edit2, Trash2, Phone, Mail, Building2, Clock, Calendar,
   User, Tag, Save, X, Loader2, Plus, Paperclip, Download, ExternalLink,
-  CreditCard, DollarSign, MessageSquare, Printer, Plane, Smartphone, Ticket, Globe, Compass, Lock
+  CreditCard, DollarSign, MessageSquare, Printer, Plane, Smartphone, Ticket, Globe, Compass, Lock,
+  TrendingDown, TrendingUp, Sparkles, AlertCircle, Briefcase, FileText, Percent
 } from 'lucide-react'
 import {
   useClient, useUpdateClient, useDeleteClient,
@@ -13,11 +14,14 @@ import {
 } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
 import { usePayments, useCreatePayment, useDeletePayment } from '../../hooks/usePayments'
+import { useServices } from '../../hooks/useServices'
+import { formatUzbekCurrency, SERVICES_LIST } from '../../lib/services'
 import { useI18n } from '../../i18n'
 import Badge from '../../components/ui/Badge'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import Modal from '../../components/ui/Modal'
 import ReceiptModal from '../../components/cashier/ReceiptModal'
+import EditClientModal from '../../components/modals/EditClientModal'
 import { FormSkeleton } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { format, formatDistanceToNow, startOfDay } from 'date-fns'
@@ -168,7 +172,9 @@ export default function ClientDetailPage() {
   const createPayment = useCreatePayment()
   const deletePayment = useDeletePayment()
 
+  const { data: servicesList = SERVICES_LIST } = useServices()
   const [editing, setEditing] = useState(false)
+  const [editModalOpen, setEditModalOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [noteText, setNoteText] = useState('')
   const [uploadingFile, setUploadingFile] = useState(false)
@@ -195,6 +201,9 @@ export default function ClientDetailPage() {
       return
     }
 
+    const priceVal = client.service_price !== undefined ? Number(client.service_price) : (Number(client.amount) || 0)
+    const costVal = Number(client.service_cost || 0)
+
     setFormData({
       first_name: client.first_name,
       last_name: client.last_name,
@@ -205,7 +214,10 @@ export default function ClientDetailPage() {
       end_time: client.end_time ? client.end_time.slice(0, 16) : '',
       notes: client.notes || '',
       assigned_to: client.assigned_to || '',
-      amount: client.amount ? String(client.amount) : '',
+      service_type: client.service_type || '',
+      service_price: String(priceVal),
+      amount: String(priceVal),
+      service_cost: String(costVal),
     })
     setEditing(true)
   }
@@ -218,6 +230,11 @@ export default function ClientDetailPage() {
       return
     }
     try {
+      const kirimNum = parseFloat(formData.service_price || formData.amount || '0') || 0
+      const chiqimNum = parseFloat(formData.service_cost || '0') || 0
+      const netProfit = Math.max(0, kirimNum - chiqimNum)
+      const commission = Math.round(netProfit * 0.40)
+
       await updateClient.mutateAsync({
         id: client.id,
         data: {
@@ -227,21 +244,26 @@ export default function ClientDetailPage() {
           end_time: formData.end_time || null,
           notes: formData.notes || null,
           assigned_to: formData.assigned_to || null,
-          amount: formData.amount ? parseFloat(formData.amount) : null,
-          status: formData.status as ClientStatus,
+          service_type: formData.service_type || client.service_type || null,
+          service_price: kirimNum,
+          amount: kirimNum,
+          service_cost: chiqimNum,
+          net_profit: netProfit,
+          manager_commission_amount: commission,
+          status: (formData.status as ClientStatus) || client.status,
         },
       })
       try {
         await addDoc(collection(db, 'activity_logs'), {
-          user_id: (user as any)?.uid || (user as any)?.id || '',
+          user_id: profile?.id || (user as any)?.uid || (user as any)?.id || '',
           action: 'update',
           entity_type: 'client',
           entity_id: client.id,
-          description: `Mijoz ma'lumotlari yangilandi: ${client.first_name} ${client.last_name}`,
+          description: `Ariza moliyaviy ma'lumotlari tahrirlandi: ${client.first_name} ${client.last_name} (Kirim: ${formatUzbekCurrency(kirimNum)}, Chiqim: ${formatUzbekCurrency(chiqimNum)})`,
           created_at: new Date().toISOString(),
         })
       } catch (e) {}
-      toast.success('Mijoz yangilandi')
+      toast.success(`Mijoz yangilandi: Kirim ${formatUzbekCurrency(kirimNum)}, Chiqim ${formatUzbekCurrency(chiqimNum)}`)
       setEditing(false)
     } catch (err: any) { toast.error(err.message) }
   }
@@ -375,7 +397,15 @@ export default function ClientDetailPage() {
           {canUserManageClient(profile, client) ? (
             !editing ? (
               <>
-                <button className="btn-secondary btn-sm" onClick={startEdit}><Edit2 size={13} />{t('edit')}</button>
+                <button
+                  className="btn-primary btn-sm flex items-center gap-1.5 shadow-xs"
+                  onClick={() => setEditModalOpen(true)}
+                  title="Arizaning barcha moliyaviy ma'lumotlarini (Kirim, Chiqim, Xizmat turi) to'liq tahrirlash"
+                >
+                  <Edit2 size={13} />
+                  <span>Kirim & Chiqimni tahrirlash</span>
+                </button>
+                <button className="btn-secondary btn-sm" onClick={startEdit}><FileText size={13} />{t('edit')}</button>
                 <button className="btn-danger btn-sm" onClick={() => setDeleteOpen(true)}><Trash2 size={13} />{t('delete')}</button>
               </>
             ) : (
@@ -398,23 +428,43 @@ export default function ClientDetailPage() {
         </div>
       </div>
 
-      {/* Stat cards */}
+      {/* Stat cards: Kirim, Chiqim, Sof Foyda, 40% Menejer ulushi */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="card p-4">
-          <p className="text-xs text-neutral-400">Shartnoma miqdori</p>
-          <p className="text-base font-bold text-neutral-900 mt-1">{client.amount ? formatCurrency(client.amount) : '—'}</p>
+        <div className="card p-4 bg-white border border-emerald-100 shadow-2xs">
+          <p className="text-xs text-neutral-500 font-semibold flex items-center gap-1">
+            <TrendingUp size={12} className="text-emerald-600" />
+            <span>Kirim (Mijoz to'lovi)</span>
+          </p>
+          <p className="text-base font-black text-emerald-700 mt-1">
+            {formatUzbekCurrency(Number(client.service_price !== undefined ? client.service_price : (client.amount || 0)))}
+          </p>
         </div>
-        <div className="card p-4">
-          <p className="text-xs text-neutral-400">Jami to'lovlar</p>
-          <p className="text-base font-bold text-success-600 mt-1">{formatCurrency(totalPayments)}</p>
+        <div className="card p-4 bg-white border border-rose-100 shadow-2xs">
+          <p className="text-xs text-neutral-500 font-semibold flex items-center gap-1">
+            <TrendingDown size={12} className="text-rose-600" />
+            <span>Chiqim (Tannarx / Boj)</span>
+          </p>
+          <p className="text-base font-black text-rose-700 mt-1">
+            {Number(client.service_cost || 0) > 0 ? `-${formatUzbekCurrency(Number(client.service_cost))}` : '0 so\'m'}
+          </p>
         </div>
-        <div className="card p-4">
-          <p className="text-xs text-neutral-400">To'lovlar soni</p>
-          <p className="text-base font-bold text-neutral-900 mt-1">{payments?.length ?? 0}</p>
+        <div className="card p-4 bg-white border border-indigo-100 shadow-2xs">
+          <p className="text-xs text-neutral-500 font-semibold flex items-center gap-1">
+            <DollarSign size={12} className="text-indigo-600" />
+            <span>Sof Foyda</span>
+          </p>
+          <p className="text-base font-black text-indigo-700 mt-1">
+            {formatUzbekCurrency(Math.max(0, Number(client.service_price !== undefined ? client.service_price : (client.amount || 0)) - Number(client.service_cost || 0)))}
+          </p>
         </div>
-        <div className="card p-4">
-          <p className="text-xs text-neutral-400">Fayllar</p>
-          <p className="text-base font-bold text-neutral-900 mt-1">{attachments?.length ?? 0}</p>
+        <div className="card p-4 bg-white border border-amber-100 shadow-2xs">
+          <p className="text-xs text-neutral-500 font-semibold flex items-center gap-1">
+            <Percent size={12} className="text-amber-600" />
+            <span>Menejer Ulushi (40%)</span>
+          </p>
+          <p className="text-base font-black text-amber-700 mt-1">
+            {formatUzbekCurrency(Math.round(Math.max(0, Number(client.service_price !== undefined ? client.service_price : (client.amount || 0)) - Number(client.service_cost || 0)) * 0.40))}
+          </p>
         </div>
       </div>
 
@@ -450,6 +500,49 @@ export default function ClientDetailPage() {
                     <div><label className="label">Ism *</label><input className="input" value={formData.first_name ?? ''} onChange={e => setFormData(f => ({ ...f, first_name: e.target.value }))} /></div>
                     <div><label className="label">Familiya</label><input className="input" value={formData.last_name ?? ''} onChange={e => setFormData(f => ({ ...f, last_name: e.target.value }))} /></div>
                     <div><label className="label">Telefon *</label><input className="input" value={formData.phone ?? ''} onChange={e => setFormData(f => ({ ...f, phone: e.target.value }))} /></div>
+                    <div>
+                      <label className="label">Xizmat turi</label>
+                      <select
+                        className="input"
+                        value={formData.service_type ?? ''}
+                        onChange={e => {
+                          const srvName = e.target.value
+                          const found = servicesList.find(s => s.name === srvName)
+                          setFormData(f => ({
+                            ...f,
+                            service_type: srvName,
+                            service_price: found && found.kirim > 0 ? String(found.kirim) : f.service_price,
+                            service_cost: found && found.chiqim > 0 ? String(found.chiqim) : f.service_cost,
+                          }))
+                        }}
+                      >
+                        <option value="">-- Xizmatni tanlang --</option>
+                        {formData.service_type && !servicesList.some(s => s.name === formData.service_type) && (
+                          <option value={formData.service_type}>{formData.service_type}</option>
+                        )}
+                        {servicesList.map(s => <option key={s.id} value={s.name}>{s.name} ({formatUzbekCurrency(s.kirim)})</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="label font-bold text-emerald-800">Kirim (Mijoz to'lovi - so'm) *</label>
+                      <input
+                        className="input font-bold font-mono text-emerald-700"
+                        type="number"
+                        min="0"
+                        value={formData.service_price ?? formData.amount ?? ''}
+                        onChange={e => setFormData(f => ({ ...f, service_price: e.target.value, amount: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label className="label font-bold text-rose-800">Chiqim (Tannarx / Davlat boji - so'm)</label>
+                      <input
+                        className="input font-bold font-mono text-rose-700"
+                        type="number"
+                        min="0"
+                        value={formData.service_cost ?? '0'}
+                        onChange={e => setFormData(f => ({ ...f, service_cost: e.target.value }))}
+                      />
+                    </div>
                     <div><label className="label">Email</label><input className="input" type="email" value={formData.email ?? ''} onChange={e => setFormData(f => ({ ...f, email: e.target.value }))} /></div>
                     <div><label className="label">Kompaniya</label><input className="input" value={formData.company ?? ''} onChange={e => setFormData(f => ({ ...f, company: e.target.value }))} /></div>
                     <div><label className="label">Status</label>
@@ -460,7 +553,6 @@ export default function ClientDetailPage() {
                       </select>
                     </div>
                     <div><label className="label">Tugash vaqti</label><input className="input" type="datetime-local" value={formData.end_time ?? ''} onChange={e => setFormData(f => ({ ...f, end_time: e.target.value }))} /></div>
-                    <div><label className="label">Miqdor (so'm)</label><input className="input" type="number" value={formData.amount ?? ''} onChange={e => setFormData(f => ({ ...f, amount: e.target.value }))} /></div>
                     <div><label className="label">Mas'ul</label>
                       {isAdmin ? (
                         <select className="input" value={formData.assigned_to ?? ''} onChange={e => setFormData(f => ({ ...f, assigned_to: e.target.value }))}>
@@ -475,12 +567,24 @@ export default function ClientDetailPage() {
                         />
                       )}
                     </div>
+                    <div className="sm:col-span-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between flex-wrap gap-2 text-xs">
+                      <span className="font-bold text-emerald-900">
+                        Hisoblangan Sof Foyda: {formatUzbekCurrency(Math.max(0, (parseFloat(formData.service_price || formData.amount || '0') || 0) - (parseFloat(formData.service_cost || '0') || 0)))}
+                      </span>
+                      <span className="font-bold text-amber-800">
+                        Menejer ulushi (40%): {formatUzbekCurrency(Math.round(Math.max(0, (parseFloat(formData.service_price || formData.amount || '0') || 0) - (parseFloat(formData.service_cost || '0') || 0)) * 0.40))}
+                      </span>
+                    </div>
                     <div className="sm:col-span-2"><label className="label">Izohlar</label><textarea className="input" rows={3} value={formData.notes ?? ''} onChange={e => setFormData(f => ({ ...f, notes: e.target.value }))} /></div>
                   </>
                 ) : (
                   <>
                     {[
+                      { icon: Briefcase, label: 'Xizmat turi', value: client.service_type || 'Belgilanmagan' },
                       { icon: Phone, label: 'Telefon', value: client.phone },
+                      { icon: TrendingUp, label: 'Kirim (Mijoz to\'lovi)', value: formatUzbekCurrency(Number(client.service_price !== undefined ? client.service_price : (client.amount || 0))) },
+                      { icon: TrendingDown, label: 'Chiqim (Tannarx / Boj)', value: Number(client.service_cost || 0) > 0 ? `-${formatUzbekCurrency(Number(client.service_cost))}` : '0 so\'m' },
+                      { icon: DollarSign, label: 'Sof Foyda', value: formatUzbekCurrency(Math.max(0, Number(client.service_price !== undefined ? client.service_price : (client.amount || 0)) - Number(client.service_cost || 0))) },
                       { icon: Mail, label: 'Email', value: client.email || '-' },
                       { icon: Building2, label: 'Kompaniya', value: client.company || '-' },
                       { icon: User, label: "Mas'ul", value: client.manager_name || client.creator_name || (client.assigned_profile as any)?.full_name || (client.creator_profile as any)?.full_name || profiles?.find(p => p.id === client.assigned_to || p.id === client.created_by)?.full_name || '-' },
@@ -517,7 +621,6 @@ export default function ClientDetailPage() {
                           }
                         })()
                       ) : '-' },
-                      { icon: Tag, label: 'Shartnoma miqdori', value: client.amount ? formatCurrency(client.amount) : '-' },
                     ].map(({ icon: Icon, label, value, mono }: { icon: any, label: string, value: any, mono?: boolean }) => (
                       <div key={label} className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-lg bg-neutral-100 flex items-center justify-center flex-shrink-0">
@@ -892,6 +995,13 @@ export default function ClientDetailPage() {
         payment={selectedReceiptPayment}
         cashierName={client?.cashier_profile?.full_name || profile?.full_name || 'Kassir'}
         amount={selectedReceiptPayment?.amount || client?.amount || client?.service_price || 0}
+      />
+
+      {/* Edit Client (Kirim & Chiqim) Full Modal */}
+      <EditClientModal
+        open={editModalOpen}
+        onClose={() => setEditModalOpen(false)}
+        client={client}
       />
     </div>
   )

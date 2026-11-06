@@ -1,9 +1,10 @@
-import React from 'react'
+import React, { useState } from 'react'
 import {
   Archive, User, DollarSign, Plane, Smartphone, Clock,
-  CheckCircle2, RotateCcw, Eye, X
+  CheckCircle2, RotateCcw, Eye, X, Edit2
 } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
+import EditClientModal from '../../components/modals/EditClientModal'
 import { formatUzbekCurrency } from '../../lib/services'
 import type { Client, Profile } from '../../types'
 import { parseISO } from 'date-fns'
@@ -45,6 +46,7 @@ export default function ArchiveClientModal({
   onNavigateProfile,
 }: ArchiveClientModalProps) {
   const { profile } = useAuth()
+  const [editModalOpen, setEditModalOpen] = useState(false)
   if (!client) return null
 
   const getManagerName = () => {
@@ -64,21 +66,32 @@ export default function ArchiveClientModal({
   const profit = kirim - chiqim
 
   return (
+    <>
     <Modal
       open={!!client}
       onClose={onClose}
       title="Arxivlangan Ariza Tafsilotlari"
       size="xl"
       footer={
-        <div className="flex items-center justify-between w-full">
+        <div className="flex items-center justify-between w-full flex-wrap gap-2">
           {canUserManageClient(profile, client) ? (
-            <button
-              onClick={() => onRestore(client)}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-neutral-100 hover:bg-neutral-200 text-neutral-800 flex items-center gap-1.5 transition-colors"
-            >
-              <RotateCcw size={14} />
-              <span>Joriy ro'yxatga qaytarish</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setEditModalOpen(true)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-primary-50 text-primary-700 hover:bg-primary-100 flex items-center gap-1.5 transition-colors border border-primary-200"
+                title="Arxivdagi arizani tahrirlash (Kirim & Chiqim)"
+              >
+                <Edit2 size={14} />
+                <span>Tahrirlash</span>
+              </button>
+              <button
+                onClick={() => onRestore(client)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-neutral-100 hover:bg-neutral-200 text-neutral-800 flex items-center gap-1.5 transition-colors"
+              >
+                <RotateCcw size={14} />
+                <span>Joriy ro'yxatga qaytarish</span>
+              </button>
+            </div>
           ) : <div />}
 
           <div className="flex items-center gap-2">
@@ -242,5 +255,15 @@ export default function ArchiveClientModal({
         )}
       </div>
     </Modal>
+
+    <EditClientModal
+      open={editModalOpen}
+      onClose={() => {
+        setEditModalOpen(false)
+        onClose()
+      }}
+      client={client}
+    />
+    </>
   )
 }

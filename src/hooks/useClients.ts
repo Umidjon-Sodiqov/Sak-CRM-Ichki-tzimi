@@ -220,10 +220,21 @@ export function useClient(id: string) {
           const data = { id: clientDoc.id, ...clientDoc.data() } as Client
           return data
         }
+        // Also check archived_clients collection in case client is in archive
+        const archDoc = await getDoc(doc(db, 'archived_clients', id))
+        if (archDoc.exists()) {
+          const data = { id: archDoc.id, ...archDoc.data() } as Client
+          return data
+        }
         return null
       } catch (err) {
         console.warn('Could not load client from Firestore, checking local backup:', err)
-        const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+        const localClients = JSON.parse(
+          localStorage.getItem('crm_local_clients') ||
+          localStorage.getItem('crm_block_active_clients') ||
+          localStorage.getItem('crm_block_archived_clients') ||
+          '[]'
+        )
         const found = localClients.find((c: any) => c.id === id && !c.deleted_at)
         return (found || null) as Client | null
       }
@@ -332,23 +343,79 @@ export function useUpdateClient() {
   return useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<Client> }) => {
       const now = new Date().toISOString()
-      const updates = {
+
+      // Read current record from local stores to have baseline for calculations
+      const allLocal = [
+        ...JSON.parse(localStorage.getItem('crm_local_clients') || '[]'),
+        ...JSON.parse(localStorage.getItem('crm_block_active_clients') || '[]'),
+        ...JSON.parse(localStorage.getItem('crm_block_archived_clients') || '[]'),
+      ]
+      const existing = allLocal.find((c: any) => c.id === id) || {}
+
+      const hasPriceUpdate = data.service_price !== undefined || data.amount !== undefined
+      const hasCostUpdate = data.service_cost !== undefined
+
+      let finalPrice = Number(existing.service_price ?? existing.amount ?? 0)
+      if (data.service_price !== undefined) {
+        finalPrice = Number(data.service_price) || 0
+      } else if (data.amount !== undefined) {
+        finalPrice = Number(data.amount) || 0
+      }
+
+      let finalCost = Number(existing.service_cost ?? 0)
+      if (data.service_cost !== undefined) {
+        finalCost = Number(data.service_cost) || 0
+      }
+
+      const updates: any = {
         ...data,
         updated_at: now,
       }
 
-      try {
-        await updateDoc(doc(db, 'clients', id), updates)
-      } catch (err) {
-        console.warn('Firestore updateDoc error, continuing with local update:', err)
+      if (hasPriceUpdate || hasCostUpdate) {
+        const netProfit = Math.max(0, finalPrice - finalCost)
+        const managerCommission = Math.round(netProfit * 0.40)
+
+        updates.service_price = finalPrice
+        updates.amount = finalPrice
+        updates.service_cost = finalCost
+        updates.net_profit = netProfit
+        updates.manager_commission_amount = managerCommission
       }
 
-      // Update local storage
-      const localClients = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
-      const updatedList = localClients.map((c: any) =>
-        c.id === id ? { ...c, ...updates } : c
-      )
-      localStorage.setItem('crm_local_clients', JSON.stringify(updatedList))
+      // 1. Write to Firestore 'clients' collection with merge: true
+      try {
+        await setDoc(doc(db, 'clients', id), updates, { merge: true })
+      } catch (err) {
+        console.warn('Firestore setDoc clients error:', err)
+      }
+
+      // 2. Also check and update 'archived_clients' collection if the item is archived
+      try {
+        const archRef = doc(db, 'archived_clients', id)
+        const archSnap = await getDoc(archRef)
+        if (archSnap.exists()) {
+          await setDoc(archRef, updates, { merge: true })
+        }
+      } catch (err) {
+        console.warn('Firestore update archived_clients note:', err)
+      }
+
+      // 3. Update all local caches consistently
+      const updateStore = (key: string) => {
+        try {
+          const list = JSON.parse(localStorage.getItem(key) || '[]')
+          const updated = list.map((c: any) => (c.id === id ? { ...c, ...updates } : c))
+          localStorage.setItem(key, JSON.stringify(updated))
+          return updated
+        } catch (e) {
+          return []
+        }
+      }
+
+      const updatedList = updateStore('crm_local_clients')
+      updateStore('crm_block_active_clients')
+      updateStore('crm_block_archived_clients')
 
       const result = updatedList.find((c: any) => c.id === id) || { id, ...updates }
 
@@ -380,11 +447,13 @@ export function useUpdateClient() {
     },
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['archived_clients'] })
       qc.invalidateQueries({ queryKey: ['cashier-clients'] })
       qc.invalidateQueries({ queryKey: ['clients', id] })
       qc.invalidateQueries({ queryKey: ['payments'] })
       qc.invalidateQueries({ queryKey: ['revenue-stats'] })
       qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
     },
   })
 }

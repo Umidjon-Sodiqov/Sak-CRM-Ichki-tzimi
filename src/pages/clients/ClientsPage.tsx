@@ -5,8 +5,9 @@ import {
   Clock, CheckCircle2, DollarSign, TrendingUp, Sparkles, User, Users, Briefcase,
   Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle, Plane, Smartphone,
   Radio, Ticket, Globe, Compass, Archive, ArrowRight, LayoutGrid, List,
-  ChevronLeft, ChevronRight, Car
+  ChevronLeft, ChevronRight, Car, Edit2
 } from 'lucide-react'
+import EditClientModal from '../../components/modals/EditClientModal'
 import {
   useClients,
   useCreateClient,
@@ -153,6 +154,7 @@ export default function ClientsPage() {
   const archiveDayMutation = useArchiveDayClients()
   const clearAllClients = useClearAllClients()
   const [clearAllOpen, setClearAllOpen] = useState(false)
+  const [editingClient, setEditingClient] = useState<Client | null>(null)
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table')
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
   const isSuperAdminOrAdmin = isSuperAdmin || profile?.role === 'admin'
@@ -1285,6 +1287,16 @@ export default function ClientsPage() {
                           <button
                             className={clsx(
                               "p-1 rounded-md transition-colors",
+                              isSuperAdmin ? "hover:bg-slate-800 text-slate-400 hover:text-indigo-400" : "hover:bg-primary-50 text-neutral-400 hover:text-primary-600"
+                            )}
+                            onClick={() => setEditingClient(client)}
+                            title="Arizani tahrirlash (Kirim & Chiqim)"
+                          >
+                            <Edit2 size={13} />
+                          </button>
+                          <button
+                            className={clsx(
+                              "p-1 rounded-md transition-colors",
                               isSuperAdmin ? "hover:bg-slate-800 text-slate-400 hover:text-amber-400" : "hover:bg-amber-50 text-neutral-400 hover:text-amber-600"
                             )}
                             onClick={async () => {
@@ -1601,6 +1613,18 @@ export default function ClientsPage() {
                           <div className="flex items-center justify-end gap-1">
                             {canManage ? (
                               <>
+                                <button
+                                  className={clsx(
+                                    "p-1.5 rounded-lg transition-colors",
+                                    isSuperAdmin
+                                      ? "hover:bg-slate-800 text-slate-400 hover:text-indigo-400"
+                                      : "hover:bg-primary-50 text-neutral-400 hover:text-primary-600"
+                                  )}
+                                  onClick={() => setEditingClient(client)}
+                                  title="Arizani tahrirlash (Kirim & Chiqim)"
+                                >
+                                  <Edit2 size={14} />
+                                </button>
                                 <button
                                   className={clsx(
                                     "p-1.5 rounded-lg transition-colors",
@@ -2251,6 +2275,13 @@ export default function ClientsPage() {
         message="Haqiqatan ham bazadagi barcha mijozlar, arizalar va ularning to'lovlarini butunlay tozalab, 0 ga tenglashtirmoqchimisiz? Ushbu amal ortga qaytarilmaydi."
         confirmLabel="Ha, barchasini 0 ga tenglashtir"
         variant="danger"
+      />
+
+      {/* Edit Client (Kirim & Chiqim) Modal */}
+      <EditClientModal
+        open={!!editingClient}
+        onClose={() => setEditingClient(null)}
+        client={editingClient}
       />
     </div>
   )
