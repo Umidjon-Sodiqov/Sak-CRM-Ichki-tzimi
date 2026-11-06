@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../contexts/AuthContext'
 import type { Notification } from '../types'
 import toast from 'react-hot-toast'
-import { Bell } from 'lucide-react'
+import { Bell, X } from 'lucide-react'
 import { soundNotifier } from '../lib/sound'
 
 export function useRealtimeNotifications() {
@@ -33,13 +33,23 @@ export function useRealtimeNotifications() {
             qc.invalidateQueries({ queryKey: ['notifications', 'unread-count'] })
             soundNotifier.playNotificationSound()
 
+            // Trigger native browser notification if permission granted
+            if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+              try {
+                new Notification(notification.title || 'CRM Bildirishnoma', {
+                  body: notification.body,
+                  icon: '/favicon.ico',
+                })
+              } catch (e) {}
+            }
+
             toast.custom(
               (t) => (
                 <div
                   id={`notif-toast-${notification.id}`}
                   className={`${
                     t.visible ? 'animate-enter' : 'animate-leave'
-                  } max-w-sm w-full bg-white shadow-modal rounded-xl border border-neutral-200 flex items-start gap-3 p-4`}
+                  } max-w-sm w-full bg-white shadow-modal rounded-xl border border-neutral-200 flex items-start gap-3 p-4 pointer-events-auto`}
                 >
                   <div className="w-8 h-8 rounded-full bg-primary-50 flex items-center justify-center flex-shrink-0">
                     <Bell size={16} className="text-primary-600" />
@@ -48,9 +58,19 @@ export function useRealtimeNotifications() {
                     <p className="text-sm font-semibold text-neutral-800">{notification.title}</p>
                     <p className="text-xs text-neutral-500 mt-0.5 line-clamp-2">{notification.body}</p>
                   </div>
+                  {/* Explicit X Close Button */}
+                  <button
+                    type="button"
+                    onClick={() => toast.dismiss(t.id)}
+                    className="p-1 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-colors shrink-0 -mr-1 -mt-1 cursor-pointer"
+                    title="Yopish (X)"
+                    aria-label="Yopish"
+                  >
+                    <X size={15} />
+                  </button>
                 </div>
               ),
-              { duration: 5000 }
+              { duration: 6000 }
             )
           }
         })

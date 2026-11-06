@@ -21,6 +21,7 @@ import { computeManagerCommissions, formatUzDateTime } from '../../lib/commissio
 import { getRegisteredPassword, saveRegisteredPassword } from '../../hooks/useProfiles'
 import { banUserInCloud, unbanUserInCloud, canUserManageSystemData, getAuthBansFromCloud, isUserMatchedInBans } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
+import EditServiceModal from '../../components/modals/EditServiceModal'
 import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
@@ -156,6 +157,7 @@ export default function SettingsPage() {
   const createServiceMutation = useCreateService()
   const deleteServiceMutation = useDeleteService()
   const [deleteServiceTarget, setDeleteServiceTarget] = useState<ServiceDefinition | null>(null)
+  const [editServiceTarget, setEditServiceTarget] = useState<ServiceDefinition | null>(null)
   const [addServiceModalOpen, setAddServiceModalOpen] = useState(false)
   const [newServiceName, setNewServiceName] = useState('')
   const [newServiceCategory, setNewServiceCategory] = useState('Davlat xizmatlari')
@@ -163,7 +165,7 @@ export default function SettingsPage() {
   const [newServiceChiqim, setNewServiceChiqim] = useState<number | string>('')
   const [savingNewService, setSavingNewService] = useState(false)
 
-  const isSuperAdmin = profile?.role === 'super_admin'
+  const isSuperAdmin = profile?.role === 'super_admin' || (profile?.email || '').toLowerCase() === 'umidjonsodiqov550@gmail.com'
   const isAdmin = isSuperAdmin || profile?.role === 'admin'
 
   const handleDeleteService = async () => {
@@ -1109,17 +1111,32 @@ export default function SettingsPage() {
                             +{formatUzbekCurrency(profit)}
                           </td>
                           <td className="table-cell text-center">
-                            {canUserManageSystemData(profile) ? (
-                              <button
-                                onClick={() => setDeleteServiceTarget(srv)}
-                                className="p-1.5 rounded-lg hover:bg-rose-100 text-rose-500 hover:text-rose-700 transition-colors inline-flex items-center justify-center"
-                                title="Xizmatni o'chirish"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            ) : (
-                              <span className="text-neutral-300 text-xs font-mono">—</span>
-                            )}
+                            <div className="flex items-center justify-center gap-1">
+                              {/* Edit button: strictly Super Admin only as requested */}
+                              {isSuperAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditServiceTarget(srv)}
+                                  className="p-1.5 rounded-lg hover:bg-amber-100 text-amber-600 hover:text-amber-800 transition-colors inline-flex items-center justify-center cursor-pointer"
+                                  title="Xizmat tarifini tahrirlash (Faqat Super Admin)"
+                                >
+                                  <Edit3 size={14} />
+                                </button>
+                              )}
+                              {canUserManageSystemData(profile) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteServiceTarget(srv)}
+                                  className="p-1.5 rounded-lg hover:bg-rose-100 text-rose-500 hover:text-rose-700 transition-colors inline-flex items-center justify-center cursor-pointer"
+                                  title="Xizmatni o'chirish"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                              {!canUserManageSystemData(profile) && !isSuperAdmin && (
+                                <span className="text-neutral-300 text-xs font-mono">—</span>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       )
@@ -1818,6 +1835,13 @@ export default function SettingsPage() {
           </div>
         </form>
       </Modal>
+
+      {/* Edit Service Modal (Strictly Super Admin only) */}
+      <EditServiceModal
+        open={!!editServiceTarget}
+        onClose={() => setEditServiceTarget(null)}
+        service={editServiceTarget}
+      />
 
       {/* Clear all clients confirm dialog */}
       <ConfirmDialog

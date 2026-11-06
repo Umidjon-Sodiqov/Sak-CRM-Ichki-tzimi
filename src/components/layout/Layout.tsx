@@ -3,7 +3,9 @@ import { Outlet } from 'react-router-dom'
 import Sidebar from './Sidebar'
 import Topbar from './Topbar'
 import StorageWarning from './StorageWarning'
+import TopPushNotificationBanner from '../notifications/TopNotificationBanner'
 import { useRealtimeNotifications } from '../../hooks/useRealtimeNotifications'
+import { useRealtimeSync } from '../../hooks/useRealtimeSync'
 import { useAuth } from '../../contexts/AuthContext'
 import { isSuperAdminUser } from '../../lib/authAccessControl'
 import clsx from 'clsx'
@@ -15,7 +17,9 @@ export default function Layout() {
 
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
 
+  // Real-time notification and data sync hooks
   useRealtimeNotifications()
+  useRealtimeSync()
 
   useEffect(() => {
     const handleResize = () => {
@@ -59,6 +63,7 @@ export default function Layout() {
             <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_60%_40%_at_100%_0%,rgba(14,165,233,0.06),rgba(0,0,0,0))] z-0" />
           </>
         )}
+        <TopPushNotificationBanner />
         <Topbar
           onMenuClick={() => {
             if (window.innerWidth < 1024) setMobileSidebarOpen(true)

@@ -15,6 +15,7 @@ import ArchivePage from './pages/archive/ArchivePage'
 import MyDrivePage from './pages/drive/MyDrivePage'
 import DocumentsPage from './pages/documents/DocumentsPage'
 import FlightsPage from './pages/flights/FlightsPage'
+import NotificationsPage from './pages/notifications/NotificationsPage'
 import UsersPage from './pages/users/UsersPage'
 import SettingsPage from './pages/settings/SettingsPage'
 import AuditLogsPage from './pages/AuditLogsPage'
@@ -109,7 +110,7 @@ function AppRoutes() {
         <Route path="drive" element={<MyDrivePage />} />
         <Route path="documents" element={<DocumentsPage />} />
         <Route path="flights" element={<FlightsPage />} />
-        <Route path="notifications" element={<FlightsPage />} />
+        <Route path="notifications" element={<NotificationsPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="users" element={isSuperAdmin ? <UsersPage /> : <Navigate to="/" replace />} />

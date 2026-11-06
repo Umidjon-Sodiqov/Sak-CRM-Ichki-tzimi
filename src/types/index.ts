@@ -321,3 +321,54 @@ export interface DashboardStats {
   total_users: number
   sms_sent_today: number
 }
+
+export type ExpenseCategory =
+  | 'rent'          // Ofis ijarasi
+  | 'marketing'     // Reklama va marketing (Target, SMM, Banner)
+  | 'utilities'     // Kommunal, internet, telefon
+  | 'stationery'    // Kantselyariya, qog'oz, pechat
+  | 'salary'        // Xodimlar maoshi
+  | 'food'          // Choy, kofe, ofis ovqatlari
+  | 'tax'           // Soliqlar va bank komissiyalari
+  | 'other'         // Boshqa operatsion xarajatlar
+
+export interface Expense {
+  id: string
+  title: string
+  category: ExpenseCategory
+  amount: number
+  date: string // YYYY-MM-DD
+  payment_method: PaymentType
+  recipient?: string | null
+  description?: string | null
+  receipt_number?: string | null
+  created_by?: string | null
+  created_by_name?: string | null
+  is_locked?: boolean         // Tizimda qotirilgan (muhrlangan)
+  locked_by?: string | null   // Qotirgan shaxs ID (Super Admin)
+  locked_by_name?: string | null
+  locked_at?: string | null
+  created_at: string
+  updated_at?: string | null
+}
+
+export type PayoutType = 'commission' | 'advance' | 'monthly'
+
+export interface ManagerPayout {
+  id: string
+  manager_id: string
+  manager_name: string
+  amount: number
+  payout_type: PayoutType
+  period?: string | null // e.g. "2026-10" or "2026-11"
+  payment_method: PaymentType
+  date: string // YYYY-MM-DD
+  settled_dates?: string[]
+  previous_balance?: number | null
+  remaining_balance?: number | null
+  notes?: string | null
+  receipt_number: string
+  created_by: string
+  created_by_name: string
+  created_at: string
+}

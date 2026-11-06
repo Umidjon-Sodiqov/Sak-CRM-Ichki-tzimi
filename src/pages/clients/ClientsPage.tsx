@@ -1933,10 +1933,16 @@ export default function ClientsPage() {
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-neutral-800">
-                    Tannarx (Chiqim)
+                  <label className="text-xs font-bold text-neutral-800 flex items-center gap-1.5">
+                    <span>Tannarx (Chiqim / Davlat boji)</span>
+                    {isGovService && !isSuperAdmin && (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-800 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-300 font-bold">
+                        <Lock size={10} className="text-amber-600" />
+                        <span>Qotirilgan</span>
+                      </span>
+                    )}
                   </label>
-                  {currentCost > 0 && (
+                  {isSuperAdmin && currentCost > 0 && (
                     <button
                       type="button"
                       onClick={() => form.setValue('service_cost', 0)}
@@ -1949,10 +1955,17 @@ export default function ClientsPage() {
                 <div className="relative">
                   <input
                     type="text"
-                    className="input font-semibold text-neutral-700 bg-white pr-14"
+                    disabled={isGovService && !isSuperAdmin}
+                    className={clsx(
+                      "input font-semibold pr-14",
+                      isGovService && !isSuperAdmin
+                        ? "bg-neutral-100 text-neutral-500 cursor-not-allowed border-neutral-300"
+                        : "bg-white text-neutral-700"
+                    )}
                     placeholder="0"
                     value={formatCommaNum(currentCost)}
                     onChange={(e) => {
+                      if (isGovService && !isSuperAdmin) return
                       const num = parseDigitsNum(e.target.value)
                       form.setValue('service_cost', num, { shouldValidate: true })
                     }}
@@ -1962,7 +1975,11 @@ export default function ClientsPage() {
                   </span>
                 </div>
                 <p className="text-[10px] text-neutral-600 mt-1">
-                  {currentCost > 0 ? "Avia/xizmat tannarxi yoki davlat boji" : "Davlat to'lovi/chiqim yo'q bo'lsa 0 so'm"}
+                  {isGovService && !isSuperAdmin
+                    ? "🔒 Davlat boji/chiqimi tizimda qotirilgan (Faqat Super Admin o'zgartira oladi)"
+                    : currentCost > 0
+                    ? "Avia/xizmat tannarxi yoki davlat boji"
+                    : "Davlat to'lovi/chiqim yo'q bo'lsa 0 so'm"}
                 </p>
               </div>
             </div>

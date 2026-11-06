@@ -146,3 +146,29 @@ export function useDeleteService() {
     },
   })
 }
+
+export function useUpdateService() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (updatedService: ServiceDefinition) => {
+      // 1. Save to local storage override
+      saveCustomServiceToStorage(updatedService)
+
+      // 2. Save to Firestore
+      try {
+        await setDoc(doc(db, 'services', updatedService.id), updatedService, { merge: true })
+      } catch (err) {
+        console.warn('Firestore service update warning, saved locally:', err)
+      }
+
+      return updatedService
+    },
+    onSuccess: (updated) => {
+      qc.invalidateQueries({ queryKey: ['services'] })
+      toast.success(`"${updated.name}" xizmati muvaffaqiyatli tahrirlandi!`)
+    },
+    onError: (err: any) => {
+      toast.error(err.message || 'Xizmatni tahrirlashda xatolik yuz berdi')
+    },
+  })
+}

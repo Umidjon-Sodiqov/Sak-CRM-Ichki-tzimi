@@ -3,7 +3,7 @@ import {
   ArrowLeft, Search, Download, Printer, Eye, CheckCircle2,
   Clock, DollarSign, TrendingUp, ArrowDownRight, ArrowUpRight,
   Plane, Smartphone, FileText, User, Phone, RotateCcw,
-  Calendar, Layers, Filter, CheckSquare
+  Calendar, Layers, Filter, CheckSquare, Sparkles
 } from 'lucide-react'
 import { formatUzbekCurrency } from '../../lib/services'
 import { getDayTitleUz } from './ArchiveDayCard'
@@ -14,6 +14,7 @@ import clsx from 'clsx'
 import type { Client, Profile } from '../../types'
 import { useAuth } from '../../contexts/AuthContext'
 import { canUserManageClient } from '../../lib/authAccessControl'
+import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 
 interface ArchiveDayDetailProps {
   dayKey: string // "YYYY-MM-DD"
@@ -38,12 +39,43 @@ export default function ArchiveDayDetail({
   const [serviceFilter, setServiceFilter] = useState('all')
   const [paymentFilter, setPaymentFilter] = useState('all')
   const [managerFilter, setManagerFilter] = useState('all')
+  const [activeModalManagerId, setActiveModalManagerId] = useState<string | null>(null)
 
   const { profile, user } = useAuth()
   const isSuperAdminOrAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
   const currentUserId = profile?.id || user?.id
 
   const dayInfo = getDayTitleUz(dayKey)
+
+  // Calculate managers who worked on this day with their 40% commission
+  const dayManagers = useMemo(() => {
+    const map = new Map<string, { profileId: string; name: string; clientsCount: number; netProfit: number; commission: number }>()
+
+    clients.forEach((c) => {
+      const mgrId = c.assigned_to || c.created_by
+      if (!mgrId) return
+      const matchedProfile = profiles.find((p) => p.id === mgrId)
+      const name = matchedProfile?.full_name || c.manager_name || c.creator_name || 'Menejer'
+      const price = Number(c.service_price || c.amount || 0)
+      const cost = Number(c.service_cost || 0)
+      const net = Math.max(0, price - cost)
+      const comm = Math.round(net * 0.40)
+
+      const existing = map.get(mgrId) || {
+        profileId: mgrId,
+        name,
+        clientsCount: 0,
+        netProfit: 0,
+        commission: 0,
+      }
+      existing.clientsCount += 1
+      existing.netProfit += net
+      existing.commission += comm
+      map.set(mgrId, existing)
+    })
+
+    return Array.from(map.values())
+  }, [clients, profiles])
 
   // Manager name resolver
   const getManagerName = (c: Client) => {
@@ -303,6 +335,50 @@ export default function ArchiveDayDetail({
         </div>
       </div>
 
+      {/* Ushbu kundagi menejerlar ulushi hisob-kitob bloki */}
+      {dayManagers.length > 0 && (
+        <div className="card p-3.5 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-white border border-amber-200/90 shadow-2xs space-y-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+            <div className="flex items-center gap-2">
+              <Sparkles size={14} className="text-amber-600 shrink-0" />
+              <h4 className="text-xs font-black text-amber-950 uppercase tracking-wider">
+                Ushbu kundagi menejerlar ulushi ({dayManagers.length} nafar mas'ul)
+              </h4>
+            </div>
+            <span className="text-[11px] text-amber-800 font-medium">
+              Kunlik va oylik to'liq hisob-kitobni ko'rish uchun menejer ustiga bosing ↗
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            {dayManagers.map((m) => (
+              <button
+                key={m.profileId}
+                type="button"
+                onClick={() => setActiveModalManagerId(m.profileId)}
+                className="p-2 px-3 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-200 text-left transition-all shadow-2xs hover:shadow-xs group shrink-0 flex items-center gap-2.5 cursor-pointer"
+                title={`${m.name}ning kunlik va oylik ulush hisobini ko'rish`}
+              >
+                <div className="w-8 h-8 rounded-lg bg-amber-500 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-2xs">
+                  {m.name.charAt(0).toUpperCase()}
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-neutral-900 group-hover:text-amber-950 flex items-center gap-1.5">
+                    <span>{m.name}</span>
+                    <span className="text-[10px] text-amber-800 bg-amber-50 px-1.5 py-0.2 rounded font-mono font-bold">
+                      {m.clientsCount} ta
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-black text-emerald-700">
+                    +{formatUzbekCurrency(m.commission)}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Filter and Search Bar within the Day */}
       <div className="card p-3.5 bg-white shadow-xs">
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
@@ -489,11 +565,30 @@ export default function ArchiveDayDetail({
                       </td>
 
                       {/* Mas'ul xodim */}
-                      <td className="py-3 px-3.5 whitespace-nowrap">
-                        <div className="flex items-center gap-1 text-neutral-700 text-xs">
-                          <User size={12} className="text-neutral-400" />
+                      <td
+                        className="py-3 px-3.5 whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const mgrId = client.assigned_to || client.created_by
+                            if (mgrId) {
+                              setActiveModalManagerId(mgrId)
+                            } else {
+                              const found = profiles.find((p) => p.full_name === getManagerName(client))
+                              if (found) setActiveModalManagerId(found.id)
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-100 hover:bg-amber-100/80 text-neutral-800 hover:text-amber-950 border border-neutral-200 hover:border-amber-300 transition-all text-xs font-bold shadow-2xs group/btn cursor-pointer"
+                          title="Ushbu menejerning kunlik va oylik ulushini ko'rish"
+                        >
+                          <User size={12} className="text-amber-600 group-hover/btn:scale-110 transition-transform" />
                           <span>{getManagerName(client)}</span>
-                        </div>
+                          <span className="text-[10px] text-emerald-800 bg-emerald-50 px-1 py-0.2 rounded font-mono font-bold border border-emerald-200">
+                            40% ↗
+                          </span>
+                        </button>
                       </td>
 
                       {/* Amallar */}
@@ -530,6 +625,16 @@ export default function ArchiveDayDetail({
           </div>
         )}
       </div>
+
+      {/* Manager Daily & Monthly Commission Calculation Modal */}
+      {activeModalManagerId && (
+        <ManagerProfileModal
+          open={!!activeModalManagerId}
+          onClose={() => setActiveModalManagerId(null)}
+          managerId={activeModalManagerId}
+          highlightDay={dayKey}
+        />
+      )}
     </div>
   )
 }

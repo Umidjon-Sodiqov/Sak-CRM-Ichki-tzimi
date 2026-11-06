@@ -54,6 +54,7 @@ export interface DailyCommissionRecord {
   isSettled: boolean
   settledAt?: string | null
   settledByName?: string | null
+  clients?: (Client & { calculatedCommission: number; calculatedProfit: number })[]
 }
 
 export interface DailySettlement {
@@ -151,6 +152,23 @@ export async function setDailySettlementStatus(params: {
   return settlement
 }
 
+export interface MonthlyCommissionRecord {
+  monthKey: string // "YYYY-MM"
+  monthName: string // e.g. "Oktabr 2026"
+  year: number
+  month: number
+  clientCount: number
+  workingDaysCount: number
+  revenue: number
+  cost: number
+  netProfit: number
+  commission: number
+  settledCommission: number
+  pendingCommission: number
+  dailyRecords: DailyCommissionRecord[]
+  clients: (Client & { calculatedCommission: number; calculatedProfit: number })[]
+}
+
 export interface ManagerCommissionStats {
   managerId: string
   managerName: string
@@ -164,13 +182,25 @@ export interface ManagerCommissionStats {
   todayCost: number
   todayNetProfit: number
   todayCommission: number
+  currentMonthCommission: number
+  currentMonthClientsCount: number
+  currentMonthNetProfit: number
+  currentMonthRevenue: number
+  averageMonthlyCommission: number
+  bestMonth?: { monthName: string; commission: number } | null
   dailyBreakdown: DailyCommissionRecord[]
+  monthlyBreakdown: MonthlyCommissionRecord[]
   clients: (Client & { calculatedCommission: number; calculatedProfit: number })[]
 }
 
 const uzbekMonths = [
   'yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun',
   'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'
+]
+
+const uzbekMonthsCapitalized = [
+  'Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun',
+  'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'
 ]
 
 const uzbekDays = [
@@ -186,6 +216,17 @@ export function formatUzDateOnly(dateStr: string): string {
     return `${day}-${month}, ${year}`
   } catch {
     return dateStr
+  }
+}
+
+export function formatUzMonth(monthKey: string): string {
+  try {
+    const [yearStr, monthStr] = monthKey.split('-')
+    const monthIdx = parseInt(monthStr, 10) - 1
+    const monthName = uzbekMonthsCapitalized[monthIdx] || monthStr
+    return `${monthName} ${yearStr}`
+  } catch {
+    return monthKey
   }
 }
 
@@ -237,6 +278,15 @@ export function computeManagerCommissions(
   let todayCommission = 0
   let todayClientsCount = 0
 
+  const now = new Date()
+  const currentMonthKey = format(now, 'yyyy-MM')
+
+  let currentMonthRevenue = 0
+  let currentMonthCost = 0
+  let currentMonthNetProfit = 0
+  let currentMonthCommission = 0
+  let currentMonthClientsCount = 0
+
   const dailyMap = new Map<string, {
     date: string
     clientCount: number
@@ -245,6 +295,7 @@ export function computeManagerCommissions(
     netProfit: number
     commission: number
     timestamps: number[]
+    clients: (Client & { calculatedCommission: number; calculatedProfit: number })[]
   }>()
 
   const processedClients = managerClients.map((client) => {
@@ -252,6 +303,7 @@ export function computeManagerCommissions(
     const clientDateObj = client.created_at ? new Date(client.created_at) : new Date()
     const isClientToday = client.created_at ? isToday(clientDateObj) : false
     const dateKey = client.created_at ? format(clientDateObj, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd')
+    const monthKey = dateKey.slice(0, 7)
 
     totalRevenue += financials.revenue
     totalCost += financials.cost
@@ -266,6 +318,14 @@ export function computeManagerCommissions(
       todayCommission += financials.commission
     }
 
+    if (monthKey === currentMonthKey) {
+      currentMonthClientsCount += 1
+      currentMonthRevenue += financials.revenue
+      currentMonthCost += financials.cost
+      currentMonthNetProfit += financials.netProfit
+      currentMonthCommission += financials.commission
+    }
+
     const currentDay = dailyMap.get(dateKey) || {
       date: dateKey,
       clientCount: 0,
@@ -274,6 +334,13 @@ export function computeManagerCommissions(
       netProfit: 0,
       commission: 0,
       timestamps: [],
+      clients: [],
+    }
+
+    const enrichedClient = {
+      ...client,
+      calculatedCommission: financials.commission,
+      calculatedProfit: financials.netProfit,
     }
 
     currentDay.clientCount += 1
@@ -281,23 +348,22 @@ export function computeManagerCommissions(
     currentDay.cost += financials.cost
     currentDay.netProfit += financials.netProfit
     currentDay.commission += financials.commission
+    currentDay.clients.push(enrichedClient)
     if (client.created_at) {
       currentDay.timestamps.push(new Date(client.created_at).getTime())
     }
     dailyMap.set(dateKey, currentDay)
 
-    return {
-      ...client,
-      calculatedCommission: financials.commission,
-      calculatedProfit: financials.netProfit,
-    }
+    return enrichedClient
   })
 
   // Sort daily breakdown descending by date
   const todayKey = format(new Date(), 'yyyy-MM-dd')
   const yesterdayKey = format(new Date(Date.now() - 86400000), 'yyyy-MM-dd')
 
-  const dailyBreakdown: DailyCommissionRecord[] = Array.from(dailyMap.values())
+  const dailyBreakdown: (DailyCommissionRecord & {
+    clients: (Client & { calculatedCommission: number; calculatedProfit: number })[]
+  })[] = Array.from(dailyMap.values())
     .sort((a, b) => b.date.localeCompare(a.date))
     .map((day) => {
       const d = new Date(day.date + 'T12:00:00')
@@ -330,6 +396,81 @@ export function computeManagerCommissions(
       }
     })
 
+  // Monthly breakdown grouping
+  const monthlyMap = new Map<string, {
+    monthKey: string
+    year: number
+    month: number
+    clientCount: number
+    workingDaysCount: number
+    revenue: number
+    cost: number
+    netProfit: number
+    commission: number
+    settledCommission: number
+    pendingCommission: number
+    dailyRecords: DailyCommissionRecord[]
+    clients: (Client & { calculatedCommission: number; calculatedProfit: number })[]
+  }>()
+
+  dailyBreakdown.forEach((dayRec) => {
+    const mKey = dayRec.date.slice(0, 7) // "YYYY-MM"
+    const [yStr, mStr] = mKey.split('-')
+    const year = parseInt(yStr, 10)
+    const month = parseInt(mStr, 10)
+
+    const existing = monthlyMap.get(mKey) || {
+      monthKey: mKey,
+      year,
+      month,
+      clientCount: 0,
+      workingDaysCount: 0,
+      revenue: 0,
+      cost: 0,
+      netProfit: 0,
+      commission: 0,
+      settledCommission: 0,
+      pendingCommission: 0,
+      dailyRecords: [],
+      clients: [],
+    }
+
+    existing.workingDaysCount += 1
+    existing.clientCount += dayRec.clientCount
+    existing.revenue += dayRec.revenue
+    existing.cost += dayRec.cost
+    existing.netProfit += dayRec.netProfit
+    existing.commission += dayRec.commission
+    if (dayRec.isSettled) {
+      existing.settledCommission += dayRec.commission
+    } else {
+      existing.pendingCommission += dayRec.commission
+    }
+    existing.dailyRecords.push(dayRec)
+    if (dayRec.clients) {
+      existing.clients.push(...dayRec.clients)
+    }
+
+    monthlyMap.set(mKey, existing)
+  })
+
+  const monthlyBreakdown: MonthlyCommissionRecord[] = Array.from(monthlyMap.values())
+    .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+    .map((m) => ({
+      ...m,
+      monthName: formatUzMonth(m.monthKey),
+    }))
+
+  let bestMonth: { monthName: string; commission: number } | null = null
+  monthlyBreakdown.forEach((m) => {
+    if (!bestMonth || m.commission > bestMonth.commission) {
+      bestMonth = { monthName: m.monthName, commission: m.commission }
+    }
+  })
+
+  const activeMonthsCount = monthlyBreakdown.length || 1
+  const averageMonthlyCommission = Math.round(totalCommission / activeMonthsCount)
+
   return {
     managerId,
     managerName,
@@ -343,7 +484,14 @@ export function computeManagerCommissions(
     todayCost,
     todayNetProfit,
     todayCommission,
+    currentMonthCommission,
+    currentMonthClientsCount,
+    currentMonthNetProfit,
+    currentMonthRevenue,
+    averageMonthlyCommission,
+    bestMonth,
     dailyBreakdown,
+    monthlyBreakdown,
     clients: processedClients,
   }
 }

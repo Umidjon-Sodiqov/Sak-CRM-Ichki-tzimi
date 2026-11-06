@@ -3,7 +3,7 @@ import {
   Archive, Search, Calendar, Download, Printer, RefreshCw,
   TrendingUp, ArrowDownRight, ArrowUpRight, Folder, FolderOpen,
   Layers, CheckCircle2, ChevronRight, Sparkles, Filter,
-  LayoutGrid, List
+  LayoutGrid, List, User, BarChart2
 } from 'lucide-react'
 import { useArchivedClients, useClients, useArchiveClient, usePartitionStats, useRunPartitionSweep } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
@@ -14,6 +14,8 @@ import ArchiveDayCard, { getDayTitleUz } from './ArchiveDayCard'
 import ArchiveDayRow from './ArchiveDayRow'
 import ArchiveDayDetail from './ArchiveDayDetail'
 import ArchiveClientModal, { formatFullUzDateTime } from './ArchiveClientModal'
+import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
+import { computeManagerCommissions } from '../../lib/commission'
 import { parseISO, isToday, isYesterday, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, isWithinInterval, format } from 'date-fns'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
@@ -27,6 +29,8 @@ export default function ArchivePage() {
   const [presetFilter, setPresetFilter] = useState<'all' | 'yesterday' | 'week' | 'month' | 'prev_month'>('all')
   const [selectedClient, setSelectedClient] = useState<Client | null>(null)
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list')
+  const [archiveTab, setArchiveTab] = useState<'days' | 'managers'>('days')
+  const [selectedManagerId, setSelectedManagerId] = useState<string | null>(null)
 
   // Load from isolated Archive Block (archived_clients collection)
   const { data: archivedList = [], isLoading, refetch } = useArchivedClients()
@@ -53,6 +57,27 @@ export default function ArchivePage() {
 
     return Array.from(map.values())
   }, [archivedList, activeClients])
+
+  // Active managers & computed dynamic commission statistics
+  const activeManagers = useMemo(() => {
+    return profiles.filter((p) => p.is_active !== false && !p.is_deleted && !p.deleted_at)
+  }, [profiles])
+
+  const managerSummaries = useMemo(() => {
+    // Combine archived + active clients to give managers comprehensive historical data
+    const allClientsMap = new Map<string, Client>()
+    archivedClients.forEach((c) => allClientsMap.set(c.id, c))
+    activeClients.forEach((c) => allClientsMap.set(c.id, c))
+    const allClientsList = Array.from(allClientsMap.values())
+
+    return activeManagers.map((m) => {
+      const stats = computeManagerCommissions(m.id, m.full_name, allClientsList)
+      return {
+        profile: m,
+        stats,
+      }
+    }).sort((a, b) => b.stats.currentMonthCommission - a.stats.currentMonthCommission)
+  }, [activeManagers, archivedClients, activeClients])
 
   // Group archived clients by Day (YYYY-MM-DD)
   const groupedDaysMap = useMemo(() => {
@@ -312,6 +337,112 @@ export default function ArchivePage() {
             </div>
           </div>
 
+          {/* Menejerlar Kunlik & Oylik Ulushlari Banneri - Ustiga bossa to'liq hisob-kitob ochiladi */}
+          {managerSummaries.length > 0 && (
+            <div className="card p-4 bg-white border border-amber-200/90 shadow-2xs space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0">
+                    <User size={16} />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-black text-neutral-900 uppercase tracking-wider flex items-center gap-2">
+                      <span>Menejerlar Kunlik & Oylik Ulushlari</span>
+                      <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.2 rounded-full">
+                        40% Sof Foyda
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-neutral-500">
+                      Menejer ustiga bossangiz, o'sha kunlik ulushi to'liq hisob-kitobi va har oylik daromadlari ochiladi
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs text-amber-800 font-bold hidden sm:inline">
+                  Hisob-kitobni ko'rish uchun tanlang ↗
+                </span>
+              </div>
+
+              {/* Manager Quick Cards Carousel */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {managerSummaries.map(({ profile, stats }) => (
+                  <div
+                    key={profile.id}
+                    onClick={() => setSelectedManagerId(profile.id)}
+                    className="group p-3 rounded-2xl border border-neutral-200/90 hover:border-amber-400 bg-neutral-50/50 hover:bg-amber-50/40 transition-all duration-200 cursor-pointer shadow-2xs hover:shadow-xs flex flex-col justify-between"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 to-indigo-700 text-white font-black text-sm flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
+                        {profile.full_name?.charAt(0)?.toUpperCase() || 'M'}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-black text-neutral-900 truncate group-hover:text-amber-950">
+                            {profile.full_name}
+                          </h4>
+                          <span className="text-[10px] font-mono text-neutral-400">
+                            {stats.totalClientsCount} ta
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-neutral-500 block">
+                          {profile.role === 'super_admin' ? 'Super Admin' : profile.role === 'admin' ? 'Admin' : 'Menejer'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 pt-2 border-t border-neutral-100 space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-neutral-500">Bugungi ulush:</span>
+                        <strong className="text-amber-900 font-mono font-bold">
+                          +{formatUzbekCurrency(stats.todayCommission)}
+                        </strong>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-neutral-500">Bu oylik ulush:</span>
+                        <strong className="text-emerald-700 font-mono font-bold">
+                          +{formatUzbekCurrency(stats.currentMonthCommission)}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="mt-2 pt-1.5 border-t border-neutral-100/60 flex items-center justify-between text-[10px] text-amber-800 font-bold group-hover:text-amber-900">
+                      <span>Hisob-kitobni ko'rish</span>
+                      <ChevronRight size={12} className="group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Navigation Tabs for Archive: Kunlik Arxiv vs Menejerlar Oylik Tahlili */}
+          <div className="flex items-center border-b border-neutral-200 gap-1">
+            <button
+              onClick={() => setArchiveTab('days')}
+              className={clsx(
+                'px-4 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-2 cursor-pointer',
+                archiveTab === 'days'
+                  ? 'border-amber-600 text-amber-900 font-black'
+                  : 'border-transparent text-neutral-500 hover:text-neutral-800'
+              )}
+            >
+              <Folder size={15} />
+              <span>Kunlik Arxiv Arizalari ({overallStats.daysCount} kun)</span>
+            </button>
+
+            <button
+              onClick={() => setArchiveTab('managers')}
+              className={clsx(
+                'px-4 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-2 cursor-pointer',
+                archiveTab === 'managers'
+                  ? 'border-amber-600 text-amber-900 font-black'
+                  : 'border-transparent text-neutral-500 hover:text-neutral-800'
+              )}
+            >
+              <BarChart2 size={15} />
+              <span>Menejerlar Arxivi & Oylik Tahlili ({activeManagers.length} nafar)</span>
+            </button>
+          </div>
+
           {/* Overall Archive KPI Summary Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="card p-3.5 bg-gradient-to-br from-amber-500/10 via-amber-500/5 to-white border-amber-200">
@@ -376,132 +507,246 @@ export default function ArchivePage() {
             </div>
           </div>
 
-          {/* Filter, View Switcher and Date Search Bar */}
-          <div className="card p-3.5 bg-white shadow-xs space-y-3">
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-              {/* Presets */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar w-full md:w-auto">
-                <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider shrink-0 mr-1 flex items-center gap-1">
-                  <Calendar size={13} />
-                  Davr:
-                </span>
-                {[
-                  { key: 'all', label: 'Barcha kunlar' },
-                  { key: 'yesterday', label: 'Kecha' },
-                  { key: 'week', label: 'Oxirgi 7 kun' },
-                  { key: 'month', label: 'Bu oy' },
-                  { key: 'prev_month', label: 'O\'tgan oy' },
-                ].map((preset) => (
-                  <button
-                    key={preset.key}
-                    onClick={() => setPresetFilter(preset.key as any)}
-                    className={clsx(
-                      'text-xs font-bold px-3 py-1.5 rounded-xl transition-all shrink-0',
-                      presetFilter === preset.key
-                        ? 'bg-neutral-900 text-white shadow-xs'
-                        : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-700'
-                    )}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
+          {/* View Tab 1: KUNLIK ARXIV BO'LIMLARI */}
+          {archiveTab === 'days' && (
+            <div className="space-y-4">
+              {/* Filter, View Switcher and Date Search Bar */}
+              <div className="card p-3.5 bg-white shadow-xs space-y-3">
+                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+                  {/* Presets */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar w-full md:w-auto">
+                    <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider shrink-0 mr-1 flex items-center gap-1">
+                      <Calendar size={13} />
+                      Davr:
+                    </span>
+                    {[
+                      { key: 'all', label: 'Barcha kunlar' },
+                      { key: 'yesterday', label: 'Kecha' },
+                      { key: 'week', label: 'Oxirgi 7 kun' },
+                      { key: 'month', label: 'Bu oy' },
+                      { key: 'prev_month', label: 'O\'tgan oy' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.key}
+                        onClick={() => setPresetFilter(preset.key as any)}
+                        className={clsx(
+                          'text-xs font-bold px-3 py-1.5 rounded-xl transition-all shrink-0 cursor-pointer',
+                          presetFilter === preset.key
+                            ? 'bg-neutral-900 text-white shadow-xs'
+                            : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-700'
+                        )}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
 
-              {/* Search & View Mode Switcher */}
-              <div className="flex items-center gap-2 w-full md:w-auto">
-                {/* Search */}
-                <div className="relative flex-1 md:w-64">
-                  <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-                  <input
-                    type="text"
-                    placeholder="Sanani qidiring (masalan: 25, avgust)..."
-                    value={daySearch}
-                    onChange={(e) => setDaySearch(e.target.value)}
-                    className="input pl-9 text-xs bg-neutral-50 focus:bg-white"
-                  />
+                  {/* Search & View Mode Switcher */}
+                  <div className="flex items-center gap-2 w-full md:w-auto">
+                    {/* Search */}
+                    <div className="relative flex-1 md:w-64">
+                      <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                      <input
+                        type="text"
+                        placeholder="Sanani qidiring (masalan: 25, avgust)..."
+                        value={daySearch}
+                        onChange={(e) => setDaySearch(e.target.value)}
+                        className="input pl-9 text-xs bg-neutral-50 focus:bg-white"
+                      />
+                    </div>
+
+                    {/* View Mode Toggle: List vs Grid */}
+                    <div className="flex items-center p-1 bg-neutral-100 rounded-xl border border-neutral-200 shrink-0">
+                      <button
+                        onClick={() => setViewMode('list')}
+                        className={clsx(
+                          'p-1.5 rounded-lg transition-all cursor-pointer',
+                          viewMode === 'list'
+                            ? 'bg-white text-neutral-900 shadow-2xs'
+                            : 'text-neutral-500 hover:text-neutral-900'
+                        )}
+                        title="Keng Ro'yxat ko'rinishi"
+                      >
+                        <List size={16} />
+                      </button>
+                      <button
+                        onClick={() => setViewMode('grid')}
+                        className={clsx(
+                          'p-1.5 rounded-lg transition-all cursor-pointer',
+                          viewMode === 'grid'
+                            ? 'bg-white text-neutral-900 shadow-2xs'
+                            : 'text-neutral-500 hover:text-neutral-900'
+                        )}
+                        title="Karta ko'rinishi"
+                      >
+                        <LayoutGrid size={16} />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-
-                {/* View Mode Toggle: List vs Grid */}
-                <div className="flex items-center p-1 bg-neutral-100 rounded-xl border border-neutral-200 shrink-0">
-                  <button
-                    onClick={() => setViewMode('list')}
-                    className={clsx(
-                      'p-1.5 rounded-lg transition-all',
-                      viewMode === 'list'
-                        ? 'bg-white text-neutral-900 shadow-2xs'
-                        : 'text-neutral-500 hover:text-neutral-900'
-                    )}
-                    title="Keng Ro'yxat ko'rinishi"
-                  >
-                    <List size={16} />
-                  </button>
-                  <button
-                    onClick={() => setViewMode('grid')}
-                    className={clsx(
-                      'p-1.5 rounded-lg transition-all',
-                      viewMode === 'grid'
-                        ? 'bg-white text-neutral-900 shadow-2xs'
-                        : 'text-neutral-500 hover:text-neutral-900'
-                    )}
-                    title="Karta ko'rinishi"
-                  >
-                    <LayoutGrid size={16} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* List or Grid of Daily Archive Sections */}
-          {isLoading ? (
-            <TableSkeleton rows={6} />
-          ) : filteredDayKeys.length === 0 ? (
-            <div className="card p-12 text-center bg-white shadow-xs">
-              <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-3">
-                <FolderOpen size={32} />
-              </div>
-              <h3 className="text-base font-bold text-neutral-800">
-                Arxivlangan kunlik bo'limlar topilmadi
-              </h3>
-              <p className="text-xs text-neutral-500 mt-1 max-w-md mx-auto">
-                Tanlangan qidiruv yoki davr filtri bo'yicha hech qanday kun mavjud emas. Yangi kun boshlanganda yoki arizalar arxivlanganda bu yerda yangi kunlik bo'lim avtomatik paydo bo'ladi.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-xs font-black uppercase tracking-wider text-neutral-600">
-                  Kunlik Arxiv Bo'limlari ({filteredDayKeys.length} ta kun)
-                </span>
-                <span className="text-xs text-neutral-500 font-medium">
-                  {viewMode === 'list' ? 'Keng qulay ro\'yxat' : 'Karta ko\'rinishi'} • Kerakli kun ustiga bosing
-                </span>
               </div>
 
-              {/* Render either Spacious List or Spacious Grid */}
-              {viewMode === 'list' ? (
-                <div className="space-y-2.5">
-                  {filteredDayKeys.map((dayKey) => (
-                    <ArchiveDayRow
-                      key={dayKey}
-                      dayKey={dayKey}
-                      clients={groupedDaysMap[dayKey] || []}
-                      onOpen={(dk) => setSelectedDay(dk)}
-                    />
-                  ))}
+              {/* List or Grid of Daily Archive Sections */}
+              {isLoading ? (
+                <TableSkeleton rows={6} />
+              ) : filteredDayKeys.length === 0 ? (
+                <div className="card p-12 text-center bg-white shadow-xs">
+                  <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-3">
+                    <FolderOpen size={32} />
+                  </div>
+                  <h3 className="text-base font-bold text-neutral-800">
+                    Arxivlangan kunlik bo'limlar topilmadi
+                  </h3>
+                  <p className="text-xs text-neutral-500 mt-1 max-w-md mx-auto">
+                    Tanlangan qidiruv yoki davr filtri bo'yicha hech qanday kun mavjud emas. Yangi kun boshlanganda yoki arizalar arxivlanganda bu yerda yangi kunlik bo'lim avtomatik paydo bo'ladi.
+                  </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {filteredDayKeys.map((dayKey) => (
-                    <ArchiveDayCard
-                      key={dayKey}
-                      dayKey={dayKey}
-                      clients={groupedDaysMap[dayKey] || []}
-                      onOpen={(dk) => setSelectedDay(dk)}
-                    />
-                  ))}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-xs font-black uppercase tracking-wider text-neutral-600">
+                      Kunlik Arxiv Bo'limlari ({filteredDayKeys.length} ta kun)
+                    </span>
+                    <span className="text-xs text-neutral-500 font-medium">
+                      {viewMode === 'list' ? 'Keng qulay ro\'yxat' : 'Karta ko\'rinishi'} • Kerakli kun ustiga bosing
+                    </span>
+                  </div>
+
+                  {/* Render either Spacious List or Spacious Grid */}
+                  {viewMode === 'list' ? (
+                    <div className="space-y-2.5">
+                      {filteredDayKeys.map((dayKey) => (
+                        <ArchiveDayRow
+                          key={dayKey}
+                          dayKey={dayKey}
+                          clients={groupedDaysMap[dayKey] || []}
+                          onOpen={(dk) => setSelectedDay(dk)}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {filteredDayKeys.map((dayKey) => (
+                        <ArchiveDayCard
+                          key={dayKey}
+                          dayKey={dayKey}
+                          clients={groupedDaysMap[dayKey] || []}
+                          onOpen={(dk) => setSelectedDay(dk)}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* View Tab 2: MENAJERLAR ARXIVI & OYLIK TAHLIL */}
+          {archiveTab === 'managers' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
+                <div>
+                  <h3 className="text-sm font-black text-neutral-900 tracking-tight flex items-center gap-2">
+                    <span>Menejerlar Arxivi & Oylik Daromadlar Xulosasi</span>
+                    <span className="text-[11px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">
+                      {activeManagers.length} nafar xodim
+                    </span>
+                  </h3>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Har bir menejerning kunlik va oylik ishlagan 40% ulushini to'liq ko'rish uchun uning qatoriga bosing
+                  </p>
+                </div>
+              </div>
+
+              {/* Full Managers Breakdown Table */}
+              <div className="card overflow-hidden bg-white border border-neutral-200 shadow-2xs">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-neutral-50 border-b border-neutral-200 text-[11px] font-bold text-neutral-500 uppercase tracking-wider">
+                        <th className="py-3 px-3.5">Menejer</th>
+                        <th className="py-3 px-3.5 text-center">Arizalar soni</th>
+                        <th className="py-3 px-3.5 text-right">Bugungi Ulush</th>
+                        <th className="py-3 px-3.5 text-right">Joriy Oy Ulushi</th>
+                        <th className="py-3 px-3.5 text-right">Jami Ishlagan Ulush</th>
+                        <th className="py-3 px-3.5 text-right">O'rtacha Oylik</th>
+                        <th className="py-3 px-3.5 text-center">Amal</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-100 font-medium">
+                      {managerSummaries.map(({ profile, stats }) => (
+                        <tr
+                          key={profile.id}
+                          onClick={() => setSelectedManagerId(profile.id)}
+                          className="hover:bg-amber-50/50 transition-colors cursor-pointer group"
+                        >
+                          {/* Menejer */}
+                          <td className="py-3 px-3.5">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-500 to-indigo-700 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
+                                {profile.full_name?.charAt(0)?.toUpperCase() || 'M'}
+                              </div>
+                              <div>
+                                <div className="font-bold text-neutral-900 group-hover:text-amber-950 flex items-center gap-1.5">
+                                  <span>{profile.full_name}</span>
+                                  <span className="text-[10px] font-semibold text-neutral-400">
+                                    ({profile.role === 'super_admin' ? 'Super Admin' : profile.role === 'admin' ? 'Admin' : 'Menejer'})
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-neutral-400 font-mono mt-0.5">
+                                  {profile.phone || profile.email || 'Aloqa yo\'q'}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Arizalar */}
+                          <td className="py-3 px-3.5 text-center">
+                            <span className="px-2 py-0.5 rounded-md bg-neutral-100 font-bold text-neutral-800 text-xs">
+                              {stats.totalClientsCount} ta
+                            </span>
+                          </td>
+
+                          {/* Bugungi Ulush */}
+                          <td className="py-3 px-3.5 text-right font-mono font-bold text-amber-900">
+                            +{formatUzbekCurrency(stats.todayCommission)}
+                          </td>
+
+                          {/* Joriy Oy Ulushi */}
+                          <td className="py-3 px-3.5 text-right font-mono font-black text-emerald-700">
+                            +{formatUzbekCurrency(stats.currentMonthCommission)}
+                          </td>
+
+                          {/* Jami Ishlagan Ulush */}
+                          <td className="py-3 px-3.5 text-right font-mono font-black text-neutral-900">
+                            +{formatUzbekCurrency(stats.totalCommission)}
+                          </td>
+
+                          {/* O'rtacha Oylik */}
+                          <td className="py-3 px-3.5 text-right font-mono text-purple-900 font-semibold">
+                            {formatUzbekCurrency(stats.averageMonthlyCommission)}
+                          </td>
+
+                          {/* Amal */}
+                          <td className="py-3 px-3.5 text-center">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setSelectedManagerId(profile.id)
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold text-xs inline-flex items-center gap-1 transition-all shadow-2xs group-hover:bg-amber-500 group-hover:text-white"
+                            >
+                              <span>Hisob-kitob</span>
+                              <ChevronRight size={13} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -518,6 +763,15 @@ export default function ArchivePage() {
             setSelectedClient(null)
             navigate(`/clients/${clientId}`)
           }}
+        />
+      )}
+
+      {/* Manager Daily & Monthly Commission Modal */}
+      {selectedManagerId && (
+        <ManagerProfileModal
+          open={!!selectedManagerId}
+          onClose={() => setSelectedManagerId(null)}
+          managerId={selectedManagerId}
         />
       )}
     </div>
