@@ -243,12 +243,34 @@ export function useClient(id: string) {
   })
 }
 
+export function sanitizeForFirestore<T>(data: T): T {
+  if (data === undefined) {
+    return null as any
+  }
+  if (data === null || typeof data !== 'object') {
+    return data
+  }
+  if (data instanceof Date) {
+    return data.toISOString() as any
+  }
+  if (Array.isArray(data)) {
+    return data.map((item) => sanitizeForFirestore(item)) as any
+  }
+  const clean: Record<string, any> = {}
+  for (const [key, value] of Object.entries(data as Record<string, any>)) {
+    if (value !== undefined) {
+      clean[key] = sanitizeForFirestore(value)
+    }
+  }
+  return clean as T
+}
+
 export function useCreateClient() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (data: Partial<Client>) => {
       const now = new Date().toISOString()
-      const newClientData = {
+      const newClientData = sanitizeForFirestore({
         first_name: data.first_name || '',
         last_name: data.last_name || '',
         company: data.company || null,
@@ -282,7 +304,7 @@ export function useCreateClient() {
         created_at: now,
         updated_at: now,
         partition_block: determineClientPartitionBlock(data.service_type, undefined, data.is_archived || false),
-      }
+      })
 
       let createdClient: Client
 
@@ -355,7 +377,7 @@ export function useUpdateClient() {
       const hasPriceUpdate = data.service_price !== undefined || data.amount !== undefined
       const hasCostUpdate = data.service_cost !== undefined
 
-      let finalPrice = Number(existing.service_price ?? existing.amount ?? 0)
+      let finalPrice = Number(existing.service_price !== undefined ? existing.service_price : (existing.amount ?? 0))
       if (data.service_price !== undefined) {
         finalPrice = Number(data.service_price) || 0
       } else if (data.amount !== undefined) {
@@ -383,11 +405,16 @@ export function useUpdateClient() {
         updates.manager_commission_amount = managerCommission
       }
 
+      // Sanitize recursively so NO undefined fields ever reach Firestore
+      const cleanUpdates = sanitizeForFirestore(updates)
+
       // 1. Write to Firestore 'clients' collection with merge: true
+      let writeSuccess = false
       try {
-        await setDoc(doc(db, 'clients', id), updates, { merge: true })
+        await setDoc(doc(db, 'clients', id), cleanUpdates, { merge: true })
+        writeSuccess = true
       } catch (err) {
-        console.warn('Firestore setDoc clients error:', err)
+        console.error('Firestore setDoc clients error:', err)
       }
 
       // 2. Also check and update 'archived_clients' collection if the item is archived
@@ -395,17 +422,41 @@ export function useUpdateClient() {
         const archRef = doc(db, 'archived_clients', id)
         const archSnap = await getDoc(archRef)
         if (archSnap.exists()) {
-          await setDoc(archRef, updates, { merge: true })
+          await setDoc(archRef, cleanUpdates, { merge: true })
+          writeSuccess = true
         }
       } catch (err) {
-        console.warn('Firestore update archived_clients note:', err)
+        console.error('Firestore update archived_clients note:', err)
       }
 
-      // 3. Update all local caches consistently
+      // If not written yet, attempt setDoc in clients
+      if (!writeSuccess) {
+        try {
+          await setDoc(doc(db, 'clients', id), cleanUpdates, { merge: true })
+        } catch (e) {
+          console.error('Firestore fallback client write error:', e)
+        }
+      }
+
+      // 3. Update TanStack React Query in-memory caches SYNCHRONOUSLY
+      // This immediately updates the table, cards, and detail page in 0ms!
+      qc.setQueriesData({ queryKey: ['clients'] }, (old: any) => {
+        if (!old || !Array.isArray(old)) return old
+        return old.map((c: any) => (c.id === id ? { ...c, ...cleanUpdates } : c))
+      })
+      qc.setQueriesData({ queryKey: ['archived_clients'] }, (old: any) => {
+        if (!old || !Array.isArray(old)) return old
+        return old.map((c: any) => (c.id === id ? { ...c, ...cleanUpdates } : c))
+      })
+      qc.setQueryData(['clients', id], (old: any) => {
+        return old ? { ...old, ...cleanUpdates } : { id, ...cleanUpdates }
+      })
+
+      // 4. Update all local caches consistently
       const updateStore = (key: string) => {
         try {
           const list = JSON.parse(localStorage.getItem(key) || '[]')
-          const updated = list.map((c: any) => (c.id === id ? { ...c, ...updates } : c))
+          const updated = list.map((c: any) => (c.id === id ? { ...c, ...cleanUpdates } : c))
           localStorage.setItem(key, JSON.stringify(updated))
           return updated
         } catch (e) {
@@ -417,7 +468,7 @@ export function useUpdateClient() {
       updateStore('crm_block_active_clients')
       updateStore('crm_block_archived_clients')
 
-      const result = updatedList.find((c: any) => c.id === id) || { id, ...updates }
+      const result = updatedList.find((c: any) => c.id === id) || { id, ...cleanUpdates }
 
       // If active and has amount, register payment if not exists
       if (result.status === 'active' && result.amount && result.amount > 0) {
@@ -445,7 +496,7 @@ export function useUpdateClient() {
 
       return result
     },
-    onSuccess: (_, { id }) => {
+    onSuccess: (savedClient, { id }) => {
       qc.invalidateQueries({ queryKey: ['clients'] })
       qc.invalidateQueries({ queryKey: ['archived_clients'] })
       qc.invalidateQueries({ queryKey: ['cashier-clients'] })
@@ -454,6 +505,18 @@ export function useUpdateClient() {
       qc.invalidateQueries({ queryKey: ['revenue-stats'] })
       qc.invalidateQueries({ queryKey: ['revenue-chart'] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: ['flight_tickets'] })
+      qc.invalidateQueries({ queryKey: ['partition_stats'] })
+
+      // Realtime event dispatch across window and broadcast channel
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('crm:client_updated', { detail: { id, client: savedClient } }))
+        try {
+          const bc = new BroadcastChannel('crm_realtime_sync')
+          bc.postMessage({ type: 'CLIENT_UPDATED', id, client: savedClient })
+          bc.close()
+        } catch (e) {}
+      }
     },
   })
 }

@@ -262,6 +262,10 @@ export default function ArchiveClientModal({
         setEditModalOpen(false)
         onClose()
       }}
+      onSaved={() => {
+        setEditModalOpen(false)
+        onClose()
+      }}
       client={client}
     />
     </>

@@ -1002,6 +1002,9 @@ export default function ClientDetailPage() {
         open={editModalOpen}
         onClose={() => setEditModalOpen(false)}
         client={client}
+        onSaved={() => {
+          refetch()
+        }}
       />
     </div>
   )

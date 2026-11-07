@@ -21,9 +21,9 @@ export function useRealtimeSync() {
     const unsubscribers: (() => void)[] = []
 
     try {
-      // 1. Clients Real-time Sync
+      // 1. Clients Real-time Sync (Up to 1000 active clients)
       let initialClients = true
-      const clientsQ = query(collection(db, 'clients'), limit(150))
+      const clientsQ = query(collection(db, 'clients'), limit(1000))
       const unsubClients = onSnapshot(
         clientsQ,
         (snapshot) => {
@@ -35,11 +35,31 @@ export function useRealtimeSync() {
             qc.invalidateQueries({ queryKey: ['clients'] })
             qc.invalidateQueries({ queryKey: ['clients-stats'] })
             qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+            qc.invalidateQueries({ queryKey: ['partition_stats'] })
           }
         },
         (err) => console.warn('Realtime clients sync warning:', err)
       )
       unsubscribers.push(unsubClients)
+
+      // 1b. Archived Clients Real-time Sync
+      let initialArch = true
+      const archQ = query(collection(db, 'archived_clients'), limit(1000))
+      const unsubArch = onSnapshot(
+        archQ,
+        (snapshot) => {
+          if (initialArch) {
+            initialArch = false
+            return
+          }
+          if (snapshot.docChanges().length > 0) {
+            qc.invalidateQueries({ queryKey: ['archived_clients'] })
+            qc.invalidateQueries({ queryKey: ['partition_stats'] })
+          }
+        },
+        (err) => console.warn('Realtime archived sync warning:', err)
+      )
+      unsubscribers.push(unsubArch)
 
       // 2. Expenses Real-time Sync
       let initialExpenses = true

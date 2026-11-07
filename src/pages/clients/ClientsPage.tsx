@@ -1118,8 +1118,8 @@ export default function ClientsPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {paginatedClients.map((client) => {
               const isPending = client.status === 'pending' || client.payment_status === 'pending'
-              const price = Number(client.service_price || client.amount || 0)
-              const cost = Number(client.service_cost || 0)
+              const price = Number(client.service_price !== undefined && client.service_price !== null ? client.service_price : (client.amount ?? 0))
+              const cost = Number(client.service_cost ?? 0)
               const isFlight = client.service_type?.toLowerCase().includes('avia') || !!client.flight_details
               const isSim = client.service_type?.toLowerCase().includes('sim') || !!client.sim_details
               const isMyClient = client.assigned_to
@@ -1358,8 +1358,8 @@ export default function ClientsPage() {
                 )}>
                   {paginatedClients.map((client) => {
                     const isPending = client.status === 'pending' || client.payment_status === 'pending'
-                    const price = Number(client.service_price || client.amount || 0)
-                    const cost = Number(client.service_cost || 0)
+                    const price = Number(client.service_price !== undefined && client.service_price !== null ? client.service_price : (client.amount ?? 0))
+                    const cost = Number(client.service_cost ?? 0)
                     const isFlight = client.service_type?.toLowerCase().includes('avia') || !!client.flight_details
                     const isSim = client.service_type?.toLowerCase().includes('sim') || !!client.sim_details
                     const isMyClient = client.assigned_to
@@ -2282,6 +2282,9 @@ export default function ClientsPage() {
         open={!!editingClient}
         onClose={() => setEditingClient(null)}
         client={editingClient}
+        onSaved={() => {
+          refetch()
+        }}
       />
     </div>
   )

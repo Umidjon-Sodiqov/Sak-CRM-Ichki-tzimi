@@ -17,6 +17,7 @@ import {
   Sparkles,
   AlertCircle,
   HelpCircle,
+  Lock,
 } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { useAuth } from '../../contexts/AuthContext'
@@ -35,9 +36,10 @@ interface EditClientModalProps {
   open: boolean
   onClose: () => void
   client: Client | null
+  onSaved?: (client: Client) => void
 }
 
-export default function EditClientModal({ open, onClose, client }: EditClientModalProps) {
+export default function EditClientModal({ open, onClose, client, onSaved }: EditClientModalProps) {
   const { profile, user } = useAuth()
   const { data: servicesList = SERVICES_LIST } = useServices()
   const { data: profiles = [] } = useProfiles()
@@ -141,24 +143,26 @@ export default function EditClientModal({ open, onClose, client }: EditClientMod
 
     setSaving(true)
     try {
-      await updateClientMutation.mutateAsync({
+      const cleanData: Partial<Client> = {
+        first_name: firstName.trim(),
+        last_name: lastName.trim() || '',
+        phone: phone.trim() || null,
+        service_type: serviceType.trim() || null,
+        service_price: rawKirim,
+        amount: rawKirim,
+        service_cost: rawChiqim,
+        net_profit: netProfit,
+        manager_commission_amount: managerCommission,
+        manager_commission_rate: 40,
+        status,
+        payment_status: paymentStatus,
+        assigned_to: isSuperAdmin ? (assignedTo || null) : (client.assigned_to || null),
+        notes: notes.trim() || null,
+      }
+
+      const updated = await updateClientMutation.mutateAsync({
         id: client.id,
-        data: {
-          first_name: firstName.trim(),
-          last_name: lastName.trim() || '',
-          phone: phone.trim() || null,
-          service_type: serviceType.trim() || null,
-          service_price: rawKirim,
-          amount: rawKirim,
-          service_cost: rawChiqim,
-          net_profit: netProfit,
-          manager_commission_amount: managerCommission,
-          manager_commission_rate: 40,
-          status,
-          payment_status: paymentStatus,
-          assigned_to: isSuperAdmin ? (assignedTo || null) : (client.assigned_to || null),
-          notes: notes.trim() || null,
-        },
+        data: cleanData,
       })
 
       // Log activity
@@ -174,6 +178,9 @@ export default function EditClientModal({ open, onClose, client }: EditClientMod
       } catch (e) {}
 
       toast.success(`Ariza muvaffaqiyatli saqlandi! Kirim: ${formatUzbekCurrency(rawKirim)}, Chiqim: ${formatUzbekCurrency(rawChiqim)}`)
+      if (onSaved) {
+        onSaved(updated)
+      }
       onClose()
     } catch (err: any) {
       toast.error(err.message || "Arizani saqlashda xatolik ro'y berdi")
@@ -371,11 +378,21 @@ export default function EditClientModal({ open, onClose, client }: EditClientMod
             </div>
 
             {/* Chiqim input */}
+            {/* Chiqim input */}
             <div className="p-3 rounded-lg bg-white border border-rose-200/90 shadow-2xs space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-[11px] font-bold text-rose-800 flex items-center gap-1">
                   <TrendingDown size={13} className="text-rose-600" />
                   <span>Chiqim (Tannarx / Davlat boji)</span>
+                  {!isSuperAdmin ? (
+                    <span className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 font-bold ml-1">
+                      <Lock size={9} /> Qotirilgan
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 font-bold ml-1">
+                      Super Admin
+                    </span>
+                  )}
                 </label>
                 <span className="text-[10px] font-mono font-bold text-rose-600">
                   {formatUzbekCurrency(rawChiqim)}
@@ -385,7 +402,11 @@ export default function EditClientModal({ open, onClose, client }: EditClientMod
               <div className="relative">
                 <input
                   type="text"
-                  className="input font-mono font-bold text-sm text-rose-700 pr-14"
+                  disabled={!isSuperAdmin}
+                  className={clsx(
+                    "input font-mono font-bold text-sm text-rose-700 pr-14 transition-colors",
+                    !isSuperAdmin && "bg-neutral-100 text-neutral-600 cursor-not-allowed select-none opacity-90"
+                  )}
                   value={chiqimStr}
                   onChange={handleChiqimChange}
                   placeholder="0"
@@ -395,32 +416,39 @@ export default function EditClientModal({ open, onClose, client }: EditClientMod
                 </span>
               </div>
 
-              {/* Fast presets for chiqim */}
-              <div className="flex items-center gap-1.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setChiqimStr('0')}
-                  className="px-2 py-1 rounded bg-neutral-50 hover:bg-neutral-100 text-neutral-700 text-[10px] font-semibold border border-neutral-200"
-                >
-                  0 so'm (Chiqimsiz)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChiqimStr('11 124')}
-                  className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-semibold border border-rose-200"
-                  title="Sudlanmaganlik davlat boji"
-                >
-                  11 124
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChiqimStr('7 416')}
-                  className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-semibold border border-rose-200"
-                  title="Narkologiya davlat boji"
-                >
-                  7 416
-                </button>
-              </div>
+              {/* Chiqim presets / notice */}
+              {isSuperAdmin ? (
+                <div className="flex items-center gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setChiqimStr('0')}
+                    className="px-2 py-1 rounded bg-neutral-50 hover:bg-neutral-100 text-neutral-700 text-[10px] font-semibold border border-neutral-200"
+                  >
+                    0 so'm (Chiqimsiz)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChiqimStr('11 124')}
+                    className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-semibold border border-rose-200"
+                    title="Sudlanmaganlik davlat boji"
+                  >
+                    11 124
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChiqimStr('7 416')}
+                    className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-semibold border border-rose-200"
+                    title="Narkologiya davlat boji"
+                  >
+                    7 416
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1 text-[10px] text-amber-700 pt-0.5">
+                  <Lock size={10} className="shrink-0 text-amber-600" />
+                  <span>Chiqim summasi faqat Super Admin tomonidan kiritiladi va o'zgartirilmaydigan qilib qotirilgan.</span>
+                </div>
+              )}
             </div>
           </div>
 
