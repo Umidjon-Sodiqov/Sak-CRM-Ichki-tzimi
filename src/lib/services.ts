@@ -4,12 +4,13 @@ export interface ServiceDefinition {
   category: string
   chiqim: number // Chiqim (Tannarx / Xarajat)
   kirim: number  // Kirim (Mijozdan olinadigan to'lov)
-  description?: string
+  description?: string | null
   isCustom?: boolean
   isDynamic?: boolean // Narxi arizada erkin kiritiladi (tizim uni o'zgarmas qilib yodlab qolmaydi)
   isGov?: boolean     // Davlat xizmati (belgilangan davlat boji)
   serviceKind?: 'standard' | 'flight' | 'sim' // maxsus forma va dizayn turi
   created_at?: string
+  updated_at?: string
 }
 
 export const SERVICES_LIST: ServiceDefinition[] = [
@@ -235,13 +236,25 @@ export function getCustomServicesFromStorage(): ServiceDefinition[] {
   }
 }
 
+export function normalizeServiceName(name?: string | null): string {
+  if (!name) return ''
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[ʼ’‘`´]/g, "'")
+    .replace(/\s+/g, ' ')
+}
+
 export function saveCustomServiceToStorage(service: ServiceDefinition): ServiceDefinition[] {
   const current = getCustomServicesFromStorage()
-  const existsIdx = current.findIndex(s => s.id === service.id || s.name.toLowerCase() === service.name.toLowerCase())
+  const targetNorm = normalizeServiceName(service.name)
+  const existsIdx = current.findIndex(
+    (s) => s.id === service.id || normalizeServiceName(s.name) === targetNorm
+  )
   let updated: ServiceDefinition[]
   if (existsIdx >= 0) {
     updated = [...current]
-    updated[existsIdx] = service
+    updated[existsIdx] = { ...updated[existsIdx], ...service }
   } else {
     updated = [service, ...current]
   }
@@ -253,9 +266,13 @@ export function saveCustomServiceToStorage(service: ServiceDefinition): ServiceD
 
 export function deleteServiceFromStorage(idOrName: string): ServiceDefinition[] {
   const key = idOrName.toLowerCase()
+  const targetNorm = normalizeServiceName(idOrName)
   saveDeletedServiceId(key)
+  if (targetNorm) saveDeletedServiceId(targetNorm)
   const current = getCustomServicesFromStorage()
-  const updated = current.filter(s => s.id.toLowerCase() !== key && s.name.toLowerCase() !== key)
+  const updated = current.filter(
+    (s) => s.id.toLowerCase() !== key && normalizeServiceName(s.name) !== targetNorm
+  )
   try {
     localStorage.setItem(CUSTOM_SERVICES_KEY, JSON.stringify(updated))
   } catch (e) {}
@@ -263,35 +280,41 @@ export function deleteServiceFromStorage(idOrName: string): ServiceDefinition[] 
 }
 
 export function getAllServices(): ServiceDefinition[] {
-  const deletedIds = new Set(getDeletedServiceIds().map(k => k.toLowerCase()))
+  const deletedIds = new Set(getDeletedServiceIds().map((k) => k.toLowerCase()))
   const custom = getCustomServicesFromStorage()
   const map = new Map<string, ServiceDefinition>()
-  
+
   // Custom first so user overrides have precedence
-  custom.forEach(s => {
-    if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(s.name.toLowerCase())) {
-      map.set(s.name.toLowerCase(), s)
+  custom.forEach((s) => {
+    const norm = normalizeServiceName(s.name)
+    if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(norm)) {
+      map.set(norm, s)
     }
   })
 
-  SERVICES_LIST.forEach(s => {
-    if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(s.name.toLowerCase())) {
-      if (!map.has(s.name.toLowerCase())) {
-        map.set(s.name.toLowerCase(), s)
+  SERVICES_LIST.forEach((s) => {
+    const norm = normalizeServiceName(s.name)
+    if (!deletedIds.has(s.id.toLowerCase()) && !deletedIds.has(norm)) {
+      if (!map.has(norm)) {
+        map.set(norm, s)
       }
     }
   })
-  
+
   return Array.from(map.values())
 }
 
 export function findServiceByName(name?: string | null, customList?: ServiceDefinition[]): ServiceDefinition | undefined {
   if (!name) return undefined
+  const targetNorm = normalizeServiceName(name)
   const list = customList && customList.length > 0 ? customList : getAllServices()
-  return list.find(s => s.name.toLowerCase() === name.toLowerCase() || s.id.toLowerCase() === name.toLowerCase())
+  return list.find(
+    (s) => normalizeServiceName(s.name) === targetNorm || s.id.toLowerCase() === name.toLowerCase()
+  )
 }
 
 export function formatUzbekCurrency(amount: number | null | undefined): string {
-  if (amount === null || amount === undefined || isNaN(Number(amount))) return '0 so\'m'
-  return new Intl.NumberFormat('uz-UZ').format(Number(amount)) + ' so\'m'
+  if (amount === null || amount === undefined || isNaN(Number(amount))) return "0 so'm"
+  return new Intl.NumberFormat('uz-UZ').format(Number(amount)) + " so'm"
 }
+

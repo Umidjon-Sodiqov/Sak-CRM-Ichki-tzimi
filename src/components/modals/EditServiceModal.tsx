@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { Briefcase, DollarSign, Tag, FileText, Save, Sparkles, Lock, ShieldCheck, Check } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { useAuth } from '../../contexts/AuthContext'
-import { isSuperAdminUser } from '../../lib/authAccessControl'
+import { isSuperAdminOrAdmin } from '../../lib/authAccessControl'
 import { formatUzbekCurrency, ServiceDefinition } from '../../lib/services'
 import { useUpdateService } from '../../hooks/useServices'
 import toast from 'react-hot-toast'
@@ -12,6 +12,7 @@ interface EditServiceModalProps {
   open: boolean
   onClose: () => void
   service: ServiceDefinition | null
+  onSaved?: (service: ServiceDefinition) => void
 }
 
 const CATEGORY_OPTIONS = [
@@ -23,10 +24,10 @@ const CATEGORY_OPTIONS = [
   'Boshqa xizmatlar',
 ]
 
-export default function EditServiceModal({ open, onClose, service }: EditServiceModalProps) {
+export default function EditServiceModal({ open, onClose, service, onSaved }: EditServiceModalProps) {
   const { user, profile } = useAuth()
   const updateServiceMutation = useUpdateService()
-  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const isSuperAdmin = isSuperAdminOrAdmin(profile, user?.email)
 
   const [name, setName] = useState('')
   const [category, setCategory] = useState('Davlat xizmatlari')
@@ -85,15 +86,18 @@ export default function EditServiceModal({ open, onClose, service }: EditService
 
     setSaving(true)
     try {
-      await updateServiceMutation.mutateAsync({
+      const updated = await updateServiceMutation.mutateAsync({
         ...service,
         name: name.trim(),
         category: category.trim(),
         kirim: rawKirim,
         chiqim: rawChiqim,
-        description: description.trim() || undefined,
+        description: description.trim() || null,
         isGov,
       })
+      if (onSaved) {
+        onSaved(updated)
+      }
       onClose()
     } catch (err: any) {
       toast.error(err.message || 'Xizmatni saqlashda xatolik')

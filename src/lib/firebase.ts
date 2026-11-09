@@ -69,3 +69,27 @@ export async function testConnection() {
 }
 
 testConnection()
+
+export function sanitizeForFirestore<T>(data: T): T {
+  if (data === undefined) {
+    return null as any
+  }
+  if (data === null || typeof data !== 'object') {
+    return data
+  }
+  if (data instanceof Date) {
+    return data.toISOString() as any
+  }
+  if (Array.isArray(data)) {
+    return data.map((item) => sanitizeForFirestore(item)) as any
+  }
+  const clean: Record<string, any> = {}
+  for (const [key, value] of Object.entries(data as Record<string, any>)) {
+    if (value !== undefined) {
+      clean[key] = sanitizeForFirestore(value)
+    } else {
+      clean[key] = null
+    }
+  }
+  return clean as T
+}

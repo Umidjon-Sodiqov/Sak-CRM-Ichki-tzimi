@@ -19,7 +19,7 @@ import { soundNotifier, SoundPreset } from '../../lib/sound'
 import { useClearAllClients, useClients } from '../../hooks/useClients'
 import { computeManagerCommissions, formatUzDateTime } from '../../lib/commission'
 import { getRegisteredPassword, saveRegisteredPassword } from '../../hooks/useProfiles'
-import { banUserInCloud, unbanUserInCloud, canUserManageSystemData, getAuthBansFromCloud, isUserMatchedInBans } from '../../lib/authAccessControl'
+import { banUserInCloud, unbanUserInCloud, canUserManageSystemData, getAuthBansFromCloud, isUserMatchedInBans, isSuperAdminUser, isSuperAdminOrAdmin } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import EditServiceModal from '../../components/modals/EditServiceModal'
 import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
@@ -44,7 +44,7 @@ const tabs: Array<{ id: Tab; label: string; icon: React.ElementType }> = [
 
 export default function SettingsPage() {
   const { t, language, setLanguage } = useI18n()
-  const { profile, refreshProfile } = useAuth()
+  const { profile, refreshProfile, user } = useAuth()
   const { company, updateCompany, loading: companyLoading } = useCompany()
   const { report, isCleaning, setMode, cleanAndOptimize } = useSmartOptimizer()
   const qc = useQueryClient()
@@ -165,12 +165,12 @@ export default function SettingsPage() {
   const [newServiceChiqim, setNewServiceChiqim] = useState<number | string>('')
   const [savingNewService, setSavingNewService] = useState(false)
 
-  const isSuperAdmin = profile?.role === 'super_admin' || (profile?.email || '').toLowerCase() === 'umidjonsodiqov550@gmail.com'
-  const isAdmin = isSuperAdmin || profile?.role === 'admin'
+  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const isAdmin = isSuperAdminOrAdmin(profile, user?.email)
 
   const handleDeleteService = async () => {
     if (!deleteServiceTarget) return
-    if (!canUserManageSystemData(profile)) {
+    if (!canUserManageSystemData(profile, user?.email)) {
       toast.error("Tizimdagi xizmatlar katalogini faqat administrator o'zgartira oladi!")
       setDeleteServiceTarget(null)
       return
@@ -1123,7 +1123,7 @@ export default function SettingsPage() {
                                   <Edit3 size={14} />
                                 </button>
                               )}
-                              {canUserManageSystemData(profile) && (
+                              {canUserManageSystemData(profile, user?.email) && (
                                 <button
                                   type="button"
                                   onClick={() => setDeleteServiceTarget(srv)}
@@ -1133,7 +1133,7 @@ export default function SettingsPage() {
                                   <Trash2 size={14} />
                                 </button>
                               )}
-                              {!canUserManageSystemData(profile) && !isSuperAdmin && (
+                              {!canUserManageSystemData(profile, user?.email) && !isSuperAdmin && (
                                 <span className="text-neutral-300 text-xs font-mono">—</span>
                               )}
                             </div>
@@ -1841,6 +1841,10 @@ export default function SettingsPage() {
         open={!!editServiceTarget}
         onClose={() => setEditServiceTarget(null)}
         service={editServiceTarget}
+        onSaved={() => {
+          setEditServiceTarget(null)
+          refetchServices()
+        }}
       />
 
       {/* Clear all clients confirm dialog */}

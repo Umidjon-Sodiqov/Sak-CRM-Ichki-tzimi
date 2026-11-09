@@ -280,7 +280,7 @@ export default function ClientsPage() {
   // Handle adding new custom service (Restricted to Administrator)
   const handleAddNewService = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!canUserManageSystemData(profile)) {
+    if (!canUserManageSystemData(profile, user?.email)) {
       toast.error("Tizimdagi xizmatlar katalogini faqat administrator o'zgartira oladi!")
       setAddServiceOpen(false)
       return
