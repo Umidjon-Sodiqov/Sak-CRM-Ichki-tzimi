@@ -42,8 +42,9 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
   }, [userId, profile?.full_name, allClients])
 
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const isAdmin = isSuperAdmin || profile?.role === 'admin'
   const isCashier = profile?.role === 'cashier'
-  const canAccessCashier = isCashier || isSuperAdmin
+  const canAccessCashier = isCashier || isSuperAdmin || isAdmin
   const pendingCount = allClients.filter(
     (c) => (c.status === 'pending' || c.payment_status === 'pending') && (c.created_at ? isToday(new Date(c.created_at)) : false)
   ).length
@@ -150,10 +151,10 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile }: SidebarProp
           </NavLink>
         ))}
 
-        {isSuperAdmin && (
+        {(isSuperAdmin || isAdmin) && (
           <>
             <div className="pt-4 pb-1 px-3">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <p className={clsx('text-[10px] font-bold uppercase tracking-wider', isSuperAdmin ? 'text-slate-500' : 'text-neutral-400')}>
                 Tizim boshqaruvi
               </p>
             </div>

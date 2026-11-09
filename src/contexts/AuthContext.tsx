@@ -236,11 +236,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return
 
-    const userId = user.uid || user.id
-    if (!userId) return
+    const targetDocId = profile?.id || user.uid || user.id
+    if (!targetDocId) return
 
     // 1. Direct profile doc listener
-    const unsubscribeProfile = onSnapshot(doc(db, 'profiles', userId), (docSnap) => {
+    const unsubscribeProfile = onSnapshot(doc(db, 'profiles', targetDocId), (docSnap) => {
       // If doc does not exist or has is_deleted / deleted_at, user was deleted from Firestore by Super Admin!
       if (!docSnap.exists() || (docSnap.data() as any)?.is_deleted || (docSnap.data() as any)?.deleted_at) {
         if (user?.email?.toLowerCase() !== 'umidjonsodiqov550@gmail.com') {
@@ -255,7 +255,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         toast.error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimdan chiqarildingiz.")
         signOut()
       } else {
-        setProfile({ ...data, id: docSnap.id } as Profile)
+        const fullProf = { ...data, id: docSnap.id } as Profile
+        setProfile((prev) => {
+          if (prev && prev.role !== fullProf.role) {
+            toast(`Sizning tizimdagi rolingiz yangilandi: ${fullProf.role}`, {
+              icon: '🔄',
+              duration: 4000
+            })
+          }
+          return fullProf
+        })
+        localStorage.setItem('crm_local_profile', JSON.stringify(fullProf))
       }
     }, (err) => {
       console.warn("Profile realtime listener note:", err)
@@ -399,7 +409,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
 
             try {
-              const profDoc = await getDoc(doc(db, 'profiles', uid))
+              let profDoc = await getDoc(doc(db, 'profiles', uid))
+              if (!profDoc.exists() && email) {
+                const qSnap = await getDocs(query(collection(db, 'profiles'), where('email', '==', email.trim().toLowerCase())))
+                if (!qSnap.empty) {
+                  profDoc = qSnap.docs[0] as any
+                }
+              }
+
               if (!profDoc.exists()) {
                 if (email?.toLowerCase() !== 'umidjonsodiqov550@gmail.com') {
                   localStorage.removeItem('crm_local_session')
@@ -416,6 +433,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                   setUser(null)
                   setProfile(null)
                   toast.error("Sizning hisobingiz administrator tomonidan bloklangan. Tizimdan chiqarildingiz.")
+                } else {
+                  // Synchronize latest cloud profile (including any updated role)
+                  const syncedProfile = { ...cloudData, id: profDoc.id } as Profile
+                  setProfile(syncedProfile)
+                  localStorage.setItem('crm_local_profile', JSON.stringify(syncedProfile))
                 }
               }
             } catch (err) {}

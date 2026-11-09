@@ -83,8 +83,9 @@ function AppRoutes() {
 
   const isValidUser = user && profile && !isSessionExpired()
   const isSuperAdmin = profile?.role === 'super_admin' || (profile?.email || '').toLowerCase() === 'umidjonsodiqov550@gmail.com'
+  const isAdmin = isSuperAdmin || profile?.role === 'admin'
   const isCashier = profile?.role === 'cashier'
-  const canAccessCashier = isCashier || isSuperAdmin
+  const canAccessCashier = isCashier || isSuperAdmin || isAdmin
 
   return (
     <Routes>
@@ -113,9 +114,9 @@ function AppRoutes() {
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
-        <Route path="users" element={isSuperAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
-        <Route path="audit-logs" element={isSuperAdmin ? <AuditLogsPage /> : <Navigate to="/" replace />} />
-        <Route path="security" element={isSuperAdmin ? <SecurityDashboard /> : <Navigate to="/" replace />} />
+        <Route path="users" element={isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
+        <Route path="audit-logs" element={isAdmin ? <AuditLogsPage /> : <Navigate to="/" replace />} />
+        <Route path="security" element={isAdmin ? <SecurityDashboard /> : <Navigate to="/" replace />} />
       </Route>
 
       {/* Client Portal */}

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   collection,
@@ -7,6 +8,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  onSnapshot,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import {
@@ -98,6 +100,24 @@ export function saveRegisteredPassword(
 }
 
 export function useProfiles() {
+  const qc = useQueryClient()
+
+  // Realtime synchronization: automatically invalidate and sync when any profile changes in Firestore
+  useEffect(() => {
+    const unsubscribe = onSnapshot(
+      collection(db, 'profiles'),
+      () => {
+        qc.invalidateQueries({ queryKey: ['profiles'] })
+        qc.invalidateQueries({ queryKey: ['staff'] })
+        qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
+      },
+      (err) => {
+        console.warn('Profiles collection realtime snapshot note:', err)
+      }
+    )
+    return () => unsubscribe()
+  }, [qc])
+
   return useQuery({
     queryKey: ['profiles'],
     queryFn: async () => {
@@ -208,8 +228,8 @@ export function useProfiles() {
         }) as Profile[]
       }
     },
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
+    staleTime: 5_000,
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -376,6 +396,26 @@ export function useUpdateProfile() {
       }
       localStorage.setItem('crm_local_users', JSON.stringify(updatedUsers))
 
+      // 5. If the updated user is currently logged in in this browser, immediately update crm_local_profile
+      try {
+        const localProfStr = localStorage.getItem('crm_local_profile')
+        if (localProfStr) {
+          const localProf = JSON.parse(localProfStr)
+          if (
+            localProf.id === id ||
+            (targetEmail && localProf.email?.toLowerCase() === targetEmail) ||
+            (data.full_name && localProf.full_name?.toLowerCase() === data.full_name.toLowerCase())
+          ) {
+            const updatedActive = {
+              ...localProf,
+              ...firestoreData,
+              ...(data.role ? { role: data.role } : {}),
+            }
+            localStorage.setItem('crm_local_profile', JSON.stringify(updatedActive))
+          }
+        }
+      } catch (e) {}
+
       return {
         id,
         ...data,
@@ -384,8 +424,27 @@ export function useUpdateProfile() {
       }
     },
     onSuccess: (updated) => {
-      // Immediately update query cache so the UI reflects the new password without refresh
+      // Immediately update query cache so the UI reflects the new role and password without refresh
       qc.setQueryData(['profiles'], (old: Profile[] | undefined) => {
+        if (!old) return []
+        return old.map((p) => {
+          if (
+            p.id === updated.id ||
+            (updated.email && p.email?.toLowerCase() === updated.email.toLowerCase()) ||
+            (updated.full_name && p.full_name?.toLowerCase() === updated.full_name.toLowerCase())
+          ) {
+            const finalPass = updated.password || updated.raw_password || p.password || '123456'
+            return {
+              ...p,
+              ...updated,
+              password: finalPass,
+              raw_password: finalPass,
+            }
+          }
+          return p
+        })
+      })
+      qc.setQueryData(['settings-staff-list'], (old: Profile[] | undefined) => {
         if (!old) return []
         return old.map((p) => {
           if (
@@ -406,6 +465,8 @@ export function useUpdateProfile() {
       })
       qc.invalidateQueries({ queryKey: ['profiles'] })
       qc.invalidateQueries({ queryKey: ['staff'] })
+      qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
+      qc.invalidateQueries({ queryKey: ['clients'] })
     },
   })
 }

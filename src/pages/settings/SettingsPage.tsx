@@ -379,10 +379,25 @@ export default function SettingsPage() {
       )
       localStorage.setItem('crm_local_users', JSON.stringify(updatedUsers))
 
-      toast.success('Xodim ma\'lumotlari va paroli yangilandi')
+      // If the edited user is currently logged in, sync crm_local_profile
+      try {
+        const localProfStr = localStorage.getItem('crm_local_profile')
+        if (localProfStr) {
+          const localProf = JSON.parse(localProfStr)
+          if (localProf.id === editStaffTarget.id || (editStaffTarget.email && localProf.email?.toLowerCase() === editStaffTarget.email.toLowerCase())) {
+            const updatedActive = { ...localProf, ...payload }
+            localStorage.setItem('crm_local_profile', JSON.stringify(updatedActive))
+          }
+        }
+      } catch (e) {}
+
+      toast.success(`Xodim ma'lumotlari va roli (${editStaffTarget.role}) yangilandi`)
       setEditStaffTarget(null)
       refetchStaff()
       qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
+      qc.invalidateQueries({ queryKey: ['staff'] })
+      qc.invalidateQueries({ queryKey: ['clients'] })
     } catch (err: any) {
       toast.error(err.message || 'Yangilab bo\'lmadi')
     }

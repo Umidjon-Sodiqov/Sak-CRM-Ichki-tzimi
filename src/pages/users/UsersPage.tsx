@@ -163,7 +163,30 @@ export default function UsersPage() {
       }
 
       await updateProfile.mutateAsync({ id: editTarget.id, data: payload })
-      toast.success('Xodim ma\'lumotlari va paroli muvaffaqiyatli saqlandi!')
+
+      // Log activity
+      try {
+        await addDoc(collection(db, 'activity_logs'), {
+          action: 'update',
+          entity_type: 'user',
+          entity_id: editTarget.id,
+          description: `Super Admin ${editTarget.full_name} (${editTarget.role} ➔ ${formData.role}) ma'lumotlari va rolini muvaffaqiyatli yangiladi`,
+          created_at: new Date().toISOString(),
+        })
+      } catch (e) {}
+
+      // If self profile was updated, update local profile session immediately
+      if (editTarget.id === currentProfile?.id || cleanEmail === (currentProfile?.email || '').toLowerCase()) {
+        try {
+          const updatedSelf = { ...currentProfile, ...payload } as Profile
+          localStorage.setItem('crm_local_profile', JSON.stringify(updatedSelf))
+        } catch (e) {}
+      }
+
+      toast.success(`${editTarget.full_name} ma'lumotlari va roli (${formData.role}) muvaffaqiyatli saqlandi!`, {
+        icon: '✅',
+        duration: 4000
+      })
       setEditTarget(null)
       refetch()
     } catch (err: any) {

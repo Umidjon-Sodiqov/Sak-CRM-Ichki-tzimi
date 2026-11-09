@@ -525,8 +525,7 @@ export function isSuperAdminUser(profile: Profile | null, userEmail?: string | n
   if (
     role === 'super_admin' ||
     email === 'umidjonsodiqov550@gmail.com' ||
-    email.includes('umidjon') ||
-    email.includes('superadmin')
+    email === 'superadmin@crm.local'
   ) {
     return true
   }
@@ -540,8 +539,7 @@ export function isSuperAdminUser(profile: Profile | null, userEmail?: string | n
       if (
         localRole === 'super_admin' ||
         localEmail === 'umidjonsodiqov550@gmail.com' ||
-        localEmail.includes('umidjon') ||
-        localEmail.includes('superadmin')
+        localEmail === 'superadmin@crm.local'
       ) {
         return true
       }
@@ -549,8 +547,7 @@ export function isSuperAdminUser(profile: Profile | null, userEmail?: string | n
       const sessEmail = (localSession?.user?.email || localSession?.email || '').toLowerCase().trim()
       if (
         sessEmail === 'umidjonsodiqov550@gmail.com' ||
-        sessEmail.includes('umidjon') ||
-        sessEmail.includes('superadmin')
+        sessEmail === 'superadmin@crm.local'
       ) {
         return true
       }
