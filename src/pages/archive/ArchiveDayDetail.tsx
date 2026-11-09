@@ -13,7 +13,7 @@ import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import type { Client, Profile } from '../../types'
 import { useAuth } from '../../contexts/AuthContext'
-import { canUserManageClient } from '../../lib/authAccessControl'
+import { canUserManageClient, isSuperAdminOrAdmin as checkIsSuperAdminOrAdmin } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 
 interface ArchiveDayDetailProps {
@@ -42,7 +42,7 @@ export default function ArchiveDayDetail({
   const [activeModalManagerId, setActiveModalManagerId] = useState<string | null>(null)
 
   const { profile, user } = useAuth()
-  const isSuperAdminOrAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
+  const isSuperAdminOrAdmin = checkIsSuperAdminOrAdmin(profile, user?.email)
   const currentUserId = profile?.id || user?.id
 
   const dayInfo = getDayTitleUz(dayKey)

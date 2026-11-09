@@ -193,10 +193,11 @@ export default function ClientDetailPage() {
   const [deletePayTarget, setDeletePayTarget] = useState<string | null>(null)
   const [receiptOpen, setReceiptOpen] = useState(false)
   const [selectedReceiptPayment, setSelectedReceiptPayment] = useState<any>(null)
+  const canManage = canUserManageClient(profile, client, user?.email)
 
   const startEdit = () => {
     if (!client) return
-    if (!canUserManageClient(profile, client)) {
+    if (!canManage) {
       toast.error("Siz faqat o'zingiz qo'shgan mijoz ma'lumotlarini tahrirlashingiz mumkin!")
       return
     }
@@ -224,7 +225,7 @@ export default function ClientDetailPage() {
 
   const saveEdit = async () => {
     if (!client) return
-    if (!canUserManageClient(profile, client)) {
+    if (!canManage) {
       toast.error("Siz faqat o'zingiz qo'shgan mijoz ma'lumotlarini o'zgartira olasiz!")
       setEditing(false)
       return
@@ -270,7 +271,7 @@ export default function ClientDetailPage() {
 
   const onDelete = async () => {
     if (!client) return
-    if (!canUserManageClient(profile, client)) {
+    if (!canManage) {
       toast.error("Siz faqat o'zingiz qo'shgan mijozni o'chira olasiz!")
       setDeleteOpen(false)
       return
@@ -293,7 +294,7 @@ export default function ClientDetailPage() {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
     if (!files.length || !id || !user) return
-    if (!canUserManageClient(profile, client)) {
+    if (!canManage) {
       toast.error("Siz faqat o'zingiz qo'shgan mijozga fayl biriktira olasiz!")
       return
     }
@@ -394,7 +395,7 @@ export default function ClientDetailPage() {
             </button>
           )}
 
-          {canUserManageClient(profile, client) ? (
+          {canManage ? (
             !editing ? (
               <>
                 <button
@@ -752,7 +753,7 @@ export default function ClientDetailPage() {
                 <p className="text-sm font-semibold text-neutral-700">Biriktirilgan fayllar</p>
                 <div>
                   <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileUpload} />
-                  {canUserManageClient(profile, client) && (
+                  {canManage && (
                     <button
                       className="btn-primary btn-sm"
                       onClick={() => fileInputRef.current?.click()}
@@ -784,7 +785,7 @@ export default function ClientDetailPage() {
                         <button type="button" onClick={() => downloadStoredFile('client-files', att.storage_path, att.file_name, att.file_url)} className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-primary-500 transition-colors">
                           <Download size={13} />
                         </button>
-                        {canUserManageClient(profile, client) && (
+                        {canManage && (
                           <button className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-danger-500 transition-colors" onClick={() => setDeleteAttachTarget(att.id)}>
                             <Trash2 size={13} />
                           </button>
@@ -805,7 +806,7 @@ export default function ClientDetailPage() {
                   <p className="text-sm font-semibold text-neutral-700">To'lovlar tarixi</p>
                   <p className="text-xs text-neutral-400 mt-0.5">Jami: <span className="font-semibold text-success-600">{formatCurrency(totalPayments)}</span></p>
                 </div>
-                {canUserManageClient(profile, client) && (
+                {canManage && (
                   <button className="btn-primary btn-sm" onClick={() => setPaymentOpen(true)}>
                     <Plus size={13} />To'lov qo'shish
                   </button>
@@ -846,7 +847,7 @@ export default function ClientDetailPage() {
                         >
                           <Printer size={14} />
                         </button>
-                        {canUserManageClient(profile, client) && (
+                        {canManage && (
                           <button
                             className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-danger-500 transition-colors opacity-0 group-hover:opacity-100"
                             onClick={() => setDeletePayTarget(pay.id)}

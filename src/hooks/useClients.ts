@@ -90,6 +90,46 @@ export function useClients(filters?: {
           )
         }
 
+        // Protect recently updated clients against stale server queries
+        if (typeof window !== 'undefined') {
+          try {
+            const localRaw = localStorage.getItem('crm_local_clients') || localStorage.getItem('crm_block_active_clients')
+            if (localRaw) {
+              const localList: Client[] = JSON.parse(localRaw)
+              const localMap = new Map<string, Client>()
+              localList.forEach((c) => {
+                if (c && c.id) localMap.set(c.id, c)
+              })
+
+              list = list.map((serverItem) => {
+                const local = localMap.get(serverItem.id)
+                if (!local) return serverItem
+
+                const serverTime = new Date(serverItem.updated_at || serverItem.created_at || 0).getTime()
+                const localTime = new Date(local.updated_at || local.created_at || 0).getTime()
+
+                const hasLocalNewerTime = localTime >= serverTime
+                const hasFreshFinancials =
+                  (Number(local.service_cost) > 0 && Number(serverItem.service_cost) === 0) ||
+                  (Number(local.service_price) > 0 && Number(serverItem.service_price) === 0)
+
+                if (hasLocalNewerTime || hasFreshFinancials) {
+                  return {
+                    ...serverItem,
+                    ...local,
+                    service_price: local.service_price !== undefined ? Number(local.service_price) : serverItem.service_price,
+                    service_cost: local.service_cost !== undefined ? Number(local.service_cost) : serverItem.service_cost,
+                    amount: local.amount !== undefined ? Number(local.amount) : serverItem.amount,
+                    net_profit: local.net_profit !== undefined ? Number(local.net_profit) : serverItem.net_profit,
+                    manager_commission_amount: local.manager_commission_amount !== undefined ? Number(local.manager_commission_amount) : serverItem.manager_commission_amount,
+                  }
+                }
+                return serverItem
+              })
+            }
+          } catch (e) {}
+        }
+
         // Sort descending by created_at
         list.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
 
@@ -186,6 +226,46 @@ export function useArchivedClients(filters?: {
           )
         }
 
+        // Protect recently updated clients against stale server queries
+        if (typeof window !== 'undefined') {
+          try {
+            const localRaw = localStorage.getItem('crm_block_archived_clients') || localStorage.getItem('crm_local_clients')
+            if (localRaw) {
+              const localList: Client[] = JSON.parse(localRaw)
+              const localMap = new Map<string, Client>()
+              localList.forEach((c) => {
+                if (c && c.id) localMap.set(c.id, c)
+              })
+
+              list = list.map((serverItem) => {
+                const local = localMap.get(serverItem.id)
+                if (!local) return serverItem
+
+                const serverTime = new Date(serverItem.updated_at || serverItem.created_at || 0).getTime()
+                const localTime = new Date(local.updated_at || local.created_at || 0).getTime()
+
+                const hasLocalNewerTime = localTime >= serverTime
+                const hasFreshFinancials =
+                  (Number(local.service_cost) > 0 && Number(serverItem.service_cost) === 0) ||
+                  (Number(local.service_price) > 0 && Number(serverItem.service_price) === 0)
+
+                if (hasLocalNewerTime || hasFreshFinancials) {
+                  return {
+                    ...serverItem,
+                    ...local,
+                    service_price: local.service_price !== undefined ? Number(local.service_price) : serverItem.service_price,
+                    service_cost: local.service_cost !== undefined ? Number(local.service_cost) : serverItem.service_cost,
+                    amount: local.amount !== undefined ? Number(local.amount) : serverItem.amount,
+                    net_profit: local.net_profit !== undefined ? Number(local.net_profit) : serverItem.net_profit,
+                    manager_commission_amount: local.manager_commission_amount !== undefined ? Number(local.manager_commission_amount) : serverItem.manager_commission_amount,
+                  }
+                }
+                return serverItem
+              })
+            }
+          } catch (e) {}
+        }
+
         // Sort descending by created_at / archived_at
         list.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
 
@@ -215,17 +295,45 @@ export function useClient(id: string) {
     queryKey: ['clients', id],
     queryFn: async () => {
       try {
+        let data: Client | null = null
         const clientDoc = await getDoc(doc(db, 'clients', id))
         if (clientDoc.exists()) {
-          const data = { id: clientDoc.id, ...clientDoc.data() } as Client
-          return data
+          data = { id: clientDoc.id, ...clientDoc.data() } as Client
+        } else {
+          const archDoc = await getDoc(doc(db, 'archived_clients', id))
+          if (archDoc.exists()) {
+            data = { id: archDoc.id, ...archDoc.data() } as Client
+          }
         }
-        // Also check archived_clients collection in case client is in archive
-        const archDoc = await getDoc(doc(db, 'archived_clients', id))
-        if (archDoc.exists()) {
-          const data = { id: archDoc.id, ...archDoc.data() } as Client
-          return data
+
+        if (data && typeof window !== 'undefined') {
+          try {
+            const localClients = JSON.parse(
+              localStorage.getItem('crm_local_clients') ||
+              localStorage.getItem('crm_block_active_clients') ||
+              localStorage.getItem('crm_block_archived_clients') ||
+              '[]'
+            )
+            const local = localClients.find((c: any) => c.id === id)
+            if (local) {
+              const serverTime = new Date(data.updated_at || data.created_at || 0).getTime()
+              const localTime = new Date(local.updated_at || local.created_at || 0).getTime()
+              if (localTime >= serverTime || (Number(local.service_cost) > 0 && Number(data.service_cost) === 0)) {
+                data = {
+                  ...data,
+                  ...local,
+                  service_price: local.service_price !== undefined ? Number(local.service_price) : data.service_price,
+                  service_cost: local.service_cost !== undefined ? Number(local.service_cost) : data.service_cost,
+                  amount: local.amount !== undefined ? Number(local.amount) : data.amount,
+                  net_profit: local.net_profit !== undefined ? Number(local.net_profit) : data.net_profit,
+                  manager_commission_amount: local.manager_commission_amount !== undefined ? Number(local.manager_commission_amount) : data.manager_commission_amount,
+                }
+              }
+            }
+          } catch (e) {}
         }
+
+        if (data) return data
         return null
       } catch (err) {
         console.warn('Could not load client from Firestore, checking local backup:', err)

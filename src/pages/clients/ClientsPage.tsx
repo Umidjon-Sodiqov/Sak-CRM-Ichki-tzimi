@@ -1125,7 +1125,7 @@ export default function ClientsPage() {
               const isMyClient = client.assigned_to
                 ? client.assigned_to === userId
                 : client.created_by === userId
-              const canManage = canUserManageClient(profile, client)
+              const canManage = canUserManageClient(profile, client, user?.email)
 
               return (
                 <div
@@ -1283,13 +1283,16 @@ export default function ClientsPage() {
                         {formatUzDateTime(client.created_at)}
                       </span>
                       {canManage && (
-                        <div className="flex items-center gap-1 ml-1.5">
+                        <div className="flex items-center gap-1 ml-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
                             className={clsx(
                               "p-1 rounded-md transition-colors",
                               isSuperAdmin ? "hover:bg-slate-800 text-slate-400 hover:text-indigo-400" : "hover:bg-primary-50 text-neutral-400 hover:text-primary-600"
                             )}
-                            onClick={() => setEditingClient(client)}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setEditingClient(client)
+                            }}
                             title="Arizani tahrirlash (Kirim & Chiqim)"
                           >
                             <Edit2 size={13} />
@@ -1365,7 +1368,7 @@ export default function ClientsPage() {
                     const isMyClient = client.assigned_to
                       ? client.assigned_to === userId
                       : client.created_by === userId
-                    const canManage = canUserManageClient(profile, client)
+                    const canManage = canUserManageClient(profile, client, user?.email)
 
                     return (
                       <tr

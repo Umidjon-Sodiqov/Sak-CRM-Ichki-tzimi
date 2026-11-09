@@ -45,8 +45,8 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
   const { data: profiles = [] } = useProfiles()
   const updateClientMutation = useUpdateClient()
 
-  const isSuperAdmin = isSuperAdminOrAdmin(profile)
-  const canManage = canUserManageClient(profile, client)
+  const isSuperAdmin = isSuperAdminOrAdmin(profile, user?.email)
+  const canManage = canUserManageClient(profile, client, user?.email)
 
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
@@ -143,6 +143,10 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
 
     setSaving(true)
     try {
+      const finalChiqim = isSuperAdmin ? rawChiqim : (Number(client.service_cost) || 0)
+      const computedNetProfit = Math.max(0, rawKirim - finalChiqim)
+      const computedManagerCommission = Math.round(computedNetProfit * 0.40)
+
       const cleanData: Partial<Client> = {
         first_name: firstName.trim(),
         last_name: lastName.trim() || '',
@@ -150,9 +154,9 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
         service_type: serviceType.trim() || null,
         service_price: rawKirim,
         amount: rawKirim,
-        service_cost: rawChiqim,
-        net_profit: netProfit,
-        manager_commission_amount: managerCommission,
+        service_cost: finalChiqim,
+        net_profit: computedNetProfit,
+        manager_commission_amount: computedManagerCommission,
         manager_commission_rate: 40,
         status,
         payment_status: paymentStatus,

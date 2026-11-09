@@ -45,7 +45,7 @@ export default function ArchiveClientModal({
   onRestore,
   onNavigateProfile,
 }: ArchiveClientModalProps) {
-  const { profile } = useAuth()
+  const { profile, user } = useAuth()
   const [editModalOpen, setEditModalOpen] = useState(false)
   if (!client) return null
 
@@ -74,7 +74,7 @@ export default function ArchiveClientModal({
       size="xl"
       footer={
         <div className="flex items-center justify-between w-full flex-wrap gap-2">
-          {canUserManageClient(profile, client) ? (
+          {canUserManageClient(profile, client, user?.email) ? (
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setEditModalOpen(true)}
