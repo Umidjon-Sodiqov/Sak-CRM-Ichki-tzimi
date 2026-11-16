@@ -5,9 +5,11 @@ import {
   Clock, CheckCircle2, DollarSign, TrendingUp, Sparkles, User, Users, Briefcase,
   Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle, Plane, Smartphone,
   Radio, Ticket, Globe, Compass, Archive, ArrowRight, LayoutGrid, List,
-  ChevronLeft, ChevronRight, Car, Edit2
+  ChevronLeft, ChevronRight, Car, Edit2, BarChart3
 } from 'lucide-react'
 import EditClientModal from '../../components/modals/EditClientModal'
+import MonthlyHistoryModal from '../../components/modals/MonthlyHistoryModal'
+import { useMonthlyFinancials } from '../../hooks/useMonthlyFinancials'
 import {
   useClients,
   useCreateClient,
@@ -155,9 +157,11 @@ export default function ClientsPage() {
   const clearAllClients = useClearAllClients()
   const [clearAllOpen, setClearAllOpen] = useState(false)
   const [editingClient, setEditingClient] = useState<Client | null>(null)
+  const [monthlyHistoryOpen, setMonthlyHistoryOpen] = useState(false)
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table')
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
   const isSuperAdminOrAdmin = isSuperAdmin || profile?.role === 'admin'
+  const { currentMonth: monthlyCurrent } = useMonthlyFinancials()
 
   // Format full Uzbek date & time (day-month-year, hour:minute)
   const formatUzDateTime = (dateStr?: string | null) => {
@@ -652,8 +656,48 @@ export default function ClientsPage() {
       </div>
 
       {/* Live Manager Commission & Financial Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Today's 40% Commission for Manager */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        {/* Card 1: Current Month Revenue & Database Entries (Clickable -> Previous Months History) */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setMonthlyHistoryOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              setMonthlyHistoryOpen(true)
+            }
+          }}
+          className={clsx(
+            "p-4 rounded-2xl cursor-pointer hover:shadow-md transition-all group border flex flex-col justify-between",
+            isSuperAdmin
+              ? "bg-[#0D1629] border-sky-500/35 text-slate-100 shadow-md hover:border-sky-400/60"
+              : "bg-white border-sky-200/90 shadow-2xs hover:border-sky-300"
+          )}
+          title="Oldingi oylar tushumi va baza aylanmasini ko'rish"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className={clsx("text-[11px] font-bold uppercase tracking-wider truncate", isSuperAdmin ? "text-sky-400" : "text-sky-800")}>
+              {monthlyCurrent?.label || 'Shu oy'} Tushumi
+            </span>
+            <div className="w-8 h-8 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform shrink-0">
+              <BarChart3 size={16} />
+            </div>
+          </div>
+          <p className={clsx("text-2xl font-black tracking-tight tabular-nums", isSuperAdmin ? "text-sky-300" : "text-sky-700")}>
+            {formatUzbekCurrency(monthlyCurrent?.revenue || 0)}
+          </p>
+          <div className={clsx("mt-2 text-xs font-medium flex items-center justify-between gap-2 tabular-nums", isSuperAdmin ? "text-slate-300" : "text-neutral-600")}>
+            <span className="truncate">Bazaga kiritilgan:</span>
+            <span className="font-bold shrink-0">{formatUzbekCurrency(monthlyCurrent?.totalEntered || 0)}</span>
+          </div>
+          <p className={clsx("text-[11px] mt-1 font-semibold flex items-center gap-1", isSuperAdmin ? "text-sky-400" : "text-sky-600")}>
+            <span>Oldingi oylarni ko'rish</span>
+            <ArrowRight size={11} />
+          </p>
+        </div>
+
+        {/* Card 2: Today's 40% Commission for Manager */}
         <div
           onClick={() => {
             setSelectedManagerId(userId)
@@ -674,10 +718,10 @@ export default function ClientsPage() {
               <Sparkles size={16} />
             </div>
           </div>
-          <p className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-emerald-400" : "text-emerald-700")}>
+          <p className={clsx("text-2xl font-black tracking-tight tabular-nums", isSuperAdmin ? "text-emerald-400" : "text-emerald-700")}>
             +{formatUzbekCurrency(myStats.todayCommission)}
           </p>
-          <div className={clsx("mt-2 text-xs font-medium flex items-center justify-between", isSuperAdmin ? "text-slate-300" : "text-emerald-700")}>
+          <div className={clsx("mt-2 text-xs font-medium flex items-center justify-between tabular-nums", isSuperAdmin ? "text-slate-300" : "text-emerald-700")}>
             <span>Bugungi arizalaringiz:</span>
             <span className="font-bold">{myStats.todayClientsCount} ta</span>
           </div>
@@ -687,7 +731,7 @@ export default function ClientsPage() {
           </p>
         </div>
 
-        {/* Card 2: Total Accumulated 40% Commission */}
+        {/* Card 3: Total Accumulated 40% Commission */}
         <div
           onClick={() => {
             setSelectedManagerId(userId)
@@ -708,10 +752,10 @@ export default function ClientsPage() {
               <DollarSign size={16} />
             </div>
           </div>
-          <p className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-indigo-300" : "text-primary-900")}>
+          <p className={clsx("text-2xl font-black tracking-tight tabular-nums", isSuperAdmin ? "text-indigo-300" : "text-primary-900")}>
             {formatUzbekCurrency(myStats.totalCommission)}
           </p>
-          <div className={clsx("mt-2 text-xs font-medium flex items-center justify-between", isSuperAdmin ? "text-slate-300" : "text-primary-800")}>
+          <div className={clsx("mt-2 text-xs font-medium flex items-center justify-between tabular-nums", isSuperAdmin ? "text-slate-300" : "text-primary-800")}>
             <span>Jami mijozlaringiz:</span>
             <span className="font-bold">{myStats.totalClientsCount} ta</span>
           </div>
@@ -721,7 +765,7 @@ export default function ClientsPage() {
           </p>
         </div>
 
-        {/* Card 3: Today's Total Income */}
+        {/* Card 4: Today's Total Income */}
         <div className={clsx(
           "p-4 rounded-2xl flex flex-col justify-between border shadow-2xs transition-all",
           isSuperAdmin ? "bg-[#0D1629] border-slate-800 text-slate-100" : "bg-white border-neutral-200/80 text-neutral-900"
@@ -737,17 +781,17 @@ export default function ClientsPage() {
               <TrendingUp size={16} />
             </div>
           </div>
-          <p className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-white" : "text-neutral-900")}>
+          <p className={clsx("text-2xl font-black tracking-tight tabular-nums", isSuperAdmin ? "text-white" : "text-neutral-900")}>
             {formatUzbekCurrency(todayTotalIncome)}
           </p>
-          <div className={clsx("mt-2 text-xs flex items-center justify-between", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
+          <div className={clsx("mt-2 text-xs flex items-center justify-between tabular-nums", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
             <span>To'langan arizalar:</span>
             <span className="font-bold text-emerald-500">{todayCompleted.length} ta</span>
           </div>
           <p className={clsx("text-[11px] mt-1 font-medium", isSuperAdmin ? "text-slate-500" : "text-neutral-400")}>Ofis bo'yicha jami kirim</p>
         </div>
 
-        {/* Card 4: Pending Cashier Count */}
+        {/* Card 5: Pending Cashier Count */}
         <div className={clsx(
           "p-4 rounded-2xl flex flex-col justify-between border shadow-2xs transition-all",
           isSuperAdmin ? "bg-[#0D1629] border-amber-500/30 text-slate-100" : "bg-white border-neutral-200/80 text-neutral-900"
@@ -757,13 +801,13 @@ export default function ClientsPage() {
               Kassada Kutilmoqda
             </span>
             <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
-              <Clock size={16} className="animate-pulse" />
+              <Clock size={16} />
             </div>
           </div>
-          <p className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-amber-400" : "text-amber-600")}>
+          <p className={clsx("text-2xl font-black tracking-tight tabular-nums", isSuperAdmin ? "text-amber-400" : "text-amber-600")}>
             {todayPendingCount} ta ariza
           </p>
-          <div className={clsx("mt-2 text-xs flex items-center justify-between", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
+          <div className={clsx("mt-2 text-xs flex items-center justify-between tabular-nums", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
             <span>To'lov kutilmoqda:</span>
             <span className="font-bold text-amber-500">{todayPendingCount} ta</span>
           </div>
@@ -2288,6 +2332,12 @@ export default function ClientsPage() {
         onSaved={() => {
           refetch()
         }}
+      />
+
+      {/* Current & Previous Months History Modal */}
+      <MonthlyHistoryModal
+        open={monthlyHistoryOpen}
+        onClose={() => setMonthlyHistoryOpen(false)}
       />
     </div>
   )

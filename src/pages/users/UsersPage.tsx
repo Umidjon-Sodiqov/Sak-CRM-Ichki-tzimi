@@ -27,6 +27,7 @@ import { useClients } from '../../hooks/useClients'
 import { computeManagerCommissions } from '../../lib/commission'
 import { formatUzbekCurrency } from '../../lib/services'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
+import NewEmployeeWelcome from '../../components/notifications/NewEmployeeWelcome'
 import type { Profile, UserRole } from '../../types'
 import clsx from 'clsx'
 
@@ -52,6 +53,7 @@ export default function UsersPage() {
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({})
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [createdCredentials, setCreatedCredentials] = useState<{ email: string; pass: string; name: string; role: string } | null>(null)
+  const [previewWelcomeUser, setPreviewWelcomeUser] = useState<Partial<Profile> | null>(null)
 
   const [formData, setFormData] = useState<{
     role: UserRole
@@ -397,6 +399,8 @@ export default function UsersPage() {
 
     try {
       saveRegisteredPassword(newUserId, normalizedEmail, newUserData.password.trim())
+      const nowIso = new Date().toISOString()
+      const welcomeUntilIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
       // 1. Insert into profiles in Firestore with email and password
       const authUserId = newUserId
       try {
@@ -409,8 +413,9 @@ export default function UsersPage() {
           raw_password: newUserData.password,
           is_active: true,
           language: 'uz',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          welcome_until: welcomeUntilIso,
+          created_at: nowIso,
+          updated_at: nowIso,
         })
       } catch (pErr) {
         console.warn('Profile table insert fallback:', pErr)
@@ -440,8 +445,9 @@ export default function UsersPage() {
         raw_password: newUserData.password,
         is_active: true,
         language: 'uz',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        welcome_until: welcomeUntilIso,
+        created_at: nowIso,
+        updated_at: nowIso,
       })
       localStorage.setItem('crm_local_staff', JSON.stringify(localProfiles))
 
@@ -582,7 +588,22 @@ export default function UsersPage() {
               </code>
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() =>
+                setPreviewWelcomeUser({
+                  full_name: createdCredentials.name,
+                  role: createdCredentials.role as UserRole,
+                  created_at: new Date().toISOString(),
+                  welcome_until: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+                })
+              }
+              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all whitespace-nowrap shrink-0"
+            >
+              <Sparkles size={13} />
+              <span>Kutib olish animatsiyasini ko'rish</span>
+            </button>
             <button
               onClick={() => {
                 navigator.clipboard.writeText(
@@ -590,7 +611,7 @@ export default function UsersPage() {
                 )
                 toast.success('Login va parol nusxalandi')
               }}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all whitespace-nowrap shrink-0"
             >
               <Copy size={13} />
               <span>Nusxalash</span>
@@ -1178,6 +1199,13 @@ export default function UsersPage() {
         message={`Rostdan ham "${deleteTarget?.full_name}" (${deleteTarget?.email || 'xodim'}) xodimini butunlay o'chirib tashlamoqchimisiz? Ushbu xodim tizimdan butunlay o'chiriladi.`}
         confirmLabel="Ha, butunlay o'chirilsin"
         variant="danger"
+      />
+
+      {/* New Employee Welcome Preview Modal */}
+      <NewEmployeeWelcome
+        forceOpen={!!previewWelcomeUser}
+        previewProfile={previewWelcomeUser}
+        onClose={() => setPreviewWelcomeUser(null)}
       />
     </div>
   )

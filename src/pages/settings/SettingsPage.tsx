@@ -272,6 +272,8 @@ export default function SettingsPage() {
     const newId = crypto.randomUUID()
 
     try {
+      const nowIso = new Date().toISOString()
+      const welcomeUntilIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
       // 1. Profile record in Firestore
       let authUserId = newId
       try {
@@ -284,8 +286,9 @@ export default function SettingsPage() {
           phone: staffForm.phone || null,
           is_active: true,
           language: 'uz',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          welcome_until: welcomeUntilIso,
+          created_at: nowIso,
+          updated_at: nowIso,
         })
       } catch (e) {}
 
@@ -309,8 +312,9 @@ export default function SettingsPage() {
         phone: staffForm.phone || null,
         is_active: true,
         language: 'uz',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        welcome_until: welcomeUntilIso,
+        created_at: nowIso,
+        updated_at: nowIso,
       })
       localStorage.setItem('crm_local_staff', JSON.stringify(localStaff))
 

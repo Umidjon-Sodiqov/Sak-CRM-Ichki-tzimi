@@ -97,6 +97,14 @@ export function clearSessionLoginTime(): void {
   } catch (e) {}
 }
 
+export function clearWelcomeSessionFlags(): void {
+  try {
+    Object.keys(sessionStorage)
+      .filter((k) => k.startsWith('crm_welcome_shown_'))
+      .forEach((k) => sessionStorage.removeItem(k))
+  } catch (e) {}
+}
+
 const AuthContext = createContext<AuthContextType | null>(null)
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -608,6 +616,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return { error: new Error("Sizning hisobingiz administrator tomonidan tizimdan o'chirilgan yoki bloklangan. Tizimga kirish taqiqlangan.") }
         }
 
+        clearWelcomeSessionFlags()
         recordSessionLoginTime()
         setUser(u)
         return { error: null }
@@ -695,6 +704,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
 
+        clearWelcomeSessionFlags()
         recordSessionLoginTime()
         setUser(mockUser)
         setProfile(fp)
@@ -753,6 +763,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearSessionLoginTime()
         return { error: new Error("Sizning hisobingiz administrator tomonidan o'chirilgan yoki bloklangan. Tizimga kirish taqiqlangan.") }
       }
+      clearWelcomeSessionFlags()
       recordSessionLoginTime()
       setUser(u)
       return { error: null }
@@ -908,6 +919,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem('crm_local_profile')
       sessionStorage.removeItem('crm_last_route')
       clearSessionLoginTime()
+      clearWelcomeSessionFlags()
     } catch (e) {}
 
     setUser(null)

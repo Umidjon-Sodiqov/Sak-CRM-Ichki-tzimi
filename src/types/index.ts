@@ -28,6 +28,7 @@ export interface Profile {
   clients_count?: number
   daily_clients_count?: number
   last_commission_date?: string
+  welcome_until?: string | null
   commissions_by_date?: Record<string, { count: number; net_profit: number; commission: number; revenue: number; cost: number }>
 }
 

@@ -16,7 +16,8 @@
         "total_commission": { "type": "number" },
         "commission_rate": { "type": "number" },
         "created_at": { "type": "string" },
-        "updated_at": { "type": "string" }
+        "updated_at": { "type": "string" },
+        "welcome_until": { "type": "string" }
       },
       "required": ["full_name", "role", "is_active"]
     },

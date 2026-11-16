@@ -20,6 +20,8 @@ import {
 import clsx from 'clsx'
 import SuperAdminManagerCommissions from '../components/dashboard/SuperAdminManagerCommissions'
 import { isSuperAdminUser } from '../lib/authAccessControl'
+import { useMonthlyFinancials } from '../hooks/useMonthlyFinancials'
+import MonthlyHistoryModal from '../components/modals/MonthlyHistoryModal'
 
 function formatCurrency(amount: number): string {
   if (amount >= 1_000_000_000) return `${(amount / 1_000_000_000).toFixed(1)} mlrd so'm`
@@ -77,6 +79,8 @@ function FinanceCard({
   icon: Icon,
   badgeText,
   isSuperAdmin,
+  onClick,
+  actionHint,
 }: {
   label: string
   amount: number
@@ -86,11 +90,27 @@ function FinanceCard({
   icon: React.ElementType
   badgeText?: string
   isSuperAdmin?: boolean
+  onClick?: () => void
+  actionHint?: string
 }) {
   return (
     <div
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onClick={onClick}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onClick()
+              }
+            }
+          : undefined
+      }
       className={clsx(
         'card p-5 relative overflow-hidden group transition-all',
+        onClick && 'cursor-pointer',
         isSuperAdmin
           ? 'bg-[#0D1527] border-slate-800 hover:border-indigo-500/40 text-slate-100 hover:shadow-lg hover:shadow-black/40'
           : 'hover:shadow-card-hover'
@@ -116,10 +136,15 @@ function FinanceCard({
           <Icon size={18} className="text-white" />
         </div>
       </div>
-      <p className={clsx('text-2xl font-black leading-tight', isSuperAdmin ? 'text-white' : 'text-neutral-900')}>
+      <p className={clsx('text-2xl font-black leading-tight tabular-nums', isSuperAdmin ? 'text-white' : 'text-neutral-900')}>
         {formatCurrency(amount)}
       </p>
       {sublabel && <p className={clsx('text-xs mt-1.5 font-medium', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>{sublabel}</p>}
+      {actionHint && (
+        <p className={clsx('text-[11px] mt-1 font-semibold', isSuperAdmin ? 'text-emerald-400' : 'text-primary-600')}>
+          {actionHint} →
+        </p>
+      )}
     </div>
   )
 }
@@ -148,8 +173,15 @@ export default function Dashboard() {
   const { data: recentPayments, isLoading: paymentsLoading } = useRecentPayments(15)
   const { data: allPayments } = usePayments()
   const { data: allClients, isLoading: clientsLoading } = useClients()
+  const {
+    currentMonth: monthlyCurrent,
+    allTimeTotalRevenue: archiveAwareTotalRevenue,
+    allTimeTotalNetProfit: archiveAwareTotalNetProfit,
+    monthsHistory,
+  } = useMonthlyFinancials()
 
-  const [financePeriod, setFinancePeriod] = useState<'today' | 'month' | 'all'>('today')
+  const [financePeriod, setFinancePeriod] = useState<'today' | 'month' | 'all'>('month')
+  const [monthlyHistoryOpen, setMonthlyHistoryOpen] = useState(false)
 
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
   const isAdmin = isSuperAdmin || profile?.role === 'admin'
@@ -182,31 +214,19 @@ export default function Dashboard() {
     const todayProfit = todayIncome - todayExpense
     const todayCount = Math.max(todayClients.length, revenue?.daily_count || 0)
 
-    // Month calculations
-    const now = new Date()
-    const mStart = startOfMonth(now)
-    const mEnd = endOfMonth(now)
+    // Month calculations (includes both active and archived clients)
+    const monthIncome = monthlyCurrent?.revenue || 0
+    const monthExpense = monthlyCurrent?.serviceCost || 0
+    const monthProfit = monthlyCurrent ? (monthlyCurrent.revenue - monthlyCurrent.serviceCost) : 0
+    const monthCount = monthlyCurrent?.paidCount || 0
 
-    const monthClients = paidClients.filter(c => {
-      const dateStr = c.cashier_confirmed_at || c.updated_at || c.created_at
-      if (!dateStr) return false
-      const d = new Date(dateStr)
-      return d >= mStart && d <= mEnd
-    })
-
-    const monthIncomeFromClients = monthClients.reduce((sum, c) => sum + (Number(c.service_price || c.amount) || 0), 0)
-    const monthIncome = Math.max(monthIncomeFromClients, revenue?.monthly || 0)
-    const monthExpense = monthClients.reduce((sum, c) => sum + (Number(c.service_cost) || 0), 0)
-    const monthProfit = monthIncome - monthExpense
-    const monthCount = Math.max(monthClients.length, revenue?.monthly_count || 0)
-
-    // Total (Jami) calculations
+    // Total (Jami) calculations (includes both active and archived clients)
     const totalIncomeFromClients = paidClients.reduce((sum, c) => sum + (Number(c.service_price || c.amount) || 0), 0)
     const totalIncomeFromPayments = paymentsList.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
-    const totalIncome = Math.max(totalIncomeFromClients, totalIncomeFromPayments)
-    const totalExpense = paidClients.reduce((sum, c) => sum + (Number(c.service_cost) || 0), 0)
-    const totalNetProfit = totalIncome - totalExpense
-    const totalCount = paidClients.length
+    const totalIncome = Math.max(archiveAwareTotalRevenue, totalIncomeFromClients, totalIncomeFromPayments)
+    const totalExpense = monthsHistory.reduce((sum, m) => sum + m.serviceCost, 0) || paidClients.reduce((sum, c) => sum + (Number(c.service_cost) || 0), 0)
+    const totalNetProfit = archiveAwareTotalNetProfit || (totalIncome - totalExpense)
+    const totalCount = monthsHistory.reduce((sum, m) => sum + m.paidCount, 0) || paidClients.length
 
     return {
       todayIncome,
@@ -222,7 +242,7 @@ export default function Dashboard() {
       totalNetProfit,
       totalCount,
     }
-  }, [allClients, allPayments, revenue])
+  }, [allClients, allPayments, revenue, monthlyCurrent, archiveAwareTotalRevenue, archiveAwareTotalNetProfit, monthsHistory])
 
   // Current manager's personal 40% commission & personal net profit
   const currentUserId = profile?.id || user?.id
@@ -353,7 +373,25 @@ export default function Dashboard() {
             </h2>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setMonthlyHistoryOpen(true)}
+              className={clsx(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all whitespace-nowrap shrink-0 cursor-pointer',
+                isSuperAdmin
+                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+              )}
+              title="Shu oy tushumi va oldingi oylar tarixini ochish"
+            >
+              <Calendar size={13} className="text-emerald-500" />
+              <span className="tabular-nums">
+                {monthlyCurrent?.label || 'Bu oy'}: {formatCurrency(monthlyCurrent?.revenue || 0)}
+              </span>
+              <span className="opacity-70">· Oldingi oylar →</span>
+            </button>
+
             <div className={clsx(
               "p-0.5 rounded-xl flex items-center text-xs font-semibold",
               isSuperAdmin ? "bg-slate-900/90 border border-slate-800" : "bg-neutral-100"
@@ -362,7 +400,7 @@ export default function Dashboard() {
                 type="button"
                 onClick={() => setFinancePeriod('today')}
                 className={clsx(
-                  "px-3 py-1.5 rounded-lg transition-all",
+                  "px-3 py-1.5 rounded-lg transition-all whitespace-nowrap shrink-0",
                   financePeriod === 'today'
                     ? isSuperAdmin ? "bg-indigo-600 text-white shadow-xs font-bold" : "bg-white text-neutral-900 shadow-xs font-bold"
                     : isSuperAdmin ? "text-slate-400 hover:text-slate-200" : "text-neutral-500 hover:text-neutral-900"
@@ -374,7 +412,7 @@ export default function Dashboard() {
                 type="button"
                 onClick={() => setFinancePeriod('month')}
                 className={clsx(
-                  "px-3 py-1.5 rounded-lg transition-all",
+                  "px-3 py-1.5 rounded-lg transition-all whitespace-nowrap shrink-0",
                   financePeriod === 'month'
                     ? isSuperAdmin ? "bg-indigo-600 text-white shadow-xs font-bold" : "bg-white text-neutral-900 shadow-xs font-bold"
                     : isSuperAdmin ? "text-slate-400 hover:text-slate-200" : "text-neutral-500 hover:text-neutral-900"
@@ -386,7 +424,7 @@ export default function Dashboard() {
                 type="button"
                 onClick={() => setFinancePeriod('all')}
                 className={clsx(
-                  "px-3 py-1.5 rounded-lg transition-all",
+                  "px-3 py-1.5 rounded-lg transition-all whitespace-nowrap shrink-0",
                   financePeriod === 'all'
                     ? isSuperAdmin ? "bg-indigo-600 text-white shadow-xs font-bold" : "bg-white text-neutral-900 shadow-xs font-bold"
                     : isSuperAdmin ? "text-slate-400 hover:text-slate-200" : "text-neutral-500 hover:text-neutral-900"
@@ -396,7 +434,7 @@ export default function Dashboard() {
               </button>
             </div>
 
-            <Link to="/reports" className="text-xs text-primary-500 hover:text-primary-400 font-bold ml-1">
+            <Link to="/reports" className="text-xs text-primary-500 hover:text-primary-400 font-bold ml-1 whitespace-nowrap shrink-0">
               Barcha hisobotlar →
             </Link>
           </div>
@@ -414,7 +452,13 @@ export default function Dashboard() {
                 amount={financePeriod === 'today' ? financialStats.todayIncome : financePeriod === 'month' ? financialStats.monthIncome : financialStats.totalIncome}
                 badgeText={financePeriod === 'today' ? `${financialStats.todayCount} ta to'lov` : financePeriod === 'month' ? `${financialStats.monthCount} ta to'lov` : `${financialStats.totalCount} ta mijoz`}
                 badgeBg="bg-emerald-50 text-emerald-700"
-                sublabel="Mijozlardan qabul qilingan summa"
+                sublabel={
+                  financePeriod === 'month'
+                    ? `Bazaga kiritilgan: ${formatCurrency(monthlyCurrent?.totalEntered || 0)}`
+                    : "Mijozlardan qabul qilingan summa"
+                }
+                actionHint="Oldingi oylar tarixini ko'rish"
+                onClick={() => setMonthlyHistoryOpen(true)}
                 color="bg-emerald-600"
                 icon={TrendingUp}
                 isSuperAdmin={isSuperAdmin}
@@ -679,6 +723,11 @@ export default function Dashboard() {
           ))}
         </div>
       </div>
+      {/* Monthly Revenue & History Modal */}
+      <MonthlyHistoryModal
+        open={monthlyHistoryOpen}
+        onClose={() => setMonthlyHistoryOpen(false)}
+      />
     </div>
   )
 }

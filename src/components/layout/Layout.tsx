@@ -4,6 +4,7 @@ import Sidebar from './Sidebar'
 import Topbar from './Topbar'
 import StorageWarning from './StorageWarning'
 import TopPushNotificationBanner from '../notifications/TopNotificationBanner'
+import NewEmployeeWelcome from '../notifications/NewEmployeeWelcome'
 import { useRealtimeNotifications } from '../../hooks/useRealtimeNotifications'
 import { useRealtimeSync } from '../../hooks/useRealtimeSync'
 import { useAuth } from '../../contexts/AuthContext'
@@ -76,6 +77,7 @@ export default function Layout() {
             <Outlet />
           </div>
         </main>
+        <NewEmployeeWelcome />
       </div>
     </div>
   )
