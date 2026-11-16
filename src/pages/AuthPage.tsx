@@ -44,32 +44,42 @@ export default function AuthPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 flex items-center justify-center p-4 selection:bg-indigo-500 selection:text-white">
-      <div className="w-full max-w-md">
+    <div className="relative min-h-screen bg-[#070B14] flex flex-col items-center justify-center p-4 sm:p-6 selection:bg-indigo-500 selection:text-white overflow-hidden">
+      {/* Subtle architectural ambient glow */}
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(ellipse 75% 50% at 50% 0%, rgba(99, 102, 241, 0.14), transparent 70%), radial-gradient(ellipse 55% 40% at 50% 100%, rgba(16, 185, 129, 0.06), transparent 70%)",
+        }}
+      />
+
+      <div className="relative z-10 w-full max-w-md flex flex-col">
         {/* Header Branding */}
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 bg-white rounded-2xl mb-4 shadow-xl shadow-indigo-950/50">
-            <Building2 size={28} className="text-indigo-600" />
+        <div className="text-center mb-7">
+          <div className="inline-flex items-center justify-center w-14 h-14 bg-white rounded-2xl mb-4 shadow-xl shadow-black/40">
+            <Building2 size={26} className="text-indigo-600" />
           </div>
-          <div className="flex items-center justify-center gap-2">
-            <h1 className="text-2xl font-black text-white tracking-tight">
-              {company.company_name || 'SAK PRIME TRAVEL'}
-            </h1>
-            <span className="px-2.5 py-0.5 text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-full flex items-center gap-1">
-              <ShieldCheck size={12} className="text-emerald-400" />
+
+          <h1 className="font-display text-2xl font-extrabold text-white tracking-tight">
+            {company.company_name || "SAK PRIME TRAVEL"}
+          </h1>
+
+          <div className="mt-1.5 flex items-center justify-center gap-2 text-xs text-slate-400 font-medium">
+            <span>{company.company_slogan || "Turizm & Sayohat xizmatlari boshqaruv tizimi"}</span>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+              <ShieldCheck size={13} />
               Yopiq Tizim
             </span>
           </div>
-          <p className="text-slate-400 text-xs mt-1.5 font-medium">
-            {company.company_slogan || 'Turizm & Sayohat xizmatlari boshqaruv tizimi'}
-          </p>
         </div>
 
         {/* Main Card */}
-        <div className="bg-white rounded-3xl shadow-2xl p-7 sm:p-8 border border-slate-100">
+        <div className="bg-white rounded-2xl shadow-2xl shadow-black/50 p-7 sm:p-8 border border-slate-200/80">
           <div className="space-y-6">
             <div>
-              <h2 className="text-xl font-bold text-slate-900">{t("sign_in")}</h2>
+              <h2 className="font-display text-xl font-bold text-slate-900">{t("sign_in")}</h2>
               <p className="text-xs text-slate-500 mt-1">
                 Tizimga kirish uchun login/email va parolingizni kiriting
               </p>
@@ -109,7 +119,8 @@ export default function AuthPage() {
                   <button
                     type="button"
                     onClick={() => setShowPass((s) => !s)}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
+                    aria-label={showPass ? "Parolni yashirish" : "Parolni ko'rsatish"}
                   >
                     {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
@@ -123,7 +134,7 @@ export default function AuthPage() {
 
               <button
                 type="submit"
-                className="btn-primary w-full btn-lg mt-2 flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20"
+                className="btn-primary w-full btn-lg mt-2 flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20 whitespace-nowrap"
                 disabled={signInForm.formState.isSubmitting}
               >
                 {signInForm.formState.isSubmitting ? (
@@ -133,14 +144,40 @@ export default function AuthPage() {
               </button>
             </form>
 
-            <div className="mt-6 pt-5 border-t border-slate-100 text-center">
-              <p className="text-xs text-slate-400">
-                Hisobingiz yo'qmi yoki kira olmayapsizmi? <br />
-                <span className="font-semibold text-slate-600">Super Admin</span> yoki korxona ma'muriga murojaat qiling.
+            <div className="pt-5 border-t border-slate-100 text-center">
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Hisobingiz yo'qmi yoki kira olmayapsizmi?{" "}
+                <span className="font-semibold text-slate-700">Super Admin</span> yoki korxona ma'muriga murojaat qiling.
               </p>
             </div>
           </div>
         </div>
+
+        {/* Soft Matrix Technologies Footer Signature */}
+        <footer className="mt-7 pt-5 border-t border-slate-800/80 flex flex-col items-center gap-1.5 text-center">
+          <div className="flex items-center justify-center gap-2.5">
+            <span
+              className="w-6 h-6 rounded-lg bg-slate-900 border border-slate-700/80 flex items-center justify-center shrink-0"
+              aria-hidden="true"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
+                <rect x="3" y="3" width="8" height="8" rx="1.5" fill="#818CF8" />
+                <rect x="13" y="3" width="8" height="8" rx="1.5" fill="#34D399" fillOpacity="0.9" />
+                <rect x="3" y="13" width="8" height="8" rx="1.5" fill="#34D399" fillOpacity="0.6" />
+                <rect x="13" y="13" width="8" height="8" rx="1.5" fill="#818CF8" fillOpacity="0.85" />
+              </svg>
+            </span>
+            <p className="font-display text-xs sm:text-[13px] tracking-wide text-slate-400">
+              Made by{" "}
+              <span className="font-bold text-slate-100 tracking-normal">
+                Soft Matrix Technologies
+              </span>
+            </p>
+          </div>
+          <p className="text-[11px] text-slate-500 tabular-nums">
+            © {new Date().getFullYear()} Soft Matrix Technologies · Barcha huquqlar himoyalangan
+          </p>
+        </footer>
       </div>
     </div>
   );
