@@ -3,7 +3,7 @@ import { Briefcase, DollarSign, Tag, FileText, Save, Sparkles, Lock, ShieldCheck
 import Modal from '../ui/Modal'
 import { useAuth } from '../../contexts/AuthContext'
 import { isSuperAdminOrAdmin } from '../../lib/authAccessControl'
-import { formatUzbekCurrency, ServiceDefinition } from '../../lib/services'
+import { formatUzbekCurrency, SERVICE_CATEGORIES, ServiceDefinition } from '../../lib/services'
 import { useUpdateService } from '../../hooks/useServices'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
@@ -14,15 +14,6 @@ interface EditServiceModalProps {
   service: ServiceDefinition | null
   onSaved?: (service: ServiceDefinition) => void
 }
-
-const CATEGORY_OPTIONS = [
-  'Davlat xizmatlari',
-  'Ma\'lumotnomalar',
-  'Avtotransport',
-  'Arizalar',
-  'Aloqa & Sim karta',
-  'Boshqa xizmatlar',
-]
 
 export default function EditServiceModal({ open, onClose, service, onSaved }: EditServiceModalProps) {
   const { user, profile } = useAuth()
@@ -161,7 +152,10 @@ export default function EditServiceModal({ open, onClose, service, onSaved }: Ed
                 onChange={(e) => setCategory(e.target.value)}
                 className="input pl-9 text-xs py-2 bg-white"
               >
-                {CATEGORY_OPTIONS.map((cat) => (
+                {category && !SERVICE_CATEGORIES.includes(category) && (
+                  <option value={category}>{category}</option>
+                )}
+                {SERVICE_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>

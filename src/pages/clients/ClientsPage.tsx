@@ -44,7 +44,7 @@ import type { Client, ClientStatus, FlightDetails, SimDetails } from '../../type
 import { collection, onSnapshot, addDoc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { buildStoragePath } from '../../lib/storage'
-import { SERVICES_LIST, formatUzbekCurrency, ServiceDefinition, findServiceByName } from '../../lib/services'
+import { SERVICES_LIST, SERVICE_CATEGORIES, formatUzbekCurrency, ServiceDefinition, findServiceByName } from '../../lib/services'
 import { FlightDatePicker } from '../../components/ui/FlightDatePicker'
 import { ServiceSelector } from '../../components/ui/ServiceSelector'
 import { computeManagerCommissions, persistManagerCommission, calculateClientFinancials } from '../../lib/commission'
@@ -282,8 +282,10 @@ export default function ClientsPage() {
   }
 
   // Handle adding new custom service (Restricted to Administrator)
-  const handleAddNewService = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleAddNewService = async (e?: React.FormEvent) => {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault()
+    }
     if (!canUserManageSystemData(profile, user?.email)) {
       toast.error("Tizimdagi xizmatlar katalogini faqat administrator o'zgartira oladi!")
       setAddServiceOpen(false)
@@ -294,13 +296,19 @@ export default function ClientsPage() {
       return
     }
 
-    const price = Number(newServiceKirim)
+    const kirimDigits = String(newServiceKirim).replace(/\D/g, '')
+    if (!kirimDigits) {
+      toast.error("Mijoz to'lovi (Kirim) kiritilishi shart")
+      return
+    }
+    const price = parseInt(kirimDigits, 10)
     if (isNaN(price) || price < 0) {
-      toast.error('Mijoz to\'lovi (Kirim) to\'g\'ri kiritilishi shart')
+      toast.error("Mijoz to'lovi (Kirim) to'g'ri kiritilishi shart")
       return
     }
 
-    const cost = Number(newServiceChiqim) || 0
+    const chiqimDigits = String(newServiceChiqim).replace(/\D/g, '')
+    const cost = chiqimDigits ? parseInt(chiqimDigits, 10) : 0
 
     setCreatingService(true)
     try {
@@ -310,6 +318,7 @@ export default function ClientsPage() {
         kirim: price,
         chiqim: cost,
         isGov: true,
+        isCustom: true,
         serviceKind: 'standard',
       })
 
@@ -325,7 +334,7 @@ export default function ClientsPage() {
       setNewServiceChiqim('')
       setAddServiceOpen(false)
     } catch (err: any) {
-      toast.error(err.message || 'Xizmat turini saqlashda xatolik')
+      console.error('handleAddNewService failed:', err)
     } finally {
       setCreatingService(false)
     }
@@ -2231,18 +2240,11 @@ export default function ClientsPage() {
               value={newServiceCategory}
               onChange={(e) => setNewServiceCategory(e.target.value)}
             >
-              <option value="Arizalar">Arizalar</option>
-              <option value="Ma'lumotnomalar">Ma'lumotnomalar</option>
-              <option value="Davlat xizmatlari">Davlat xizmatlari</option>
-              <option value="Avtotransport">Avtotransport</option>
-              <option value="Litsenziyalar">Litsenziyalar</option>
-              <option value="Ro‘yxatdan o‘tkazish">Ro‘yxatdan o‘tkazish</option>
-              <option value="E-imzo">E-imzo</option>
-              <option value="Elektron ishonchnoma">Elektron ishonchnoma</option>
-              <option value="Sug'urta OSAGO">Sug'urta OSAGO</option>
-              <option value="Ijtimoiy yordam">Ijtimoiy yordam</option>
-              <option value="Kommunal">Kommunal</option>
-              <option value="Boshqa xizmatlar">Boshqa xizmatlar</option>
+              {SERVICE_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -2253,13 +2255,15 @@ export default function ClientsPage() {
               </label>
               <div className="relative">
                 <input
-                  type="number"
-                  min="0"
-                  step="1000"
-                  className="input text-sm pr-12 font-bold text-emerald-700"
+                  type="text"
+                  inputMode="numeric"
+                  className="input text-sm pr-12 font-bold font-mono text-emerald-700"
                   placeholder="50 000"
                   value={newServiceKirim}
-                  onChange={(e) => setNewServiceKirim(e.target.value)}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '')
+                    setNewServiceKirim(digits ? parseInt(digits, 10).toLocaleString('uz-UZ') : '')
+                  }}
                   required
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-400 font-medium">
@@ -2275,13 +2279,15 @@ export default function ClientsPage() {
               </label>
               <div className="relative">
                 <input
-                  type="number"
-                  min="0"
-                  step="1000"
-                  className="input text-sm pr-12 text-neutral-700"
+                  type="text"
+                  inputMode="numeric"
+                  className="input text-sm pr-12 font-mono text-neutral-700"
                   placeholder="0"
                   value={newServiceChiqim}
-                  onChange={(e) => setNewServiceChiqim(e.target.value)}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '')
+                    setNewServiceChiqim(digits ? parseInt(digits, 10).toLocaleString('uz-UZ') : '')
+                  }}
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-400 font-medium">
                   so'm
@@ -2294,7 +2300,7 @@ export default function ClientsPage() {
           <div className="p-3 bg-primary-50/60 rounded-xl border border-primary-100 text-xs text-primary-900 flex items-start gap-2.5">
             <Sparkles size={16} className="text-primary-600 shrink-0 mt-0.5" />
             <span>
-              Qo'shilgan xizmat turi tizimda eslab qolinadi va keyingi safar arizalarni qabul qilishda avtomatik ko'rinadi.
+              Qo'shilgan xizmat turi umumiy bazaga saqlanadi va barcha menejerlar hamda kassirlar ekranida darhol ko'rinadi.
             </span>
           </div>
         </form>

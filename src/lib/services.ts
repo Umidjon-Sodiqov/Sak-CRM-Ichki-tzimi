@@ -9,9 +9,27 @@ export interface ServiceDefinition {
   isDynamic?: boolean // Narxi arizada erkin kiritiladi (tizim uni o'zgarmas qilib yodlab qolmaydi)
   isGov?: boolean     // Davlat xizmati (belgilangan davlat boji)
   serviceKind?: 'standard' | 'flight' | 'sim' // maxsus forma va dizayn turi
+  is_deleted?: boolean
+  deleted_at?: string | null
   created_at?: string
   updated_at?: string
 }
+
+export const SERVICE_CATEGORIES: string[] = [
+  'Davlat xizmatlari',
+  'Arizalar',
+  "Ma'lumotnomalar",
+  'Avtotransport',
+  'Litsenziyalar',
+  'Ro‘yxatdan o‘tkazish',
+  'E-imzo',
+  'Elektron ishonchnoma',
+  "Sug'urta OSAGO",
+  'Ijtimoiy yordam',
+  'Kommunal',
+  'Aloqa & Sim karta',
+  'Boshqa xizmatlar',
+]
 
 export const SERVICES_LIST: ServiceDefinition[] = [
   // 1. Ommabop Davlat xizmatlari (Belgilangan davlat bojlari va qat'iy stavkalar)
@@ -89,15 +107,6 @@ export const SERVICES_LIST: ServiceDefinition[] = [
     category: 'Litsenziyalar',
     chiqim: 370800,
     kirim: 450000,
-    isGov: true,
-    serviceKind: 'standard',
-  },
-  {
-    id: 'tonirovka',
-    name: "Avtotransport vositasi oynalarining tusini o'zgartirishga (qoraytirish) ruxsatnoma olish",
-    category: 'Avtotransport',
-    chiqim: 2966400,
-    kirim: 3100000,
     isGov: true,
     serviceKind: 'standard',
   },
@@ -209,17 +218,38 @@ export function getDeletedServiceIds(): string[] {
   try {
     const raw = localStorage.getItem(DELETED_SERVICES_KEY)
     if (!raw) return []
-    return JSON.parse(raw) as string[]
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
   } catch (e) {
     return []
   }
 }
 
 export function saveDeletedServiceId(idOrName: string) {
+  if (!idOrName) return
   const current = getDeletedServiceIds()
   const key = idOrName.toLowerCase()
-  if (!current.includes(key)) {
-    const updated = [...current, key]
+  const norm = normalizeServiceName(idOrName)
+  const next = new Set(current.map((k) => String(k).toLowerCase()))
+  next.add(key)
+  if (norm) next.add(norm)
+  try {
+    localStorage.setItem(DELETED_SERVICES_KEY, JSON.stringify(Array.from(next)))
+  } catch (e) {}
+}
+
+export function removeDeletedServiceId(idOrName?: string | null) {
+  if (!idOrName) return
+  const current = getDeletedServiceIds()
+  if (!current.length) return
+  const key = idOrName.toLowerCase()
+  const norm = normalizeServiceName(idOrName)
+  const updated = current.filter((item) => {
+    const itemLower = String(item).toLowerCase()
+    const itemNorm = normalizeServiceName(item)
+    return itemLower !== key && (!norm || (itemLower !== norm && itemNorm !== norm))
+  })
+  if (updated.length !== current.length) {
     try {
       localStorage.setItem(DELETED_SERVICES_KEY, JSON.stringify(updated))
     } catch (e) {}
@@ -230,10 +260,17 @@ export function getCustomServicesFromStorage(): ServiceDefinition[] {
   try {
     const raw = localStorage.getItem(CUSTOM_SERVICES_KEY)
     if (!raw) return []
-    return JSON.parse(raw) as ServiceDefinition[]
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as ServiceDefinition[]) : []
   } catch (e) {
     return []
   }
+}
+
+export function setCustomServicesStorage(services: ServiceDefinition[]): void {
+  try {
+    localStorage.setItem(CUSTOM_SERVICES_KEY, JSON.stringify(services))
+  } catch (e) {}
 }
 
 export function normalizeServiceName(name?: string | null): string {
@@ -246,6 +283,10 @@ export function normalizeServiceName(name?: string | null): string {
 }
 
 export function saveCustomServiceToStorage(service: ServiceDefinition): ServiceDefinition[] {
+  // Always ensure newly created/updated services are never blocked by deleted list
+  removeDeletedServiceId(service.id)
+  removeDeletedServiceId(service.name)
+
   const current = getCustomServicesFromStorage()
   const targetNorm = normalizeServiceName(service.name)
   const existsIdx = current.findIndex(
@@ -254,9 +295,9 @@ export function saveCustomServiceToStorage(service: ServiceDefinition): ServiceD
   let updated: ServiceDefinition[]
   if (existsIdx >= 0) {
     updated = [...current]
-    updated[existsIdx] = { ...updated[existsIdx], ...service }
+    updated[existsIdx] = { ...updated[existsIdx], ...service, is_deleted: false, deleted_at: null }
   } else {
-    updated = [service, ...current]
+    updated = [{ ...service, is_deleted: false, deleted_at: null }, ...current]
   }
   try {
     localStorage.setItem(CUSTOM_SERVICES_KEY, JSON.stringify(updated))

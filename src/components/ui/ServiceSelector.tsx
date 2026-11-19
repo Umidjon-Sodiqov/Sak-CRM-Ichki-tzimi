@@ -40,7 +40,7 @@ export const ServiceSelector: React.FC<ServiceSelectorProps> = ({
   // Pure non-flight services for the general applications catalog
   const cleanServices = useMemo(() => {
     return services.filter(
-      (s) => s.serviceKind !== 'flight' && !s.name.toLowerCase().includes('avia')
+      (s) => s.serviceKind !== 'flight' && s.id !== 'avia_bilet'
     )
   }, [services])
 
@@ -480,6 +480,11 @@ export const ServiceSelector: React.FC<ServiceSelectorProps> = ({
                             <span className="text-[9px] font-bold text-neutral-500 uppercase tracking-wider">
                               {srv.category || 'Xizmat'}
                             </span>
+                            {srv.isCustom && (
+                              <span className="text-[9px] font-bold bg-emerald-100 text-emerald-800 px-1 py-0.2 rounded">
+                                Yangi
+                              </span>
+                            )}
                             {srv.isGov && (
                               <span className="text-[9px] font-bold bg-blue-100 text-blue-800 px-1 py-0.2 rounded">
                                 Davlat

@@ -13,7 +13,7 @@ import { db, auth } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
 import { useCompany } from '../../contexts/CompanyContext'
 import { useI18n } from '../../i18n'
-import { SERVICES_LIST, formatUzbekCurrency, ServiceDefinition } from '../../lib/services'
+import { SERVICES_LIST, SERVICE_CATEGORIES, formatUzbekCurrency, ServiceDefinition } from '../../lib/services'
 import { useServices, useCreateService, useDeleteService } from '../../hooks/useServices'
 import { soundNotifier, SoundPreset } from '../../lib/sound'
 import { useClearAllClients, useClients } from '../../hooks/useClients'
@@ -22,6 +22,7 @@ import { getRegisteredPassword, saveRegisteredPassword } from '../../hooks/usePr
 import { banUserInCloud, unbanUserInCloud, canUserManageSystemData, getAuthBansFromCloud, isUserMatchedInBans, isSuperAdminUser, isSuperAdminOrAdmin } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import EditServiceModal from '../../components/modals/EditServiceModal'
+import ServicesCatalogPanel from '../../components/settings/ServicesCatalogPanel'
 import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
@@ -153,7 +154,7 @@ export default function SettingsPage() {
   const clearAllClients = useClearAllClients()
 
   // Services management
-  const { data: servicesList = SERVICES_LIST, refetch: refetchServices } = useServices()
+  const { data: servicesList = SERVICES_LIST, isLoading: servicesLoading, refetch: refetchServices } = useServices()
   const createServiceMutation = useCreateService()
   const deleteServiceMutation = useDeleteService()
   const [deleteServiceTarget, setDeleteServiceTarget] = useState<ServiceDefinition | null>(null)
@@ -161,12 +162,22 @@ export default function SettingsPage() {
   const [addServiceModalOpen, setAddServiceModalOpen] = useState(false)
   const [newServiceName, setNewServiceName] = useState('')
   const [newServiceCategory, setNewServiceCategory] = useState('Davlat xizmatlari')
-  const [newServiceKirim, setNewServiceKirim] = useState<number | string>('')
-  const [newServiceChiqim, setNewServiceChiqim] = useState<number | string>('')
+  const [newServiceKirim, setNewServiceKirim] = useState<string>('')
+  const [newServiceChiqim, setNewServiceChiqim] = useState<string>('')
   const [savingNewService, setSavingNewService] = useState(false)
 
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
   const isAdmin = isSuperAdminOrAdmin(profile, user?.email)
+
+  const parsedNewKirim = parseInt(String(newServiceKirim).replace(/\D/g, ''), 10) || 0
+  const parsedNewChiqim = parseInt(String(newServiceChiqim).replace(/\D/g, ''), 10) || 0
+
+  const handleOpenAddServiceModal = (prefillName?: string) => {
+    if (prefillName) {
+      setNewServiceName(prefillName)
+    }
+    setAddServiceModalOpen(true)
+  }
 
   const handleDeleteService = async () => {
     if (!deleteServiceTarget) return
@@ -180,13 +191,15 @@ export default function SettingsPage() {
       setDeleteServiceTarget(null)
       qc.invalidateQueries({ queryKey: ['services'] })
     } catch (err: any) {
-      toast.error(err.message || 'Xizmatni o\'chirishda xatolik')
+      toast.error(err.message || "Xizmatni o'chirishda xatolik")
     }
   }
 
-  const handleCreateNewService = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!canUserManageSystemData(profile)) {
+  const handleCreateNewService = async (e?: React.FormEvent) => {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault()
+    }
+    if (!canUserManageSystemData(profile, user?.email)) {
       toast.error("Tizimdagi xizmatlar katalogini faqat administrator o'zgartira oladi!")
       setAddServiceModalOpen(false)
       return
@@ -196,13 +209,19 @@ export default function SettingsPage() {
       return
     }
 
-    const price = Number(newServiceKirim)
+    const kirimDigits = String(newServiceKirim).replace(/\D/g, '')
+    if (!kirimDigits) {
+      toast.error("Mijoz to'lovi (Kirim) kiritilishi shart")
+      return
+    }
+    const price = parseInt(kirimDigits, 10)
     if (isNaN(price) || price < 0) {
-      toast.error('Mijoz to\'lovi (Kirim) to\'g\'ri kiritilishi shart')
+      toast.error("Mijoz to'lovi (Kirim) to'g'ri kiritilishi shart")
       return
     }
 
-    const cost = Number(newServiceChiqim) || 0
+    const chiqimDigits = String(newServiceChiqim).replace(/\D/g, '')
+    const cost = chiqimDigits ? parseInt(chiqimDigits, 10) : 0
 
     setSavingNewService(true)
     try {
@@ -212,6 +231,7 @@ export default function SettingsPage() {
         kirim: price,
         chiqim: cost,
         isGov: true,
+        isCustom: true,
         serviceKind: 'standard',
       })
 
@@ -220,10 +240,10 @@ export default function SettingsPage() {
       setNewServiceKirim('')
       setNewServiceChiqim('')
       setAddServiceModalOpen(false)
-      toast.success('Yangi xizmat qo\'shildi')
-      qc.invalidateQueries({ queryKey: ['services'] })
+      await refetchServices()
     } catch (err: any) {
-      toast.error(err.message || 'Xizmatni qo\'shishda xatolik')
+      // useCreateService onError already displays the detailed toast
+      console.error('handleCreateNewService failed:', err)
     } finally {
       setSavingNewService(false)
     }
@@ -236,7 +256,7 @@ export default function SettingsPage() {
   })
 
   const handleSaveCompany = async () => {
-    if (!canUserManageSystemData(profile)) {
+    if (!canUserManageSystemData(profile, user?.email)) {
       toast.error("Tizim sozlamalari va kompaniya ma'lumotlarini faqat administrator o'zgartira oladi!")
       return
     }
@@ -1039,131 +1059,15 @@ export default function SettingsPage() {
 
           {/* TAB: SERVICES & PRICING */}
           {activeTab === 'services' && (
-            <div className="card p-6 space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <h2 className="text-base font-bold text-neutral-900">Xizmatlar katalogi va tariflar</h2>
-                  <p className="text-xs text-neutral-400 mt-0.5">Tizimdagi barcha davlat to'lovlari, avia biletlar va boshqa xizmat turlari</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-primary-600 bg-primary-50 px-3 py-1.5 rounded-lg border border-primary-200">
-                    {servicesList.length} ta xizmat
-                  </span>
-                  {canUserManageSystemData(profile) && (
-                    <button
-                      onClick={() => setAddServiceModalOpen(true)}
-                      className="btn-primary btn-sm flex items-center gap-1.5 shadow-sm"
-                    >
-                      <Plus size={14} />
-                      <span>Yangi xizmat qo'shish</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {!canUserManageSystemData(profile) && (
-                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
-                  <Lock size={15} className="text-amber-600 shrink-0" />
-                  <span>Xizmatlar katalogi va narxlarini faqat administrator boshqarishi mumkin (Faqat ko'rish rejimi).</span>
-                </div>
-              )}
-
-              <div className="overflow-x-auto border border-neutral-200 rounded-xl">
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b border-neutral-200 bg-neutral-50 text-xs text-neutral-500 font-bold">
-                      <th className="table-header text-left">Kategoriya</th>
-                      <th className="table-header text-left">Xizmat nomi</th>
-                      <th className="table-header text-center">Xizmat turi</th>
-                      <th className="table-header text-right">Chiqim (Tannarx)</th>
-                      <th className="table-header text-right">Kirim (Mijoz to'lovi)</th>
-                      <th className="table-header text-right">Kutilayotgan Foyda</th>
-                      <th className="table-header text-center">Amallar</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-neutral-100 text-sm">
-                    {servicesList.map((srv) => {
-                      const profit = srv.kirim - srv.chiqim
-                      return (
-                        <tr key={srv.id} className="hover:bg-neutral-50 transition-colors">
-                          <td className="table-cell text-xs font-semibold text-neutral-500">{srv.category}</td>
-                          <td className="table-cell font-bold text-neutral-900 text-xs">
-                            <div className="flex items-center gap-2">
-                              {srv.serviceKind === 'flight' ? (
-                                <span className="p-1 rounded bg-sky-100 text-sky-700">
-                                  <Plane size={13} />
-                                </span>
-                              ) : srv.serviceKind === 'sim' ? (
-                                <span className="p-1 rounded bg-purple-100 text-purple-700">
-                                  <Smartphone size={13} />
-                                </span>
-                              ) : null}
-                              <span>{srv.name}</span>
-                            </div>
-                          </td>
-                          <td className="table-cell text-center">
-                            {srv.isGov ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
-                                🏛️ Davlat to'lovi
-                              </span>
-                            ) : srv.serviceKind === 'flight' ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">
-                                ✈️ Avia bilet (Erkin)
-                              </span>
-                            ) : srv.serviceKind === 'sim' ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full">
-                                📱 SIM karta (Erkin)
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                                Standart
-                              </span>
-                            )}
-                          </td>
-                          <td className="table-cell text-right font-medium text-neutral-600 text-xs font-mono">
-                            {formatUzbekCurrency(srv.chiqim)}
-                          </td>
-                          <td className="table-cell text-right font-bold text-emerald-600 text-xs font-mono">
-                            {formatUzbekCurrency(srv.kirim)}
-                          </td>
-                          <td className="table-cell text-right font-black text-teal-600 text-xs font-mono">
-                            +{formatUzbekCurrency(profit)}
-                          </td>
-                          <td className="table-cell text-center">
-                            <div className="flex items-center justify-center gap-1">
-                              {/* Edit button: strictly Super Admin only as requested */}
-                              {isSuperAdmin && (
-                                <button
-                                  type="button"
-                                  onClick={() => setEditServiceTarget(srv)}
-                                  className="p-1.5 rounded-lg hover:bg-amber-100 text-amber-600 hover:text-amber-800 transition-colors inline-flex items-center justify-center cursor-pointer"
-                                  title="Xizmat tarifini tahrirlash (Faqat Super Admin)"
-                                >
-                                  <Edit3 size={14} />
-                                </button>
-                              )}
-                              {canUserManageSystemData(profile, user?.email) && (
-                                <button
-                                  type="button"
-                                  onClick={() => setDeleteServiceTarget(srv)}
-                                  className="p-1.5 rounded-lg hover:bg-rose-100 text-rose-500 hover:text-rose-700 transition-colors inline-flex items-center justify-center cursor-pointer"
-                                  title="Xizmatni o'chirish"
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              )}
-                              {!canUserManageSystemData(profile, user?.email) && !isSuperAdmin && (
-                                <span className="text-neutral-300 text-xs font-mono">—</span>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <ServicesCatalogPanel
+              services={servicesList}
+              isLoading={servicesLoading}
+              isSuperAdmin={isSuperAdmin}
+              canManage={canUserManageSystemData(profile, user?.email)}
+              onOpenAddModal={handleOpenAddServiceModal}
+              onEditService={(srv) => setEditServiceTarget(srv)}
+              onDeleteService={(srv) => setDeleteServiceTarget(srv)}
+            />
           )}
 
           {/* TAB: NOTIFICATIONS */}
@@ -1786,18 +1690,11 @@ export default function SettingsPage() {
               value={newServiceCategory}
               onChange={(e) => setNewServiceCategory(e.target.value)}
             >
-              <option value="Davlat xizmatlari">Davlat xizmatlari</option>
-              <option value="Arizalar">Arizalar</option>
-              <option value="Ma'lumotnomalar">Ma'lumotnomalar</option>
-              <option value="Avtotransport">Avtotransport</option>
-              <option value="Litsenziyalar">Litsenziyalar</option>
-              <option value="Ro‘yxatdan o‘tkazish">Ro‘yxatdan o‘tkazish</option>
-              <option value="E-imzo">E-imzo</option>
-              <option value="Elektron ishonchnoma">Elektron ishonchnoma</option>
-              <option value="Sug'urta OSAGO">Sug'urta OSAGO</option>
-              <option value="Ijtimoiy yordam">Ijtimoiy yordam</option>
-              <option value="Kommunal">Kommunal</option>
-              <option value="Boshqa xizmatlar">Boshqa xizmatlar</option>
+              {SERVICE_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -1808,13 +1705,15 @@ export default function SettingsPage() {
               </label>
               <div className="relative">
                 <input
-                  type="number"
-                  min="0"
-                  step="1000"
-                  className="input text-sm pr-12 font-bold text-emerald-700"
+                  type="text"
+                  inputMode="numeric"
+                  className="input text-sm pr-12 font-bold font-mono text-emerald-700"
                   placeholder="50 000"
                   value={newServiceKirim}
-                  onChange={(e) => setNewServiceKirim(e.target.value)}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '')
+                    setNewServiceKirim(digits ? parseInt(digits, 10).toLocaleString('uz-UZ') : '')
+                  }}
                   required
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-400 font-medium">
@@ -1830,13 +1729,15 @@ export default function SettingsPage() {
               </label>
               <div className="relative">
                 <input
-                  type="number"
-                  min="0"
-                  step="1000"
-                  className="input text-sm pr-12 text-neutral-700"
+                  type="text"
+                  inputMode="numeric"
+                  className="input text-sm pr-12 font-mono text-neutral-700"
                   placeholder="0"
                   value={newServiceChiqim}
-                  onChange={(e) => setNewServiceChiqim(e.target.value)}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '')
+                    setNewServiceChiqim(digits ? parseInt(digits, 10).toLocaleString('uz-UZ') : '')
+                  }}
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-400 font-medium">
                   so'm
@@ -1846,10 +1747,19 @@ export default function SettingsPage() {
             </div>
           </div>
 
+          {parsedNewKirim > 0 && (
+            <div className="p-3 bg-emerald-50/70 rounded-xl border border-emerald-200 text-xs flex items-center justify-between">
+              <span className="font-semibold text-emerald-900">Kutilayotgan sof foyda:</span>
+              <span className="font-black font-mono text-emerald-700">
+                +{formatUzbekCurrency(Math.max(0, parsedNewKirim - parsedNewChiqim))}
+              </span>
+            </div>
+          )}
+
           <div className="p-3 bg-primary-50/60 rounded-xl border border-primary-100 text-xs text-primary-900 flex items-start gap-2.5">
             <Sparkles size={16} className="text-primary-600 shrink-0 mt-0.5" />
             <span>
-              Ushbu xizmat davlat to'lovlari ro'yxatiga qo'shiladi va butun tizim bo'ylab arizalar qabulida ko'rinadi.
+              Ushbu xizmat umumiy bazaga saqlanadi va barcha menejerlar hamda kassirlar ekranida darhol ko'rinadi.
             </span>
           </div>
         </form>

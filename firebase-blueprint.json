@@ -165,6 +165,28 @@
         "updated_at": { "type": "string" }
       },
       "required": ["name", "item_type"]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "CRM service catalog item with pricing and cost",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "chiqim": { "type": "number" },
+        "kirim": { "type": "number" },
+        "description": { "type": "string" },
+        "isCustom": { "type": "boolean" },
+        "isDynamic": { "type": "boolean" },
+        "isGov": { "type": "boolean" },
+        "serviceKind": { "type": "string", "enum": ["standard", "flight", "sim"] },
+        "is_deleted": { "type": "boolean" },
+        "deleted_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["id", "name", "category", "kirim", "chiqim"]
     }
   },
   "firestore": {
@@ -199,6 +221,10 @@
     "/drive_items/{driveItemId}": {
       "schema": "DriveItem",
       "description": "Drive folder and file hierarchy"
+    },
+    "/services/{serviceId}": {
+      "schema": "Service",
+      "description": "Service catalog definitions and tariff rates managed by Super Admin"
     }
   }
 }

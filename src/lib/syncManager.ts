@@ -1,8 +1,8 @@
 import { collection, doc, getDocs, setDoc, addDoc } from 'firebase/firestore'
-import { db } from './firebase'
+import { db, sanitizeForFirestore } from './firebase'
 import { getAuthBansFromCloud, isUserMatchedInBans } from './authAccessControl'
 import type { Client, Profile, Payment } from '../types'
-import type { ServiceDefinition } from './services'
+import { getDeletedServiceIds, normalizeServiceName, type ServiceDefinition } from './services'
 
 /**
  * Auto-synchronization service between local storage backups and Firestore
@@ -120,10 +120,30 @@ class CloudSyncManager {
     try {
       const snap = await getDocs(collection(db, 'services'))
       const cloudIds = new Set(snap.docs.map((d) => d.id))
+      const cloudNames = new Set(
+        snap.docs.map((d) => normalizeServiceName((d.data() as any)?.name)).filter(Boolean)
+      )
+      const deletedIds = new Set(getDeletedServiceIds().map((k) => k.toLowerCase()))
 
+      // Only push recently created offline services that aren't deleted and don't already exist in cloud
+      const now = Date.now()
       for (const srv of localCustom) {
-        if (!cloudIds.has(srv.id)) {
-          await setDoc(doc(db, 'services', srv.id), srv, { merge: true })
+        if (!srv?.id || !srv?.name) continue
+        const norm = normalizeServiceName(srv.name)
+        if (srv.is_deleted || deletedIds.has(srv.id.toLowerCase()) || deletedIds.has(norm)) continue
+        if (cloudIds.has(srv.id) || cloudNames.has(norm)) continue
+        const createdMs = new Date(srv.created_at || srv.updated_at || 0).getTime()
+        if (now - createdMs < 30 * 60 * 1000) {
+          await setDoc(
+            doc(db, 'services', srv.id),
+            sanitizeForFirestore({
+              ...srv,
+              is_deleted: false,
+              deleted_at: null,
+              updated_at: srv.updated_at || new Date().toISOString(),
+            }),
+            { merge: true }
+          )
         }
       }
     } catch (e) {

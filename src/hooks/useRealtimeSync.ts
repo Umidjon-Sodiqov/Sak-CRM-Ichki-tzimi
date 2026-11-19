@@ -138,6 +138,24 @@ export function useRealtimeSync() {
         (err) => console.warn('Realtime audit sync warning:', err)
       )
       unsubscribers.push(unsubAudit)
+
+      // 6. Services Catalog Real-time Sync (immediately propagates Super Admin service additions/edits to all staff)
+      let initialServices = true
+      const servicesQ = query(collection(db, 'services'), limit(500))
+      const unsubServices = onSnapshot(
+        servicesQ,
+        (snapshot) => {
+          if (initialServices) {
+            initialServices = false
+            return
+          }
+          if (snapshot.docChanges().length > 0) {
+            qc.invalidateQueries({ queryKey: ['services'] })
+          }
+        },
+        (err) => console.warn('Realtime services sync warning:', err)
+      )
+      unsubscribers.push(unsubServices)
     } catch (err) {
       console.warn('Realtime sync initialization error:', err)
     }
