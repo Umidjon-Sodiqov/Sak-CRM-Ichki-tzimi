@@ -9,12 +9,15 @@ import {
   ArrowUpDown,
   RotateCcw,
   Layers,
+  LayoutList,
+  LayoutGrid,
+  SlidersHorizontal,
 } from 'lucide-react'
 import clsx from 'clsx'
 import { ServiceDefinition, formatUzbekCurrency } from '../../lib/services'
 
 type SortOption = 'default' | 'name_asc' | 'price_desc' | 'price_asc' | 'profit_desc'
-type SpecialFilter = 'all' | 'custom' | 'unpriced' | string
+type ViewMode = 'list' | 'grid'
 
 interface ServicesCatalogPanelProps {
   services: ServiceDefinition[]
@@ -36,11 +39,12 @@ export default function ServicesCatalogPanel({
   onDeleteService,
 }: ServicesCatalogPanelProps) {
   const [searchQuery, setSearchQuery] = useState('')
-  const [activeFilter, setActiveFilter] = useState<SpecialFilter>('all')
+  const [activeFilter, setActiveFilter] = useState<string>('all')
   const [sortBy, setSortBy] = useState<SortOption>('default')
+  const [viewMode, setViewMode] = useState<ViewMode>('list')
   const searchInputRef = useRef<HTMLInputElement>(null)
 
-  // Quick "/" shortcut to focus search when not typing in an input
+  // Keyboard "/" shortcut to focus search bar
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
@@ -64,21 +68,21 @@ export default function ServicesCatalogPanel({
     const total = services.length
     const customCount = services.filter((s) => s.isCustom).length
     const unpricedCount = services.filter((s) => !s.isDynamic && Number(s.kirim || 0) === 0).length
-    const pricedServices = services.filter((s) => Number(s.kirim || 0) > 0)
+    const priced = services.filter((s) => Number(s.kirim || 0) > 0)
     const avgProfit =
-      pricedServices.length > 0
+      priced.length > 0
         ? Math.round(
-            pricedServices.reduce(
+            priced.reduce(
               (sum, s) => sum + Math.max(0, Number(s.kirim || 0) - Number(s.chiqim || 0)),
               0
-            ) / pricedServices.length
+            ) / priced.length
           )
         : 0
 
     return { total, customCount, unpricedCount, avgProfit }
   }, [services])
 
-  // Categories present in current catalog with counts
+  // Categories with counts
   const categoryOptions = useMemo(() => {
     const map = new Map<string, number>()
     services.forEach((s) => {
@@ -88,7 +92,7 @@ export default function ServicesCatalogPanel({
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1])
   }, [services])
 
-  // Filtered and sorted services
+  // Filtered and sorted list
   const filteredServices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
 
@@ -127,7 +131,8 @@ export default function ServicesCatalogPanel({
     })
   }, [services, searchQuery, activeFilter, sortBy])
 
-  const hasActiveFilters = searchQuery.trim() !== '' || activeFilter !== 'all' || sortBy !== 'default'
+  const hasActiveFilters =
+    searchQuery.trim() !== '' || activeFilter !== 'all' || sortBy !== 'default'
 
   const resetFilters = () => {
     setSearchQuery('')
@@ -135,46 +140,46 @@ export default function ServicesCatalogPanel({
     setSortBy('default')
   }
 
-  const getServiceTypeLabel = (srv: ServiceDefinition): string => {
-    if (srv.serviceKind === 'flight') return 'Aviachipta · Erkin narx'
-    if (srv.serviceKind === 'sim') return 'SIM karta · Erkin narx'
+  const getTypeLabel = (srv: ServiceDefinition): string => {
+    if (srv.serviceKind === 'flight') return 'Aviachipta · Erkin tarif'
+    if (srv.serviceKind === 'sim') return 'SIM karta · Erkin tarif'
     if (srv.isDynamic) return 'Erkin tarif'
     if (srv.isGov) return "Davlat to'lovi"
     return 'Standart tarif'
   }
 
   return (
-    <div
+    <section
       className={clsx(
-        'rounded-2xl border overflow-hidden transition-colors',
+        'w-full min-w-0 rounded-2xl border overflow-hidden',
         isSuperAdmin
           ? 'bg-[#0D1527] border-slate-800 text-slate-100'
           : 'bg-white border-neutral-200 text-neutral-900 shadow-card'
       )}
     >
-      {/* Top Header Zone */}
+      {/* 1. Header */}
       <div
         className={clsx(
-          'px-6 py-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-4',
-          isSuperAdmin ? 'border-slate-800/90' : 'border-neutral-100'
+          'px-5 sm:px-6 py-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-4',
+          isSuperAdmin ? 'border-slate-800' : 'border-neutral-100'
         )}
       >
         <div className="min-w-0">
           <h2
             className={clsx(
               'font-display text-lg font-bold tracking-tight',
-              isSuperAdmin ? 'text-white' : 'text-neutral-900'
+              isSuperAdmin ? 'text-slate-50' : 'text-neutral-900'
             )}
           >
-            Xizmatlar katalogi va tariflar
+            Xizmatlar va narxlar
           </h2>
           <p
             className={clsx(
-              'text-xs mt-1 leading-relaxed',
+              'text-xs mt-1',
               isSuperAdmin ? 'text-slate-400' : 'text-neutral-500'
             )}
           >
-            Davlat xizmatlari, maxsus arizalar va tariflarni markazlashtirilgan boshqarish
+            Barcha xizmat tariflari, davlat bojlari va kutilayotgan sof foyda hisobi
           </p>
         </div>
 
@@ -183,10 +188,10 @@ export default function ServicesCatalogPanel({
             type="button"
             onClick={() => onOpenAddModal()}
             className={clsx(
-              'inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]',
+              'inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]',
               isSuperAdmin
-                ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm shadow-indigo-950/50'
-                : 'bg-neutral-900 hover:bg-neutral-800 text-white shadow-xs'
+                ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                : 'bg-neutral-900 hover:bg-neutral-800 text-white'
             )}
           >
             <Plus size={15} />
@@ -195,57 +200,68 @@ export default function ServicesCatalogPanel({
         )}
       </div>
 
-      {/* Hairline-divided KPI Summary Strip (Single Elevation, No Nested Cards) */}
+      {/* 2. Clean 4-Metric Summary Bar */}
       <div
         className={clsx(
-          'grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x border-b',
-          isSuperAdmin
-            ? 'divide-slate-800/90 border-slate-800/90 bg-slate-900/40'
-            : 'divide-neutral-100 border-neutral-100 bg-neutral-50/50'
+          'px-5 sm:px-6 py-4 border-b grid grid-cols-2 xl:grid-cols-4 gap-3',
+          isSuperAdmin ? 'border-slate-800 bg-[#09101F]/70' : 'border-neutral-100 bg-neutral-50/50'
         )}
       >
-        <div className="px-6 py-4">
-          <p className={clsx('text-xs font-medium', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
+        <button
+          type="button"
+          onClick={() => setActiveFilter('all')}
+          className={clsx(
+            'text-left rounded-xl px-4 py-3 border transition-colors cursor-pointer min-w-0',
+            activeFilter === 'all'
+              ? isSuperAdmin
+                ? 'bg-slate-800/70 border-indigo-500/60'
+                : 'bg-white border-neutral-900/30 shadow-2xs'
+              : isSuperAdmin
+              ? 'bg-[#0D1527] border-slate-800 hover:border-slate-700'
+              : 'bg-white border-neutral-200/80 hover:border-neutral-300'
+          )}
+        >
+          <p className={clsx('text-[11px] font-medium truncate', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
             Jami xizmatlar
           </p>
           <p
             className={clsx(
-              'mt-1 text-xl font-bold font-mono tabular-nums tracking-tight',
+              'mt-1 text-lg font-bold font-mono tabular-nums tracking-tight',
               isSuperAdmin ? 'text-white' : 'text-neutral-900'
             )}
           >
-            {stats.total}
-            <span className={clsx('ml-1 text-xs font-sans font-normal', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
+            {stats.total}{' '}
+            <span className={clsx('text-xs font-sans font-normal', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
               ta
             </span>
           </p>
-        </div>
+        </button>
 
         <button
           type="button"
           onClick={() => setActiveFilter(activeFilter === 'custom' ? 'all' : 'custom')}
           className={clsx(
-            'px-6 py-4 text-left transition-colors cursor-pointer',
+            'text-left rounded-xl px-4 py-3 border transition-colors cursor-pointer min-w-0',
             activeFilter === 'custom'
               ? isSuperAdmin
-                ? 'bg-indigo-500/10'
-                : 'bg-primary-50/60'
+                ? 'bg-emerald-500/10 border-emerald-500/60'
+                : 'bg-emerald-50/60 border-emerald-400'
               : isSuperAdmin
-              ? 'hover:bg-slate-800/40'
-              : 'hover:bg-neutral-100/60'
+              ? 'bg-[#0D1527] border-slate-800 hover:border-slate-700'
+              : 'bg-white border-neutral-200/80 hover:border-neutral-300'
           )}
         >
-          <p className={clsx('text-xs font-medium', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
-            Qo'shilgan maxsus
+          <p className={clsx('text-[11px] font-medium truncate', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
+            Yangi qo'shilgan
           </p>
           <p
             className={clsx(
-              'mt-1 text-xl font-bold font-mono tabular-nums tracking-tight',
+              'mt-1 text-lg font-bold font-mono tabular-nums tracking-tight',
               isSuperAdmin ? 'text-emerald-400' : 'text-emerald-600'
             )}
           >
-            {stats.customCount}
-            <span className={clsx('ml-1 text-xs font-sans font-normal', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
+            {stats.customCount}{' '}
+            <span className={clsx('text-xs font-sans font-normal', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
               ta
             </span>
           </p>
@@ -255,22 +271,22 @@ export default function ServicesCatalogPanel({
           type="button"
           onClick={() => setActiveFilter(activeFilter === 'unpriced' ? 'all' : 'unpriced')}
           className={clsx(
-            'px-6 py-4 text-left transition-colors cursor-pointer',
+            'text-left rounded-xl px-4 py-3 border transition-colors cursor-pointer min-w-0',
             activeFilter === 'unpriced'
               ? isSuperAdmin
-                ? 'bg-amber-500/10'
-                : 'bg-amber-50/70'
+                ? 'bg-amber-500/10 border-amber-500/60'
+                : 'bg-amber-50/70 border-amber-400'
               : isSuperAdmin
-              ? 'hover:bg-slate-800/40'
-              : 'hover:bg-neutral-100/60'
+              ? 'bg-[#0D1527] border-slate-800 hover:border-slate-700'
+              : 'bg-white border-neutral-200/80 hover:border-neutral-300'
           )}
         >
-          <p className={clsx('text-xs font-medium', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
+          <p className={clsx('text-[11px] font-medium truncate', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
             Narxsiz (0 so'm)
           </p>
           <p
             className={clsx(
-              'mt-1 text-xl font-bold font-mono tabular-nums tracking-tight',
+              'mt-1 text-lg font-bold font-mono tabular-nums tracking-tight',
               stats.unpricedCount > 0
                 ? isSuperAdmin
                   ? 'text-amber-400'
@@ -280,20 +296,25 @@ export default function ServicesCatalogPanel({
                 : 'text-neutral-700'
             )}
           >
-            {stats.unpricedCount}
-            <span className={clsx('ml-1 text-xs font-sans font-normal', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
+            {stats.unpricedCount}{' '}
+            <span className={clsx('text-xs font-sans font-normal', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
               ta
             </span>
           </p>
         </button>
 
-        <div className="px-6 py-4">
-          <p className={clsx('text-xs font-medium', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
+        <div
+          className={clsx(
+            'rounded-xl px-4 py-3 border min-w-0',
+            isSuperAdmin ? 'bg-[#0D1527] border-slate-800' : 'bg-white border-neutral-200/80'
+          )}
+        >
+          <p className={clsx('text-[11px] font-medium truncate', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
             O'rtacha sof foyda
           </p>
           <p
             className={clsx(
-              'mt-1 text-xl font-bold font-mono tabular-nums tracking-tight',
+              'mt-1 text-lg font-bold font-mono tabular-nums tracking-tight truncate',
               isSuperAdmin ? 'text-teal-300' : 'text-teal-700'
             )}
           >
@@ -306,27 +327,27 @@ export default function ServicesCatalogPanel({
       {!canManage && (
         <div
           className={clsx(
-            'px-6 py-3 border-b text-xs flex items-center gap-2',
+            'px-5 sm:px-6 py-3 border-b text-xs flex items-center gap-2',
             isSuperAdmin
               ? 'bg-amber-500/10 border-slate-800 text-amber-300'
               : 'bg-amber-50/70 border-amber-100 text-amber-900'
           )}
         >
           <Lock size={14} className="shrink-0" />
-          <span>Xizmatlar katalogi va narxlarini faqat administrator tahrirlashi mumkin.</span>
+          <span>Xizmatlar katalogi va tariflarini faqat administrator o'zgartira oladi.</span>
         </div>
       )}
 
-      {/* Search Bar & Toolbar */}
+      {/* 3. Unified Search & Controls Bar (Zero horizontal overflow) */}
       <div
         className={clsx(
-          'px-6 py-4 space-y-3 border-b',
-          isSuperAdmin ? 'border-slate-800/90' : 'border-neutral-100'
+          'px-5 sm:px-6 py-4 border-b space-y-3',
+          isSuperAdmin ? 'border-slate-800' : 'border-neutral-100'
         )}
       >
-        <div className="flex flex-col md:flex-row md:items-center gap-3">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
           {/* Primary Search Bar */}
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-0">
             <Search
               size={16}
               className={clsx(
@@ -339,16 +360,16 @@ export default function ServicesCatalogPanel({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Xizmat nomi, kategoriya yoki izoh bo'yicha qidirish..."
+              placeholder="Xizmat nomi yoki kategoriya bo'yicha qidiring..."
               aria-label="Xizmatlarni qidirish"
               className={clsx(
-                'w-full h-10 pl-10 pr-20 rounded-xl border text-sm transition-colors focus:outline-none',
+                'w-full h-10 pl-10 pr-12 rounded-xl border text-sm transition-colors focus:outline-none',
                 isSuperAdmin
-                  ? 'bg-[#080E1E] border-slate-700/80 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20'
-                  : 'bg-neutral-50/70 border-neutral-200 text-neutral-900 placeholder-neutral-400 focus:bg-white focus:border-primary-500 focus:ring-2 focus:ring-primary-500/15'
+                  ? 'bg-[#080E1E] border-slate-700 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20'
+                  : 'bg-neutral-50 border-neutral-200 text-neutral-900 placeholder-neutral-400 focus:bg-white focus:border-primary-500 focus:ring-2 focus:ring-primary-500/15'
               )}
             />
-            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center">
               {searchQuery ? (
                 <button
                   type="button"
@@ -381,11 +402,47 @@ export default function ServicesCatalogPanel({
             </div>
           </div>
 
-          {/* Sort Dropdown */}
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="relative">
+          {/* Compact Filter + Sort + View Controls */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+            {/* Category Filter Select */}
+            <div className="relative flex-1 sm:flex-initial min-w-[160px]">
+              <SlidersHorizontal
+                size={13}
+                className={clsx(
+                  'absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none',
+                  isSuperAdmin ? 'text-slate-400' : 'text-neutral-400'
+                )}
+              />
+              <select
+                value={activeFilter}
+                onChange={(e) => setActiveFilter(e.target.value)}
+                aria-label="Kategoriya filtri"
+                className={clsx(
+                  'w-full h-10 pl-8 pr-7 rounded-xl border text-xs font-medium cursor-pointer focus:outline-none',
+                  isSuperAdmin
+                    ? 'bg-[#080E1E] border-slate-700 text-slate-200'
+                    : 'bg-white border-neutral-200 text-neutral-700'
+                )}
+              >
+                <option value="all">Barchasi ({stats.total})</option>
+                {stats.customCount > 0 && (
+                  <option value="custom">Yangi qo'shilgan ({stats.customCount})</option>
+                )}
+                {stats.unpricedCount > 0 && (
+                  <option value="unpriced">Narxsiz — 0 so'm ({stats.unpricedCount})</option>
+                )}
+                {categoryOptions.map(([cat, count]) => (
+                  <option key={cat} value={cat}>
+                    {cat} ({count})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Sort Select */}
+            <div className="relative flex-1 sm:flex-initial min-w-[155px]">
               <ArrowUpDown
-                size={14}
+                size={13}
                 className={clsx(
                   'absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none',
                   isSuperAdmin ? 'text-slate-400' : 'text-neutral-400'
@@ -396,141 +453,130 @@ export default function ServicesCatalogPanel({
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
                 aria-label="Saralash"
                 className={clsx(
-                  'h-10 pl-8 pr-8 rounded-xl border text-xs font-medium cursor-pointer focus:outline-none',
+                  'w-full h-10 pl-8 pr-7 rounded-xl border text-xs font-medium cursor-pointer focus:outline-none',
                   isSuperAdmin
-                    ? 'bg-[#080E1E] border-slate-700/80 text-slate-200 focus:border-indigo-500'
-                    : 'bg-white border-neutral-200 text-neutral-700 focus:border-primary-500'
+                    ? 'bg-[#080E1E] border-slate-700 text-slate-200'
+                    : 'bg-white border-neutral-200 text-neutral-700'
                 )}
               >
                 <option value="default">Yangilari yuqorida</option>
-                <option value="name_asc">Nomi bo'yicha (A–Z)</option>
-                <option value="price_desc">Narxi: yuqoridan pastga</option>
-                <option value="price_asc">Narxi: pastdan yuqoriga</option>
-                <option value="profit_desc">Sof foyda: eng yuqori</option>
+                <option value="name_asc">Nomi (A–Z)</option>
+                <option value="price_desc">Narx: yuqoridan</option>
+                <option value="price_asc">Narx: pastdan</option>
+                <option value="profit_desc">Eng yuqori foyda</option>
               </select>
             </div>
 
-            {hasActiveFilters && (
+            {/* View Toggle */}
+            <div
+              className={clsx(
+                'inline-flex items-center p-1 rounded-xl border h-10 shrink-0',
+                isSuperAdmin ? 'bg-[#080E1E] border-slate-700' : 'bg-neutral-100 border-neutral-200'
+              )}
+              role="group"
+              aria-label="Ko'rinish rejimi"
+            >
               <button
                 type="button"
-                onClick={resetFilters}
+                onClick={() => setViewMode('list')}
+                title="Ro'yxat ko'rinishi"
+                aria-label="Ro'yxat ko'rinishi"
                 className={clsx(
-                  'h-10 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-                  isSuperAdmin
-                    ? 'border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white'
-                    : 'border-neutral-200 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900'
+                  'h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer',
+                  viewMode === 'list'
+                    ? isSuperAdmin
+                      ? 'bg-slate-800 text-white'
+                      : 'bg-white text-neutral-900 shadow-2xs'
+                    : isSuperAdmin
+                    ? 'text-slate-400 hover:text-slate-200'
+                    : 'text-neutral-500 hover:text-neutral-800'
                 )}
               >
-                <RotateCcw size={13} />
-                <span>Tozalash</span>
+                <LayoutList size={15} />
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                title="Kartalar ko'rinishi"
+                aria-label="Kartalar ko'rinishi"
+                className={clsx(
+                  'h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer',
+                  viewMode === 'grid'
+                    ? isSuperAdmin
+                      ? 'bg-slate-800 text-white'
+                      : 'bg-white text-neutral-900 shadow-2xs'
+                    : isSuperAdmin
+                    ? 'text-slate-400 hover:text-slate-200'
+                    : 'text-neutral-500 hover:text-neutral-800'
+                )}
+              >
+                <LayoutGrid size={15} />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Interactive Category Segmented Filter Bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <button
-            type="button"
-            onClick={() => setActiveFilter('all')}
-            className={clsx(
-              'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-              activeFilter === 'all'
-                ? isSuperAdmin
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-neutral-900 text-white'
-                : isSuperAdmin
-                ? 'bg-slate-900/70 text-slate-400 hover:text-slate-200 hover:bg-slate-800/80'
-                : 'bg-neutral-100/80 text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/70'
-            )}
-          >
-            Barchasi ({stats.total})
-          </button>
-
-          {stats.customCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setActiveFilter('custom')}
-              className={clsx(
-                'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-                activeFilter === 'custom'
-                  ? isSuperAdmin
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-neutral-900 text-white'
-                  : isSuperAdmin
-                  ? 'bg-slate-900/70 text-emerald-400 hover:bg-slate-800/80'
-                  : 'bg-neutral-100/80 text-emerald-700 hover:bg-neutral-200/70'
-              )}
-            >
-              Yangi qo'shilganlar ({stats.customCount})
-            </button>
-          )}
-
-          {stats.unpricedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setActiveFilter('unpriced')}
-              className={clsx(
-                'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-                activeFilter === 'unpriced'
-                  ? isSuperAdmin
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-neutral-900 text-white'
-                  : isSuperAdmin
-                  ? 'bg-slate-900/70 text-amber-400 hover:bg-slate-800/80'
-                  : 'bg-neutral-100/80 text-amber-700 hover:bg-neutral-200/70'
-              )}
-            >
-              Narxsiz ({stats.unpricedCount})
-            </button>
-          )}
-
-          {categoryOptions.map(([cat, count]) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setActiveFilter(cat)}
-              className={clsx(
-                'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-                activeFilter === cat
-                  ? isSuperAdmin
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-neutral-900 text-white'
-                  : isSuperAdmin
-                  ? 'bg-slate-900/70 text-slate-400 hover:text-slate-200 hover:bg-slate-800/80'
-                  : 'bg-neutral-100/80 text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/70'
-              )}
-            >
-              {cat} ({count})
-            </button>
-          ))}
-        </div>
-
-        {/* Live Match Meta Line */}
+        {/* Active Filter Context Line */}
         {hasActiveFilters && (
-          <div className={clsx('text-xs flex items-center gap-2', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
-            <span>
-              Ko'rsatilmoqda: <strong className={clsx('font-mono tabular-nums', isSuperAdmin ? 'text-slate-200' : 'text-neutral-900')}>{filteredServices.length}</strong> / {services.length} ta xizmat
+          <div className="flex items-center justify-between gap-3 text-xs pt-0.5">
+            <span className={isSuperAdmin ? 'text-slate-400' : 'text-neutral-500'}>
+              Topildi:{' '}
+              <strong
+                className={clsx(
+                  'font-mono tabular-nums',
+                  isSuperAdmin ? 'text-slate-100' : 'text-neutral-900'
+                )}
+              >
+                {filteredServices.length}
+              </strong>{' '}
+              / {services.length} ta xizmat
             </span>
+            <button
+              type="button"
+              onClick={resetFilters}
+              className={clsx(
+                'inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer whitespace-nowrap',
+                isSuperAdmin
+                  ? 'text-indigo-400 hover:text-indigo-300'
+                  : 'text-primary-600 hover:text-primary-700'
+              )}
+            >
+              <RotateCcw size={12} />
+              <span>Filtrlarni tozalash</span>
+            </button>
           </div>
         )}
       </div>
 
-      {/* Loading Skeleton State */}
+      {/* 4. Body Content (Loading / Empty / List / Grid) */}
       {isLoading ? (
-        <div className="divide-y divide-neutral-100 dark:divide-slate-800">
+        <div className={clsx('divide-y', isSuperAdmin ? 'divide-slate-800' : 'divide-neutral-100')}>
           {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="px-6 py-4 flex items-center justify-between gap-4">
-              <div className="space-y-2 flex-1">
-                <div className={clsx('h-4 w-64 rounded animate-pulse', isSuperAdmin ? 'bg-slate-800' : 'bg-neutral-200')} />
-                <div className={clsx('h-3 w-40 rounded animate-pulse', isSuperAdmin ? 'bg-slate-800/70' : 'bg-neutral-100')} />
+            <div key={idx} className="px-5 sm:px-6 py-4 flex items-center justify-between gap-4">
+              <div className="space-y-2 flex-1 min-w-0">
+                <div
+                  className={clsx(
+                    'h-4 w-2/3 max-w-xs rounded animate-pulse',
+                    isSuperAdmin ? 'bg-slate-800' : 'bg-neutral-200'
+                  )}
+                />
+                <div
+                  className={clsx(
+                    'h-3 w-44 rounded animate-pulse',
+                    isSuperAdmin ? 'bg-slate-800/70' : 'bg-neutral-100'
+                  )}
+                />
               </div>
-              <div className={clsx('h-4 w-24 rounded animate-pulse', isSuperAdmin ? 'bg-slate-800' : 'bg-neutral-200')} />
+              <div
+                className={clsx(
+                  'h-4 w-24 rounded animate-pulse shrink-0',
+                  isSuperAdmin ? 'bg-slate-800' : 'bg-neutral-200'
+                )}
+              />
             </div>
           ))}
         </div>
       ) : filteredServices.length === 0 ? (
-        /* Clean Empty State */
         <div className="px-6 py-14 text-center max-w-md mx-auto">
           <div
             className={clsx(
@@ -545,10 +591,10 @@ export default function ServicesCatalogPanel({
           <h3 className={clsx('text-sm font-semibold', isSuperAdmin ? 'text-white' : 'text-neutral-900')}>
             {searchQuery.trim()
               ? `"${searchQuery.trim()}" bo'yicha xizmat topilmadi`
-              : "Ushbu filtr bo'yicha xizmatlar mavjud emas"}
+              : "Tanlangan filtr bo'yicha xizmatlar yo'q"}
           </h3>
           <p className={clsx('text-xs mt-1.5 leading-relaxed', isSuperAdmin ? 'text-slate-400' : 'text-neutral-500')}>
-            Qidiruv so'zini o'zgartiring yoki yangi xizmat turini katalogga qo'shing.
+            Qidiruv so'zini o'zgartirib ko'ring yoki yangi xizmat turini katalogga qo'shing.
           </p>
           <div className="mt-5 flex items-center justify-center gap-2.5 flex-wrap">
             {hasActiveFilters && (
@@ -556,7 +602,7 @@ export default function ServicesCatalogPanel({
                 type="button"
                 onClick={resetFilters}
                 className={clsx(
-                  'px-3.5 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap',
+                  'h-9 px-3.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap',
                   isSuperAdmin
                     ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
                     : 'border-neutral-200 text-neutral-700 hover:bg-neutral-50'
@@ -570,7 +616,7 @@ export default function ServicesCatalogPanel({
                 type="button"
                 onClick={() => onOpenAddModal(searchQuery.trim() || undefined)}
                 className={clsx(
-                  'px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
+                  'h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
                   isSuperAdmin
                     ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
                     : 'bg-neutral-900 hover:bg-neutral-800 text-white'
@@ -584,106 +630,342 @@ export default function ServicesCatalogPanel({
             )}
           </div>
         </div>
-      ) : (
-        /* Clean High-Density Data Table */
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse">
-            <thead>
-              <tr
-                className={clsx(
-                  'border-b text-[11px] font-semibold tracking-wide',
-                  isSuperAdmin
-                    ? 'bg-[#09101F] border-slate-800 text-slate-400'
-                    : 'bg-neutral-50/80 border-neutral-200/80 text-neutral-500'
-                )}
-              >
-                <th className="py-3 pl-6 pr-3 text-left">Xizmat nomi va toifa</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Chiqim (Tannarx)</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Kirim (Mijoz)</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Sof foyda</th>
-                <th className="py-3 pl-3 pr-6 text-right whitespace-nowrap">Amallar</th>
-              </tr>
-            </thead>
-            <tbody
-              className={clsx(
-                'divide-y',
-                isSuperAdmin ? 'divide-slate-800/75' : 'divide-neutral-100'
-              )}
-            >
-              {filteredServices.map((srv) => {
-                const kirim = Number(srv.kirim || 0)
-                const chiqim = Number(srv.chiqim || 0)
-                const profit = Math.max(0, kirim - chiqim)
-                const managerShare = Math.round(profit * 0.4)
-                const isUnpriced = !srv.isDynamic && kirim === 0
+      ) : viewMode === 'list' ? (
+        /* Clean Responsive Zero-Overflow List View */
+        <div>
+          {/* Desktop Column Labels */}
+          <div
+            className={clsx(
+              'hidden md:grid md:grid-cols-[minmax(0,1fr)_104px_108px_118px_72px] items-center gap-3 px-6 py-2.5 border-b text-[11px] font-semibold',
+              isSuperAdmin
+                ? 'bg-[#09101F] border-slate-800 text-slate-400'
+                : 'bg-neutral-50/90 border-neutral-200/80 text-neutral-500'
+            )}
+          >
+            <span>Xizmat nomi va kategoriya</span>
+            <span className="text-right">Chiqim</span>
+            <span className="text-right">Kirim</span>
+            <span className="text-right">Sof foyda</span>
+            <span className="text-right">Amallar</span>
+          </div>
 
-                return (
-                  <tr
-                    key={srv.id}
-                    className={clsx(
-                      'group transition-colors duration-150',
-                      isSuperAdmin ? 'hover:bg-slate-800/35' : 'hover:bg-neutral-50/90'
-                    )}
-                  >
-                    {/* Service Name + Unboxed Metadata (Zero-Pill) */}
-                    <td className="py-3.5 pl-6 pr-4 align-middle">
-                      <div className="min-w-[220px] max-w-xl">
-                        <div className="flex items-baseline gap-2 flex-wrap">
-                          <span
-                            className={clsx(
-                              'text-[13px] font-semibold leading-snug',
-                              isSuperAdmin ? 'text-slate-100' : 'text-neutral-900'
-                            )}
-                          >
-                            {srv.name}
-                          </span>
-                          {srv.isCustom && (
-                            <span
-                              className={clsx(
-                                'text-[11px] font-medium whitespace-nowrap',
-                                isSuperAdmin ? 'text-emerald-400' : 'text-emerald-600'
-                              )}
-                            >
-                              · Yangi
-                            </span>
-                          )}
-                        </div>
-                        <div
+          <div className={clsx('divide-y', isSuperAdmin ? 'divide-slate-800/80' : 'divide-neutral-100')}>
+            {filteredServices.map((srv) => {
+              const kirim = Number(srv.kirim || 0)
+              const chiqim = Number(srv.chiqim || 0)
+              const profit = Math.max(0, kirim - chiqim)
+              const managerShare = Math.round(profit * 0.4)
+              const isUnpriced = !srv.isDynamic && kirim === 0
+
+              return (
+                <div
+                  key={srv.id}
+                  className={clsx(
+                    'px-5 sm:px-6 py-4 transition-colors duration-150 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_104px_108px_118px_72px] md:items-center gap-3',
+                    isSuperAdmin ? 'hover:bg-slate-800/35' : 'hover:bg-neutral-50/90'
+                  )}
+                >
+                  {/* Service Title + Unboxed Metadata */}
+                  <div className="min-w-0">
+                    <div className="flex items-baseline gap-2 flex-wrap">
+                      <h3
+                        className={clsx(
+                          'text-[13.5px] font-semibold leading-snug break-words',
+                          isSuperAdmin ? 'text-slate-100' : 'text-neutral-900'
+                        )}
+                      >
+                        {srv.name}
+                      </h3>
+                      {srv.isCustom && (
+                        <span
                           className={clsx(
-                            'mt-1 flex items-center gap-1.5 text-xs flex-wrap',
-                            isSuperAdmin ? 'text-slate-400' : 'text-neutral-500'
+                            'text-[11px] font-semibold whitespace-nowrap',
+                            isSuperAdmin ? 'text-emerald-400' : 'text-emerald-600'
                           )}
                         >
-                          <span>{srv.category || 'Boshqa xizmatlar'}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{getServiceTypeLabel(srv)}</span>
-                          {isUnpriced && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className={isSuperAdmin ? 'text-amber-400 font-medium' : 'text-amber-600 font-medium'}>
-                                Narx belgilanmagan
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-
-                    {/* Chiqim */}
-                    <td
+                          · Yangi
+                        </span>
+                      )}
+                    </div>
+                    <div
                       className={clsx(
-                        'py-3.5 px-4 text-right align-middle font-mono tabular-nums text-xs whitespace-nowrap',
-                        isSuperAdmin ? 'text-slate-300' : 'text-neutral-600'
+                        'mt-1 flex items-center gap-1.5 text-xs flex-wrap',
+                        isSuperAdmin ? 'text-slate-400' : 'text-neutral-500'
                       )}
                     >
-                      {formatUzbekCurrency(chiqim)}
-                    </td>
+                      <span>{srv.category || 'Boshqa xizmatlar'}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{getTypeLabel(srv)}</span>
+                      {isUnpriced && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={
+                              isSuperAdmin
+                                ? 'text-amber-400 font-medium'
+                                : 'text-amber-600 font-medium'
+                            }
+                          >
+                            Narx kiritilmagan
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
 
-                    {/* Kirim */}
-                    <td className="py-3.5 px-4 text-right align-middle font-mono tabular-nums whitespace-nowrap">
+                  {/* Mobile Compact Price Strip + Actions */}
+                  <div className="flex md:hidden items-center justify-between gap-3 pt-2 border-t border-dashed border-slate-700/30">
+                    <div className="grid grid-cols-3 gap-3 flex-1 min-w-0">
+                      <div>
+                        <span className={clsx('block text-[10px]', isSuperAdmin ? 'text-slate-500' : 'text-neutral-400')}>
+                          Chiqim
+                        </span>
+                        <span className={clsx('font-mono tabular-nums text-xs', isSuperAdmin ? 'text-slate-300' : 'text-neutral-600')}>
+                          {formatUzbekCurrency(chiqim)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className={clsx('block text-[10px]', isSuperAdmin ? 'text-slate-500' : 'text-neutral-400')}>
+                          Kirim
+                        </span>
+                        <span
+                          className={clsx(
+                            'font-mono tabular-nums text-xs font-semibold',
+                            isUnpriced
+                              ? isSuperAdmin
+                                ? 'text-amber-400'
+                                : 'text-amber-600'
+                              : isSuperAdmin
+                              ? 'text-emerald-400'
+                              : 'text-emerald-700'
+                          )}
+                        >
+                          {formatUzbekCurrency(kirim)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className={clsx('block text-[10px]', isSuperAdmin ? 'text-slate-500' : 'text-neutral-400')}>
+                          Foyda
+                        </span>
+                        <span
+                          className={clsx(
+                            'font-mono tabular-nums text-xs font-bold',
+                            profit > 0
+                              ? isSuperAdmin
+                                ? 'text-teal-300'
+                                : 'text-teal-700'
+                              : isSuperAdmin
+                              ? 'text-slate-500'
+                              : 'text-neutral-400'
+                          )}
+                        >
+                          +{formatUzbekCurrency(profit)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => onEditService(srv)}
+                          className={clsx(
+                            'h-9 w-9 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer',
+                            isSuperAdmin
+                              ? 'text-amber-400 hover:bg-amber-500/15'
+                              : 'text-amber-600 hover:bg-amber-50'
+                          )}
+                          title="Tahrirlash"
+                        >
+                          <Edit3 size={15} />
+                        </button>
+                      )}
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteService(srv)}
+                          className={clsx(
+                            'h-9 w-9 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer',
+                            isSuperAdmin
+                              ? 'text-rose-400 hover:bg-rose-500/15'
+                              : 'text-rose-500 hover:bg-rose-50'
+                          )}
+                          title="O'chirish"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Desktop Columns: Chiqim / Kirim / Sof Foyda / Actions */}
+                  <div
+                    className={clsx(
+                      'hidden md:block text-right font-mono tabular-nums text-xs whitespace-nowrap',
+                      isSuperAdmin ? 'text-slate-300' : 'text-neutral-600'
+                    )}
+                  >
+                    {formatUzbekCurrency(chiqim)}
+                  </div>
+
+                  <div className="hidden md:block text-right font-mono tabular-nums whitespace-nowrap">
+                    <span
+                      className={clsx(
+                        'text-[13px] font-semibold',
+                        isUnpriced
+                          ? isSuperAdmin
+                            ? 'text-amber-400'
+                            : 'text-amber-600'
+                          : isSuperAdmin
+                          ? 'text-emerald-400'
+                          : 'text-emerald-700'
+                      )}
+                    >
+                      {formatUzbekCurrency(kirim)}
+                    </span>
+                  </div>
+
+                  <div className="hidden md:block text-right whitespace-nowrap">
+                    <div
+                      className={clsx(
+                        'font-mono tabular-nums text-[13px] font-bold',
+                        profit > 0
+                          ? isSuperAdmin
+                            ? 'text-teal-300'
+                            : 'text-teal-700'
+                          : isSuperAdmin
+                          ? 'text-slate-500'
+                          : 'text-neutral-400'
+                      )}
+                    >
+                      +{formatUzbekCurrency(profit)}
+                    </div>
+                    {profit > 0 && (
+                      <div
+                        className={clsx(
+                          'text-[10.5px] font-mono tabular-nums mt-0.5',
+                          isSuperAdmin ? 'text-slate-500' : 'text-neutral-400'
+                        )}
+                      >
+                        40%: {formatUzbekCurrency(managerShare)}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="hidden md:flex items-center justify-end gap-1">
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => onEditService(srv)}
+                        className={clsx(
+                          'h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer',
+                          isSuperAdmin
+                            ? 'text-amber-400 hover:bg-amber-500/15 hover:text-amber-300'
+                            : 'text-amber-600 hover:bg-amber-50 hover:text-amber-800'
+                        )}
+                        title="Xizmat tarifini tahrirlash"
+                        aria-label={`${srv.name} xizmatini tahrirlash`}
+                      >
+                        <Edit3 size={15} />
+                      </button>
+                    )}
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteService(srv)}
+                        className={clsx(
+                          'h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer',
+                          isSuperAdmin
+                            ? 'text-rose-400 hover:bg-rose-500/15 hover:text-rose-300'
+                            : 'text-rose-500 hover:bg-rose-50 hover:text-rose-700'
+                        )}
+                        title="Xizmatni o'chirish"
+                        aria-label={`${srv.name} xizmatini o'chirish`}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                    {!canManage && !isSuperAdmin && (
+                      <span className={clsx('text-xs font-mono', isSuperAdmin ? 'text-slate-600' : 'text-neutral-300')}>
+                        —
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ) : (
+        /* Clean 2-Column Cards Grid View */
+        <div className="p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {filteredServices.map((srv) => {
+            const kirim = Number(srv.kirim || 0)
+            const chiqim = Number(srv.chiqim || 0)
+            const profit = Math.max(0, kirim - chiqim)
+            const isUnpriced = !srv.isDynamic && kirim === 0
+
+            return (
+              <div
+                key={srv.id}
+                className={clsx(
+                  'rounded-xl border p-4 flex flex-col justify-between gap-4 transition-colors',
+                  isSuperAdmin
+                    ? 'bg-[#09101F]/80 border-slate-800 hover:border-slate-700'
+                    : 'bg-white border-neutral-200 hover:border-neutral-300'
+                )}
+              >
+                <div className="min-w-0">
+                  <div
+                    className={clsx(
+                      'flex items-center gap-1.5 text-[11px] flex-wrap',
+                      isSuperAdmin ? 'text-slate-400' : 'text-neutral-500'
+                    )}
+                  >
+                    <span>{srv.category || 'Boshqa xizmatlar'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{getTypeLabel(srv)}</span>
+                    {srv.isCustom && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className={isSuperAdmin ? 'text-emerald-400 font-semibold' : 'text-emerald-600 font-semibold'}>
+                          Yangi
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <h3
+                    className={clsx(
+                      'mt-1.5 text-sm font-semibold leading-snug',
+                      isSuperAdmin ? 'text-slate-100' : 'text-neutral-900'
+                    )}
+                  >
+                    {srv.name}
+                  </h3>
+                </div>
+
+                <div className="space-y-3">
+                  <div
+                    className={clsx(
+                      'grid grid-cols-3 gap-2 pt-3 border-t',
+                      isSuperAdmin ? 'border-slate-800' : 'border-neutral-100'
+                    )}
+                  >
+                    <div>
+                      <span className={clsx('block text-[10px]', isSuperAdmin ? 'text-slate-500' : 'text-neutral-400')}>
+                        Chiqim
+                      </span>
+                      <span className={clsx('font-mono tabular-nums text-xs', isSuperAdmin ? 'text-slate-300' : 'text-neutral-600')}>
+                        {formatUzbekCurrency(chiqim)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className={clsx('block text-[10px]', isSuperAdmin ? 'text-slate-500' : 'text-neutral-400')}>
+                        Kirim
+                      </span>
                       <span
                         className={clsx(
-                          'text-[13px] font-semibold',
+                          'font-mono tabular-nums text-xs font-semibold',
                           isUnpriced
                             ? isSuperAdmin
                               ? 'text-amber-400'
@@ -695,13 +977,14 @@ export default function ServicesCatalogPanel({
                       >
                         {formatUzbekCurrency(kirim)}
                       </span>
-                    </td>
-
-                    {/* Sof Foyda + 40% Manager share */}
-                    <td className="py-3.5 px-4 text-right align-middle whitespace-nowrap">
-                      <div
+                    </div>
+                    <div className="text-right">
+                      <span className={clsx('block text-[10px]', isSuperAdmin ? 'text-slate-500' : 'text-neutral-400')}>
+                        Sof foyda
+                      </span>
+                      <span
                         className={clsx(
-                          'font-mono tabular-nums text-[13px] font-bold',
+                          'font-mono tabular-nums text-xs font-bold',
                           profit > 0
                             ? isSuperAdmin
                               ? 'text-teal-300'
@@ -712,68 +995,71 @@ export default function ServicesCatalogPanel({
                         )}
                       >
                         +{formatUzbekCurrency(profit)}
-                      </div>
-                      {profit > 0 && (
-                        <div
+                      </span>
+                    </div>
+                  </div>
+
+                  {(isSuperAdmin || canManage) && (
+                    <div className="flex items-center justify-end gap-2">
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => onEditService(srv)}
                           className={clsx(
-                            'text-[11px] font-mono tabular-nums mt-0.5',
-                            isSuperAdmin ? 'text-slate-500' : 'text-neutral-400'
+                            'h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer',
+                            isSuperAdmin
+                              ? 'bg-slate-800 hover:bg-slate-700 text-amber-300'
+                              : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-800'
                           )}
                         >
-                          40%: {formatUzbekCurrency(managerShare)}
-                        </div>
+                          <Edit3 size={13} />
+                          <span>Tahrirlash</span>
+                        </button>
                       )}
-                    </td>
-
-                    {/* Actions */}
-                    <td className="py-3.5 pl-3 pr-6 text-right align-middle whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-1">
-                        {isSuperAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => onEditService(srv)}
-                            className={clsx(
-                              'h-9 w-9 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer',
-                              isSuperAdmin
-                                ? 'text-amber-400 hover:bg-amber-500/15 hover:text-amber-300'
-                                : 'text-amber-600 hover:bg-amber-50 hover:text-amber-800'
-                            )}
-                            title="Xizmat tarifini tahrirlash (Faqat Super Admin)"
-                            aria-label={`${srv.name} xizmatini tahrirlash`}
-                          >
-                            <Edit3 size={15} />
-                          </button>
-                        )}
-                        {canManage && (
-                          <button
-                            type="button"
-                            onClick={() => onDeleteService(srv)}
-                            className={clsx(
-                              'h-9 w-9 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer',
-                              isSuperAdmin
-                                ? 'text-rose-400 hover:bg-rose-500/15 hover:text-rose-300'
-                                : 'text-rose-500 hover:bg-rose-50 hover:text-rose-700'
-                            )}
-                            title="Xizmatni o'chirish"
-                            aria-label={`${srv.name} xizmatini o'chirish`}
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        )}
-                        {!canManage && !isSuperAdmin && (
-                          <span className={clsx('text-xs font-mono', isSuperAdmin ? 'text-slate-600' : 'text-neutral-300')}>
-                            —
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteService(srv)}
+                          className={clsx(
+                            'h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer',
+                            isSuperAdmin
+                              ? 'text-rose-400 hover:bg-rose-500/15'
+                              : 'text-rose-500 hover:bg-rose-50'
+                          )}
+                          title="O'chirish"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          })}
         </div>
       )}
-    </div>
+
+      {/* 5. Quiet Footer Bar */}
+      {!isLoading && filteredServices.length > 0 && (
+        <div
+          className={clsx(
+            'px-5 sm:px-6 py-3 border-t flex items-center justify-between text-xs',
+            isSuperAdmin
+              ? 'border-slate-800 bg-[#09101F]/60 text-slate-400'
+              : 'border-neutral-100 bg-neutral-50/50 text-neutral-500'
+          )}
+        >
+          <span>
+            Jami{' '}
+            <strong className={clsx('font-mono tabular-nums', isSuperAdmin ? 'text-slate-200' : 'text-neutral-800')}>
+              {filteredServices.length}
+            </strong>{' '}
+            ta xizmat ko'rsatilmoqda
+          </span>
+          <span className="hidden sm:inline">40% menejer ulushi sof foydadan avtomatik hisoblanadi</span>
+        </div>
+      )}
+    </section>
   )
 }

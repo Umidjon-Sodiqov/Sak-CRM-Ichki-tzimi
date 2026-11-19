@@ -578,7 +578,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Content Area */}
-        <div className="flex-1 space-y-6">
+        <div className="flex-1 min-w-0 space-y-6">
           {/* TAB: GENERAL */}
           {activeTab === 'general' && (
             <div className="card p-6 space-y-6">
