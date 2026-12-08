@@ -24,6 +24,7 @@ import {
   establishBackendSessionFromCredentials,
   establishBackendSessionFromFirebaseToken,
   getApiSessionToken,
+  tryRefreshBackendSession,
 } from '../lib/paymentWorkflow'
 import type { Profile } from '../types'
 import toast from 'react-hot-toast'
@@ -456,6 +457,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 }
               }
             } catch (err) {}
+            if (!getApiSessionToken()) {
+              tryRefreshBackendSession().catch(() => {})
+            }
           }
           checkActiveInCloud()
         }
@@ -487,12 +491,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           localStorage.removeItem('crm_local_profile')
         } else {
           setUser(firebaseUser)
-          if (!getApiSessionToken()) {
-            firebaseUser
-              .getIdToken()
-              .then((t) => establishBackendSessionFromFirebaseToken(t))
-              .catch(() => {})
-          }
+          firebaseUser
+            .getIdToken()
+            .then((t) => establishBackendSessionFromFirebaseToken(t))
+            .catch(() => {})
         }
       } else {
         if (!localStorage.getItem('crm_local_session')) {
@@ -723,7 +725,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         clearWelcomeSessionFlags()
         recordSessionLoginTime()
-        await establishBackendSessionFromCredentials(rawInput || userEmail, cleanPassword)
+        await establishBackendSessionFromCredentials(fp.email || fp.id || rawInput || userEmail, cleanPassword)
         setUser(mockUser)
         setProfile(fp)
         return { error: null }

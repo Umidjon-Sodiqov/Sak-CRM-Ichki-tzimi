@@ -31,8 +31,8 @@ const SESSION_TTL_MS = 15 * 60 * 1000
 const SESSION_SECRET =
   process.env.SESSION_SECRET ||
   crypto
-    .createHmac('sha256', crypto.randomBytes(32))
-    .update(`${firebaseConfig.projectId}:${process.pid}:${Date.now()}`)
+    .createHmac('sha256', 'sak-prime-travel-session-key-v1')
+    .update(`${firebaseConfig.projectId}:${firebaseConfig.apiKey}:${firebaseConfig.appId}`)
     .digest('hex')
 
 interface SessionPayload {
@@ -266,11 +266,14 @@ async function resolveLiveProfileByIdOrEmail(
   return null
 }
 
-function setSessionCookie(res: Response, token: string): void {
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const isHttps =
+    req.secure ||
+    String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https'
   res.cookie(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    sameSite: isHttps ? 'none' : 'lax',
+    secure: isHttps,
     maxAge: SESSION_TTL_MS,
     path: '/',
   })
@@ -489,7 +492,7 @@ async function startServer() {
         iat: now,
         exp: now + SESSION_TTL_MS,
       })
-      setSessionCookie(res, token)
+      setSessionCookie(req, res, token)
       res.json({ ok: true, token, user: liveUser })
     } catch (err) {
       console.error('/api/auth/firebase-session error:', err)
@@ -550,10 +553,10 @@ async function startServer() {
         return
       }
 
-      const blockedMatch = matches.find(
-        (m) => m.is_active === false || m.is_deleted === true || Boolean(m.deleted_at)
+      const activeMatches = matches.filter(
+        (m) => m.is_active !== false && m.is_deleted !== true && !m.deleted_at
       )
-      if (blockedMatch) {
+      if (activeMatches.length === 0) {
         res.status(403).json({
           ok: false,
           error: "Hisobingiz bloklangan yoki tizimdan o'chirilgan.",
@@ -561,7 +564,31 @@ async function startServer() {
         return
       }
 
-      const fp = matches[0]
+      const rolePriority: Record<string, number> = {
+        super_admin: 5,
+        admin: 4,
+        cashier: 3,
+        manager: 2,
+        employee: 1,
+      }
+      const scoreMatch = (m: Record<string, unknown> & { id: string }) => {
+        const mId = String(m.id || '').toLowerCase().trim()
+        const mEmail = String(m.email || '').toLowerCase().trim()
+        const mUsername = String(m.username || '').toLowerCase().trim()
+        let score = 0
+        if (fbAuthUser && (m.id === fbAuthUser.uid || mEmail === fbAuthUser.email.toLowerCase())) {
+          score += 1000
+        }
+        if (mEmail && mEmail === cleanInput) score += 500
+        if (mId && mId === cleanInput) score += 400
+        if (mUsername && mUsername === cleanInput) score += 300
+        if (fbAuthUser || verifyStaffPassword(m, cleanPassword, cloudReg, cleanInput)) score += 200
+        score += rolePriority[String(m.role || 'manager')] || 0
+        return score
+      }
+      activeMatches.sort((a, b) => scoreMatch(b) - scoreMatch(a))
+
+      const fp = activeMatches[0]
       const deepBan = await isUserBannedOrDeleted({
         id: fp.id,
         email: fp.email as string,
@@ -592,7 +619,7 @@ async function startServer() {
         iat: now,
         exp: now + SESSION_TTL_MS,
       })
-      setSessionCookie(res, token)
+      setSessionCookie(req, res, token)
       res.json({ ok: true, token, user: verifiedUser })
     } catch (err) {
       console.error('/api/auth/login error:', err)
@@ -603,6 +630,19 @@ async function startServer() {
   app.post('/api/auth/logout', (_req, res) => {
     res.clearCookie(SESSION_COOKIE_NAME, { path: '/' })
     res.json({ ok: true })
+  })
+
+  app.post('/api/auth/refresh', requireSession, (req: AuthedRequest, res: Response) => {
+    const user = req.verifiedUser!
+    const now = Date.now()
+    const token = signSessionToken({
+      uid: user.id,
+      email: user.email,
+      iat: now,
+      exp: now + SESSION_TTL_MS,
+    })
+    setSessionCookie(req, res, token)
+    res.json({ ok: true, token, user })
   })
 
   app.get('/api/auth/me', requireSession, (req: AuthedRequest, res: Response) => {
@@ -932,6 +972,19 @@ async function startServer() {
   app.post('/api/payments/confirm', requireSession, requireSuperAdmin, handleConfirmPayment)
   app.post('/api/applications/:id/confirm-payment', requireSession, requireSuperAdmin, handleConfirmPayment)
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ ok: false, code: 'API_NOT_FOUND', error: 'API route topilmadi.' })
+  })
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api')) {
+      console.error('Unhandled API error:', err)
+      res.status(500).json({ ok: false, error: "Serverda kutilmagan xatolik yuz berdi." })
+      return
+    }
+    next(err)
+  })
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite')
     const vite = await createViteServer({
@@ -942,7 +995,7 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist')
     app.use(express.static(distDir))
-    app.get('*', (_req, res) => {
+    app.use((_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'))
     })
   }
