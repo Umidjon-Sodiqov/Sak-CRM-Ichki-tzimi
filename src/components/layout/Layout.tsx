@@ -7,16 +7,13 @@ import TopPushNotificationBanner from '../notifications/TopNotificationBanner'
 import NewEmployeeWelcome from '../notifications/NewEmployeeWelcome'
 import { useRealtimeNotifications } from '../../hooks/useRealtimeNotifications'
 import { useRealtimeSync } from '../../hooks/useRealtimeSync'
-import { useAuth } from '../../contexts/AuthContext'
-import { isSuperAdminUser } from '../../lib/authAccessControl'
+import { useWorkspaceTheme } from '../../hooks/useWorkspaceTheme'
 import clsx from 'clsx'
 
 export default function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
-  const { profile, user } = useAuth()
-
-  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const { isDark } = useWorkspaceTheme()
 
   // Real-time notification and data sync hooks
   useRealtimeNotifications()
@@ -36,34 +33,29 @@ export default function Layout() {
     <div
       className={clsx(
         'flex h-screen overflow-hidden transition-colors duration-200',
-        isSuperAdmin
-          ? 'theme-superadmin bg-[#070B14] text-slate-100 selection:bg-indigo-500 selection:text-white'
-          : 'bg-neutral-50 text-neutral-900'
+        isDark
+          ? 'theme-superadmin dark bg-[#070B14] text-slate-100 selection:bg-[#635BFF] selection:text-white'
+          : 'bg-[#F4F6FC] text-[#151A35] selection:bg-[#635BFF]/15 selection:text-[#151A35]'
       )}
     >
       {/* Mobile overlay */}
       {mobileSidebarOpen && (
         <div
-          className="fixed inset-0 bg-black/60 z-30 lg:hidden backdrop-blur-xs"
+          className="fixed inset-0 bg-[#10152D]/60 z-30 lg:hidden backdrop-blur-[2px]"
           onClick={() => setMobileSidebarOpen(false)}
         />
       )}
 
-      {/* Sidebar */}
+      {/* Fixed Dark Navy Sidebar */}
       <Sidebar
         open={sidebarOpen}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
+        onToggleCollapse={() => setSidebarOpen((o) => !o)}
       />
 
-      {/* Main content */}
+      {/* Main workspace */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
-        {isSuperAdmin && (
-          <>
-            <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(99,102,241,0.12),rgba(0,0,0,0))] z-0" />
-            <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_60%_40%_at_100%_0%,rgba(14,165,233,0.06),rgba(0,0,0,0))] z-0" />
-          </>
-        )}
         <TopPushNotificationBanner />
         <Topbar
           onMenuClick={() => {
@@ -73,7 +65,7 @@ export default function Layout() {
         />
         <StorageWarning />
         <main className="flex-1 overflow-y-auto relative z-10">
-          <div className="max-w-[1600px] mx-auto p-6">
+          <div className="max-w-[1640px] mx-auto px-4 sm:px-5 lg:px-6 py-5">
             <Outlet />
           </div>
         </main>

@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Save, Globe, Bell, Building2, Shield, Loader2, RefreshCw,
-  Eye, EyeOff, UserCog, Plus, Trash2, Edit3, Key, Copy, Check,
-  Sparkles, DollarSign, Briefcase, Volume2, Mail, MapPin, Phone,
-  Ban, UserCheck, CheckCircle2, Play, Music, VolumeX, AlertTriangle, Database,
-  Plane, Smartphone, Radio, Lock, Zap, Activity, Cpu, HardDrive, ShieldCheck
+  Eye, EyeOff, UserCog, Plus, Trash2, Edit3, Key, Copy,
+  Sparkles, Briefcase, Volume2,
+  Ban, UserCheck, CheckCircle2, Play, Music,
+  Lock, Zap, Activity, Cpu, HardDrive, ShieldCheck
 } from 'lucide-react'
-import { collection, doc, getDocs, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore'
+import { collection, doc, getDocs, setDoc } from 'firebase/firestore'
 import { updatePassword } from 'firebase/auth'
 import { db, auth } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
@@ -45,28 +45,13 @@ const tabs: Array<{ id: Tab; label: string; icon: React.ElementType }> = [
 
 export default function SettingsPage() {
   const { t, language, setLanguage } = useI18n()
-  const { profile, refreshProfile, user } = useAuth()
-  const { company, updateCompany, loading: companyLoading } = useCompany()
+  const { profile, user } = useAuth()
+  const { company, updateCompany } = useCompany()
   const { report, isCleaning, setMode, cleanAndOptimize } = useSmartOptimizer()
   const qc = useQueryClient()
   const [activeTab, setActiveTab] = useState<Tab>('general')
   const [selectedManagerId, setSelectedManagerId] = useState<string | null>(null)
   const { data: allClients = [] } = useClients({ status: 'all' })
-
-  // User preferences
-  const { data: prefs, refetch: refetchPrefs } = useQuery({
-    queryKey: ['user-prefs', profile?.id],
-    queryFn: async () => {
-      if (!profile?.id) return null
-      try {
-        const d = await getDoc(doc(db, 'user_preferences', profile.id))
-        return d.exists() ? d.data() : null
-      } catch (e) {
-        return null
-      }
-    },
-    enabled: !!profile?.id,
-  })
 
   // Staff members
   const { data: staffList, refetch: refetchStaff } = useQuery({

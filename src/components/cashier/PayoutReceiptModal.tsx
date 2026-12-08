@@ -1,5 +1,5 @@
-import React, { useRef } from 'react'
-import { Printer, X, Download, User, CheckCircle2 } from 'lucide-react'
+import { useRef } from 'react'
+import { Printer } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { formatUzbekCurrency } from '../../lib/services'
 import type { ManagerPayout } from '../../types'

@@ -7,9 +7,9 @@ import {
   updateDoc,
   query,
   where,
-  orderBy,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
+import { toSafeTimeMs, safeFormatDate } from '../lib/dateUtils'
 import type { Payment, RevenueStats } from '../types'
 import {
   startOfDay,
@@ -40,7 +40,7 @@ export function usePayments(clientId?: string) {
         } as Payment))
 
         list = list.filter((p) => !p.deleted_at)
-        list.sort((a, b) => new Date(b.payment_date || b.created_at || 0).getTime() - new Date(a.payment_date || a.created_at || 0).getTime())
+        list.sort((a, b) => toSafeTimeMs(b.payment_date || b.created_at) - toSafeTimeMs(a.payment_date || a.created_at))
 
         localStorage.setItem('crm_local_payments', JSON.stringify(list))
         return list
@@ -54,8 +54,9 @@ export function usePayments(clientId?: string) {
         return list as Payment[]
       }
     },
-    staleTime: 30_000,
-    refetchInterval: 30_000,
+    staleTime: 45_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
   })
 }
@@ -179,7 +180,10 @@ export function useRevenueStats() {
         monthly_count: monthly.length,
       }
     },
-    refetchInterval: 10000,
+    staleTime: 45_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -206,21 +210,22 @@ export function useRevenueChart() {
         .filter((p) => !p.deleted_at && p.payment_status === 'paid')
         .forEach((row) => {
           const dateStr = row.payment_date || row.created_at
-          if (dateStr) {
-            const key = format(new Date(dateStr), 'yyyy-MM-dd')
-            if (key in byDay) {
-              byDay[key] = (byDay[key] ?? 0) + (Number(row.amount) || 0)
-            }
+          const key = safeFormatDate(dateStr, 'yyyy-MM-dd', '')
+          if (key && key in byDay) {
+            byDay[key] = (byDay[key] ?? 0) + (Number(row.amount) || 0)
           }
         })
 
       return Object.entries(byDay).map(([date, amount]) => ({
         date,
-        label: format(new Date(date), 'dd/MM'),
+        label: safeFormatDate(date, 'dd/MM', date),
         amount,
       }))
     },
-    refetchInterval: 10000,
+    staleTime: 45_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -241,8 +246,8 @@ export function useMonthlyRevenue() {
         .filter((p) => !p.deleted_at && p.payment_status === 'paid')
         .forEach((row) => {
           const dateStr = row.payment_date || row.created_at
-          if (dateStr) {
-            const key = format(new Date(dateStr), 'yyyy-MM')
+          const key = safeFormatDate(dateStr, 'yyyy-MM', '')
+          if (key) {
             if (!byMonth[key]) byMonth[key] = { amount: 0, count: 0 }
             byMonth[key].amount += Number(row.amount) || 0
             byMonth[key].count += 1
@@ -253,11 +258,13 @@ export function useMonthlyRevenue() {
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([month, stats]) => ({
           month,
-          label: format(new Date(month + '-01'), 'MMM yyyy'),
+          label: safeFormatDate(month + '-01', 'MMM yyyy', month),
           amount: stats.amount,
           count: stats.count,
         }))
     },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -325,9 +332,12 @@ export function useRecentPayments(limitCount = 10) {
 
       return payments
         .filter((p) => !p.deleted_at && p.payment_status === 'paid')
-        .sort((a, b) => new Date(b.payment_date || b.created_at || 0).getTime() - new Date(a.payment_date || a.created_at || 0).getTime())
+        .sort((a, b) => toSafeTimeMs(b.payment_date || b.created_at) - toSafeTimeMs(a.payment_date || a.created_at))
         .slice(0, limitCount)
     },
-    refetchInterval: 10000,
+    staleTime: 45_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
   })
 }

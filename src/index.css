@@ -35,19 +35,6 @@
 }
 
 @layer components {
-  .sidebar-link {
-    @apply flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer select-none;
-  }
-  .sidebar-link:hover {
-    @apply bg-primary-50 text-primary-700;
-  }
-  .sidebar-link.active {
-    @apply bg-primary-600 text-white shadow-sm;
-  }
-  .sidebar-link.active:hover {
-    @apply bg-primary-700;
-  }
-
   .card {
     @apply bg-white rounded-xl border border-neutral-200 shadow-card;
   }
@@ -141,8 +128,7 @@
   }
 
   .theme-superadmin .divide-neutral-50 > :not([hidden]) ~ :not([hidden]),
-  .theme-superadmin .divide-neutral-100 > :not([hidden]) ~ :not([hidden]),
-  .theme-superadmin .divide-neutral-200 > :not([hidden]) ~ :not([hidden]) {
+  .theme-superadmin .divide-neutral-100 > :not([hidden]) ~ :not([hidden]) {
     border-color: #1E293B !important;
   }
 
@@ -243,6 +229,22 @@
     box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7) !important;
   }
 
+  /* Keep Financial Accounting Modal on crisp light workspace even when dark mode is enabled */
+  .theme-superadmin .accounting-modal-root .bg-white {
+    background-color: #ffffff !important;
+    color: #151a35;
+  }
+  .theme-superadmin .accounting-modal-root select,
+  .theme-superadmin .accounting-modal-root input {
+    background-color: #ffffff !important;
+    border-color: #e7eaf3 !important;
+    color: #151a35 !important;
+  }
+  .theme-superadmin .accounting-modal-root select option {
+    background-color: #ffffff;
+    color: #151a35;
+  }
+
   /* Custom dark scrollbar for superadmin */
   .theme-superadmin ::-webkit-scrollbar-track {
     background: #070B14;
@@ -261,8 +263,12 @@
     text-wrap: balance;
   }
 
-  .transition-sidebar {
-    transition: width 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 
   .font-display {
@@ -303,9 +309,78 @@
     animation: welcomeLineIn 550ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
+  @keyframes drawerSlideIn {
+    0% {
+      opacity: 0;
+      transform: translateX(28px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  .animate-drawer-in {
+    animation: drawerSlideIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  @keyframes modalStageIn {
+    0% {
+      opacity: 0;
+      transform: translateY(10px) scale(0.98);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .animate-modal-in {
+    animation: modalStageIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  @keyframes checkPopIn {
+    0% {
+      opacity: 0;
+      transform: scale(0.45) rotate(-12deg);
+    }
+    70% {
+      opacity: 1;
+      transform: scale(1.12) rotate(0deg);
+    }
+    100% {
+      opacity: 1;
+      transform: scale(1) rotate(0deg);
+    }
+  }
+
+  .animate-check-pop {
+    animation: checkPopIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes stageGreenGlow {
+    0% {
+      box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
+    }
+    60% {
+      box-shadow: 0 0 18px 4px rgba(16, 185, 129, 0.35);
+    }
+    100% {
+      box-shadow: 0 0 12px 1px rgba(16, 185, 129, 0.25);
+    }
+  }
+
+  .animate-stage-glow {
+    animation: stageGreenGlow 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .animate-welcome-stage,
-    .animate-welcome-line {
+    .animate-welcome-line,
+    .animate-drawer-in,
+    .animate-modal-in,
+    .animate-check-pop,
+    .animate-stage-glow {
       animation: none !important;
       opacity: 1 !important;
       transform: none !important;
@@ -341,8 +416,25 @@
   }
 
   #printable-receipt,
-  #printable-receipt * {
+  #printable-receipt *,
+  #printable-accounting,
+  #printable-accounting * {
     visibility: visible !important;
+  }
+
+  #printable-accounting {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    z-index: 99998 !important;
   }
 
   #printable-receipt {

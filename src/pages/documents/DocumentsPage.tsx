@@ -25,7 +25,7 @@ import { db } from "../../lib/firebase";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
 import Modal from "../../components/ui/Modal";
 import { TableSkeleton } from "../../components/ui/Skeleton";
-import { EmptyState, ErrorState } from "../../components/ui/States";
+import { EmptyState } from "../../components/ui/States";
 import { useAuth } from "../../contexts/AuthContext";
 import { useI18n } from "../../i18n";
 import { buildStoragePath, downloadStoredFile, openStoredFile } from "../../lib/storage";
@@ -89,7 +89,6 @@ export default function DocumentsPage() {
         data: documents,
         isLoading,
         error,
-        refetch,
     } = useQuery({
         queryKey: ["documents", search],
         queryFn: async () => {

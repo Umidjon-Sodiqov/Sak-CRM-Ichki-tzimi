@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react'
-import { collection, doc, getDoc, getDocs, updateDoc, query, where } from 'firebase/firestore'
+import { collection, getDocs } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 
 interface ClientUser {
@@ -53,7 +53,7 @@ export function ClientAuthProvider({ children }: { children: React.ReactNode }) 
     setLoading(false)
   }, [])
 
-  const login = async (identifier: string, password: string) => {
+  const login = async (identifier: string, _password: string) => {
     try {
       // Find client in Firestore or local
       let foundClient: any = null
@@ -112,7 +112,7 @@ export function ClientAuthProvider({ children }: { children: React.ReactNode }) 
     setClientUser(null)
   }, [])
 
-  const changePassword = async (newPassword: string): Promise<{ error: string | null }> => {
+  const changePassword = async (_newPassword: string): Promise<{ error: string | null }> => {
     if (!clientUser) {
       return { error: 'Sessiya topilmadi' }
     }

@@ -14,11 +14,36 @@ export function buildStoragePath(prefix: string, file: File) {
   return `${prefix}/${getStorageCategory(file)}/${Date.now()}_${sanitizeFileName(file.name)}`
 }
 
-export async function getFileAccessUrl(bucket: StorageBucket, storagePath: string | null, fallbackUrl?: string | null) {
-  if (storagePath?.startsWith('http') || storagePath?.startsWith('data:') || storagePath?.startsWith('blob:')) {
-    return storagePath
+const SAFE_DATA_MIME_PREFIXES = [
+  'data:image/png;',
+  'data:image/jpeg;',
+  'data:image/jpg;',
+  'data:image/webp;',
+  'data:image/gif;',
+  'data:application/pdf;',
+]
+
+export function isSafeFileUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false
+  const trimmed = rawUrl.trim()
+  const lower = trimmed.toLowerCase()
+  if (lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('blob:')) {
+    return true
   }
-  return fallbackUrl || storagePath || ''
+  if (lower.startsWith('data:')) {
+    return SAFE_DATA_MIME_PREFIXES.some((prefix) => lower.startsWith(prefix))
+  }
+  return false
+}
+
+export async function getFileAccessUrl(_bucket: StorageBucket, storagePath: string | null, fallbackUrl?: string | null) {
+  if (isSafeFileUrl(storagePath)) {
+    return storagePath!.trim()
+  }
+  if (isSafeFileUrl(fallbackUrl)) {
+    return fallbackUrl!.trim()
+  }
+  return ''
 }
 
 export async function openStoredFile(bucket: StorageBucket, storagePath: string | null, fallbackUrl?: string | null) {
@@ -32,7 +57,7 @@ export async function downloadStoredFile(bucket: StorageBucket, storagePath: str
 
   const a = document.createElement('a')
   a.href = url
-  a.download = fileName
+  a.download = sanitizeFileName(fileName || 'document')
   a.target = '_blank'
   a.rel = 'noopener noreferrer'
   a.click()

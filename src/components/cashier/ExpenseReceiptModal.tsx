@@ -1,5 +1,5 @@
-import React, { useRef } from 'react'
-import { Printer, X, Download, Building, CheckCircle2 } from 'lucide-react'
+import { useRef } from 'react'
+import { Printer } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { formatUzbekCurrency } from '../../lib/services'
 import { getCategoryInfo } from '../../hooks/useExpenses'

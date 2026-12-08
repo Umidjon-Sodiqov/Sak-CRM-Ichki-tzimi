@@ -1,12 +1,17 @@
-import { useState, useMemo } from 'react'
-import { Menu, Search, Bell, Globe, LogOut, User, ChevronDown, Sparkles, DollarSign, Crown, ShieldCheck, Zap } from 'lucide-react'
+import { useState, useMemo, useRef, useEffect } from 'react'
+import {
+  Menu, PanelLeft, Search, Bell, Globe, LogOut, User, ChevronDown,
+  Sparkles, Zap, Sun, Moon, ArrowRight
+} from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import { useI18n } from '../../i18n'
 import { useUnreadCount } from '../../hooks/useNotifications'
 import { useClients } from '../../hooks/useClients'
+import { useProfiles } from '../../hooks/useProfiles'
 import { computeManagerCommissions } from '../../lib/commission'
 import { formatUzbekCurrency } from '../../lib/services'
 import { isSuperAdminUser } from '../../lib/authAccessControl'
+import { useWorkspaceTheme } from '../../hooks/useWorkspaceTheme'
 import ManagerProfileModal from '../modals/ManagerProfileModal'
 import SmartOptimizerModal from '../modals/SmartOptimizerModal'
 import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
@@ -22,11 +27,17 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
   const { t, language, setLanguage } = useI18n()
   const { data: unreadCount } = useUnreadCount()
   const { data: rawClients = [] } = useClients({ status: 'all' })
+  const { data: profiles = [] } = useProfiles()
   const { report } = useSmartOptimizer()
+  const { isDark, toggleTheme } = useWorkspaceTheme()
   const navigate = useNavigate()
+
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [smartOptimizerOpen, setSmartOptimizerOpen] = useState(false)
+  const [globalQuery, setGlobalQuery] = useState('')
+  const [searchFocused, setSearchFocused] = useState(false)
+  const searchBoxRef = useRef<HTMLDivElement>(null)
 
   const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
 
@@ -35,160 +46,298 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
   }, [userId, profile?.full_name, rawClients])
 
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const canViewManagers = isSuperAdmin || profile?.role !== 'cashier'
 
   const roleLabels: Record<string, string> = {
     super_admin: t('role_super_admin'),
     admin: t('role_admin'),
     manager: t('role_manager'),
+    cashier: 'Kassir',
     employee: t('role_employee'),
   }
+
+  // Live global search across managers and clients
+  const searchResults = useMemo(() => {
+    const q = globalQuery.trim().toLowerCase()
+    if (!q) return { managers: [], clients: [] }
+
+    const matchedManagers = canViewManagers
+      ? profiles
+          .filter(
+            (p) =>
+              p.full_name?.toLowerCase().includes(q) ||
+              p.phone?.toLowerCase().includes(q) ||
+              p.email?.toLowerCase().includes(q)
+          )
+          .slice(0, 4)
+      : []
+
+    const matchedClients = rawClients
+      .filter(
+        (c) =>
+          `${c.first_name || ''} ${c.last_name || ''}`.toLowerCase().includes(q) ||
+          c.phone?.toLowerCase().includes(q) ||
+          c.service_type?.toLowerCase().includes(q)
+      )
+      .slice(0, 4)
+
+    return { managers: matchedManagers, clients: matchedClients }
+  }, [globalQuery, profiles, rawClients, canViewManagers])
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSearchFocused(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [])
+
+  const hasResults = searchResults.managers.length > 0 || searchResults.clients.length > 0
 
   return (
     <>
       <header
         className={clsx(
-          'h-14 flex items-center px-4 gap-3 flex-shrink-0 z-20 transition-colors',
-          isSuperAdmin
-            ? 'bg-[#0A1021] border-b border-slate-800/90 text-slate-100 shadow-md'
-            : 'bg-white border-b border-neutral-200 text-neutral-900'
+          'h-16 flex items-center px-4 sm:px-6 gap-3 flex-shrink-0 z-20 transition-colors border-b',
+          isDark
+            ? 'bg-[#0B1120] border-slate-800 text-slate-100'
+            : 'bg-white border-[#E7EAF3] text-[#151A35]'
         )}
       >
+        {/* Sidebar toggle */}
         <button
+          type="button"
           onClick={onMenuClick}
           className={clsx(
-            'p-2 rounded-lg transition-colors',
-            isSuperAdmin ? 'text-slate-300 hover:bg-slate-800' : 'text-neutral-500 hover:bg-neutral-100'
+            'p-2 rounded-xl border transition-colors shrink-0',
+            isDark
+              ? 'border-slate-800 text-slate-300 hover:bg-slate-800'
+              : 'border-[#E7EAF3] text-[#78819B] hover:bg-[#F4F6FC] hover:text-[#151A35]'
           )}
+          aria-label="Yon panelni yig'ish yoki ochish"
+          title="Yon panelni yig'ish / ochish"
         >
-          <Menu size={20} />
+          <Menu size={18} className="lg:hidden" />
+          <PanelLeft size={17} className="hidden lg:block" />
         </button>
 
-        <div className="flex-1 max-w-md">
+        {/* Global Search Input */}
+        <div className="flex-1 max-w-md relative" ref={searchBoxRef}>
           <div className="relative">
             <Search
               size={16}
-              className={clsx('absolute left-3 top-1/2 -translate-y-1/2', isSuperAdmin ? 'text-slate-400' : 'text-neutral-400')}
+              className={clsx(
+                'absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none',
+                isDark ? 'text-slate-400' : 'text-[#78819B]'
+              )}
             />
             <input
               type="text"
-              placeholder={t('search') + '...'}
+              value={globalQuery}
+              onFocus={() => setSearchFocused(true)}
+              onChange={(e) => setGlobalQuery(e.target.value)}
+              placeholder="Menejer, mijoz yoki telefon bo'yicha qidirish..."
               className={clsx(
-                'w-full pl-9 pr-4 py-1.5 text-sm rounded-lg transition-all',
-                isSuperAdmin
-                  ? 'bg-slate-900/90 border border-slate-700/80 text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500'
-                  : 'bg-neutral-100 border-transparent text-neutral-900 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:bg-white'
+                'w-full pl-10 pr-4 py-2 text-sm rounded-xl border transition-all',
+                isDark
+                  ? 'bg-slate-900/90 border-slate-700/80 text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#635BFF]/40 focus:border-[#635BFF]'
+                  : 'bg-[#F4F6FC] border-[#E7EAF3] text-[#151A35] placeholder-[#78819B] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#635BFF]/20 focus:border-[#635BFF]'
               )}
             />
           </div>
+
+          {searchFocused && globalQuery.trim().length > 0 && (
+            <div
+              className={clsx(
+                'absolute left-0 right-0 top-full mt-2 rounded-2xl border shadow-xl z-50 overflow-hidden',
+                isDark ? 'bg-[#0D1527] border-slate-800' : 'bg-white border-[#E7EAF3]'
+              )}
+            >
+              {!hasResults ? (
+                <div className="p-4 text-center text-xs text-[#78819B]">
+                  Hech qanday mos natija topilmadi
+                </div>
+              ) : (
+                <div className="divide-y divide-[#E7EAF3] dark:divide-slate-800 max-h-80 overflow-y-auto">
+                  {searchResults.managers.length > 0 && (
+                    <div className="p-2">
+                      <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#78819B]">
+                        Menejerlar
+                      </p>
+                      {searchResults.managers.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setSearchFocused(false)
+                            setGlobalQuery('')
+                            navigate(`/managers?manager=${encodeURIComponent(m.id)}`)
+                          }}
+                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-[#F4F6FC] dark:hover:bg-slate-800/70 text-left transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#151A35] dark:text-white truncate">{m.full_name}</p>
+                            <p className="text-[11px] text-[#78819B] truncate">{m.phone || m.email || m.role}</p>
+                          </div>
+                          <ArrowRight size={14} className="text-[#635BFF] shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {searchResults.clients.length > 0 && (
+                    <div className="p-2">
+                      <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#78819B]">
+                        Mijozlar & Arizalar
+                      </p>
+                      {searchResults.clients.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setSearchFocused(false)
+                            setGlobalQuery('')
+                            navigate(`/clients/${c.id}`)
+                          }}
+                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-[#F4F6FC] dark:hover:bg-slate-800/70 text-left transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#151A35] dark:text-white truncate">
+                              {c.first_name} {c.last_name}
+                            </p>
+                            <p className="text-[11px] text-[#78819B] truncate">
+                              {c.service_type || 'Xizmat'} {c.phone ? `• ${c.phone}` : ''}
+                            </p>
+                          </div>
+                          <ArrowRight size={14} className="text-[#635BFF] shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="ml-auto flex items-center gap-2">
-          {/* Smart System Performance & Stability Indicator */}
+        {/* Right Controls */}
+        <div className="ml-auto flex items-center gap-2 sm:gap-2.5">
+          {/* System Stability Indicator */}
           <button
+            type="button"
             onClick={() => setSmartOptimizerOpen(true)}
             className={clsx(
-              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-2xs border shrink-0',
-              isSuperAdmin
-                ? 'bg-slate-900/90 text-cyan-300 border-cyan-500/40 hover:border-cyan-400 hover:bg-slate-800'
-                : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+              'hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all shrink-0',
+              isDark
+                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100/70'
             )}
-            title="Aqlli Tizim Boshqaruvi & Barqarorlik Markazi (Qotishni oldini olish)"
+            title="Tizim barqarorligi va tezlik ko'rsatkichi"
           >
-            <Zap size={13} className="text-amber-400 fill-amber-400 animate-pulse" />
-            <span className="font-black">{report.score}%</span>
-            <span className="hidden xl:inline font-medium text-[11px] opacity-85">Barqaror</span>
+            <Zap size={13} className="text-[#10B981] fill-[#10B981]" />
+            <span className="font-bold tabular-nums">{report.score}%</span>
+            <span className="hidden xl:inline text-[11px] opacity-85">Barqaror</span>
           </button>
 
-          {/* Quick 40% Commission Badge Pill */}
+          {/* Today's Commission Indicator */}
           <button
+            type="button"
             onClick={() => setProfileModalOpen(true)}
             className={clsx(
-              'hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow-2xs border',
-              isSuperAdmin
-                ? 'bg-slate-900/90 text-emerald-300 border-emerald-500/40 hover:border-emerald-400 hover:bg-slate-800'
-                : 'bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-100 text-emerald-900 border-emerald-300 hover:from-emerald-100 hover:to-teal-200'
+              'hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all shrink-0',
+              isDark
+                ? 'bg-[#635BFF]/15 text-indigo-200 border-[#635BFF]/40 hover:bg-[#635BFF]/25'
+                : 'bg-[#F5F4FF] text-[#4C45D6] border-[#635BFF]/20 hover:border-[#635BFF]/40'
             )}
-            title="Mening 40% ulushim: Bugungi va jami hisoblar"
+            title="Bugungi 40% ulush hisobi"
           >
-            <Sparkles size={14} className="text-emerald-500 animate-spin" style={{ animationDuration: '8s' }} />
+            <Sparkles size={13} className="text-[#635BFF]" />
             <span>
               Bugungi ulush:{' '}
-              <strong className={isSuperAdmin ? 'text-emerald-400' : 'text-emerald-800'}>
+              <strong className="font-bold tabular-nums text-[#635BFF] dark:text-indigo-300">
                 +{formatUzbekCurrency(myStats.todayCommission)}
               </strong>
             </span>
           </button>
 
-          {/* Language toggle */}
+          {/* Dark/Light Mode Switch */}
           <button
+            type="button"
+            onClick={toggleTheme}
+            className={clsx(
+              'p-2 rounded-xl border transition-colors',
+              isDark
+                ? 'border-slate-800 text-amber-300 hover:bg-slate-800'
+                : 'border-[#E7EAF3] text-[#78819B] hover:bg-[#F4F6FC] hover:text-[#151A35]'
+            )}
+            title={isDark ? "Yorug' rejimga o'tish" : "Tungi rejimga o'tish"}
+            aria-label={isDark ? "Yorug' rejim" : 'Tungi rejim'}
+          >
+            {isDark ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+
+          {/* Language Selector */}
+          <button
+            type="button"
             onClick={() => setLanguage(language === 'uz' ? 'ru' : 'uz')}
             className={clsx(
-              'flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors border',
-              isSuperAdmin
-                ? 'text-slate-300 hover:bg-slate-800 hover:text-white border-slate-800/90'
-                : 'text-neutral-600 hover:bg-neutral-100 border-transparent'
+              'flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-xl border transition-colors',
+              isDark
+                ? 'border-slate-800 text-slate-300 hover:bg-slate-800'
+                : 'border-[#E7EAF3] text-[#151A35] hover:bg-[#F4F6FC]'
             )}
+            title="Tilni almashtirish"
           >
-            <Globe size={15} />
-            <span className="uppercase font-semibold">{language}</span>
+            <Globe size={14} className="text-[#78819B]" />
+            <span className="uppercase">{language}</span>
           </button>
 
           {/* Notifications */}
           <button
+            type="button"
             onClick={() => navigate('/notifications')}
             className={clsx(
-              'relative p-2 rounded-lg transition-colors border',
-              isSuperAdmin
-                ? 'text-slate-300 hover:bg-slate-800 hover:text-white border-slate-800/90'
-                : 'text-neutral-500 hover:bg-neutral-100 border-transparent'
+              'relative p-2 rounded-xl border transition-colors',
+              isDark
+                ? 'border-slate-800 text-slate-300 hover:bg-slate-800'
+                : 'border-[#E7EAF3] text-[#78819B] hover:bg-[#F4F6FC] hover:text-[#151A35]'
             )}
+            aria-label="Bildirishnomalar"
           >
-            <Bell size={20} />
+            <Bell size={18} />
             {unreadCount && unreadCount > 0 ? (
-              <span className="absolute top-1 right-1 min-w-[16px] h-4 bg-danger-500 text-white text-[10px] rounded-full flex items-center justify-center px-0.5">
+              <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] bg-[#F43F5E] text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1 tabular-nums ring-2 ring-white dark:ring-[#0B1120]">
                 {unreadCount > 99 ? '99+' : unreadCount}
               </span>
             ) : null}
           </button>
 
-          {/* User menu */}
+          {/* User Avatar & Dropdown */}
           <div className="relative">
             <button
+              type="button"
               onClick={() => setUserMenuOpen((o) => !o)}
               className={clsx(
-                'flex items-center gap-2 px-3 py-1.5 rounded-lg transition-colors',
-                isSuperAdmin ? 'hover:bg-slate-800 text-slate-200' : 'hover:bg-neutral-100 text-neutral-800'
+                'flex items-center gap-2.5 pl-1.5 pr-2.5 py-1 rounded-xl border transition-colors',
+                isDark
+                  ? 'border-slate-800 hover:bg-slate-800 text-slate-200'
+                  : 'border-[#E7EAF3] hover:bg-[#F4F6FC] text-[#151A35]'
               )}
             >
-              <div
-                className={clsx(
-                  'w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-semibold flex-shrink-0 shadow-xs',
-                  isSuperAdmin
-                    ? 'bg-gradient-to-tr from-amber-500 via-indigo-600 to-blue-600 ring-2 ring-amber-400/40'
-                    : 'bg-primary-600'
-                )}
-              >
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-[#635BFF] to-[#8B5CF6] flex items-center justify-center text-white text-xs font-bold shrink-0 shadow-xs">
                 {profile?.full_name?.charAt(0)?.toUpperCase() || 'U'}
               </div>
               <div className="hidden sm:block text-left min-w-0">
-                <p
-                  className={clsx(
-                    'text-xs font-semibold truncate max-w-[120px]',
-                    isSuperAdmin ? 'text-white' : 'text-neutral-800'
-                  )}
-                >
+                <p className="text-xs font-semibold truncate max-w-[120px] leading-tight">
                   {profile?.full_name}
                 </p>
-                <p
-                  className={clsx(
-                    'text-[10px] truncate',
-                    isSuperAdmin ? 'text-amber-400 font-bold' : 'text-neutral-400'
-                  )}
-                >
+                <p className="text-[10.5px] text-[#78819B] truncate leading-tight">
                   {isSuperAdmin ? 'Super Admin' : roleLabels[profile?.role || 'employee']}
                 </p>
               </div>
-              <ChevronDown size={14} className={isSuperAdmin ? 'text-slate-400 hidden sm:block' : 'text-neutral-400 hidden sm:block'} />
+              <ChevronDown size={14} className="text-[#78819B] hidden sm:block" />
             </button>
 
             {userMenuOpen && (
@@ -196,84 +345,58 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
                 <div className="fixed inset-0 z-40" onClick={() => setUserMenuOpen(false)} />
                 <div
                   className={clsx(
-                    'absolute right-0 top-full mt-1 w-56 rounded-xl border py-1 z-50 shadow-2xl transition-all',
-                    isSuperAdmin
-                      ? 'bg-[#0B1324] border-slate-800 text-slate-100'
-                      : 'bg-white border-neutral-200 text-neutral-900 shadow-modal'
+                    'absolute right-0 top-full mt-2 w-60 rounded-2xl border py-1.5 z-50 shadow-xl',
+                    isDark
+                      ? 'bg-[#0D1527] border-slate-800 text-slate-100'
+                      : 'bg-white border-[#E7EAF3] text-[#151A35]'
                   )}
                 >
-                  <div
-                    className={clsx(
-                      'px-4 py-2 border-b',
-                      isSuperAdmin ? 'border-slate-800 bg-slate-900/60' : 'border-neutral-100'
-                    )}
-                  >
-                    <p className={clsx('text-xs font-bold truncate', isSuperAdmin ? 'text-white' : 'text-neutral-900')}>
-                      {profile?.full_name}
-                    </p>
-                    <p className={clsx('text-[11px] font-semibold mt-0.5', isSuperAdmin ? 'text-emerald-400' : 'text-emerald-600')}>
+                  <div className="px-4 py-2.5 border-b border-[#E7EAF3] dark:border-slate-800">
+                    <p className="text-xs font-bold truncate">{profile?.full_name}</p>
+                    <p className="text-[11px] font-semibold text-[#10B981] mt-0.5 tabular-nums">
                       Ulush (40%): {formatUzbekCurrency(myStats.totalCommission)}
                     </p>
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => {
                       setProfileModalOpen(true)
                       setUserMenuOpen(false)
                     }}
-                    className={clsx(
-                      'w-full flex items-center gap-2.5 px-4 py-2.5 text-sm transition-colors text-left font-medium',
-                      isSuperAdmin
-                        ? 'text-slate-200 hover:bg-slate-800/80 hover:text-white'
-                        : 'text-neutral-700 hover:bg-neutral-50'
-                    )}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-medium text-left hover:bg-[#F4F6FC] dark:hover:bg-slate-800/70 transition-colors"
                   >
-                    <Sparkles size={15} className="text-emerald-500" />
+                    <Sparkles size={15} className="text-[#635BFF]" />
                     <span>Mening profilim & 40% Ulush</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => {
                       navigate('/settings')
                       setUserMenuOpen(false)
                     }}
-                    className={clsx(
-                      'w-full flex items-center gap-2.5 px-4 py-2.5 text-sm transition-colors text-left',
-                      isSuperAdmin
-                        ? 'text-slate-200 hover:bg-slate-800/80 hover:text-white'
-                        : 'text-neutral-700 hover:bg-neutral-50'
-                    )}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-medium text-left hover:bg-[#F4F6FC] dark:hover:bg-slate-800/70 transition-colors"
                   >
-                    <User size={15} />
-                    {t('settings')}
+                    <User size={15} className="text-[#78819B]" />
+                    <span>{t('settings')}</span>
                   </button>
 
-                  <div
-                    className={clsx(
-                      'px-4 py-1.5 text-[11px] font-medium flex items-center gap-1.5 border-t border-b',
-                      isSuperAdmin
-                        ? 'border-slate-800 bg-slate-900/40 text-slate-400'
-                        : 'border-neutral-100 bg-neutral-50 text-neutral-500'
-                    )}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span>Sessiya xavfsizligi: 15 daqiqa faol</span>
+                  <div className="mx-3 my-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+                    <span>Sessiya xavfsizligi faol</span>
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => {
                       signOut()
                       setUserMenuOpen(false)
                     }}
-                    className={clsx(
-                      'w-full flex items-center gap-2.5 px-4 py-2.5 text-sm transition-colors text-left',
-                      isSuperAdmin
-                        ? 'text-rose-400 hover:bg-rose-950/30'
-                        : 'text-danger-600 hover:bg-danger-50'
-                    )}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-semibold text-left text-[#F43F5E] hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
                   >
                     <LogOut size={15} />
-                    {t('sign_out')}
+                    <span>{t('sign_out')}</span>
                   </button>
                 </div>
               </>
@@ -282,14 +405,12 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
         </div>
       </header>
 
-      {/* Manager Profile & Commissions Modal */}
       <ManagerProfileModal
         open={profileModalOpen}
         onClose={() => setProfileModalOpen(false)}
         targetProfileId={userId}
       />
 
-      {/* Smart System Optimizer Modal */}
       <SmartOptimizerModal
         open={smartOptimizerOpen}
         onClose={() => setSmartOptimizerOpen(false)}
@@ -297,4 +418,3 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
     </>
   )
 }
-

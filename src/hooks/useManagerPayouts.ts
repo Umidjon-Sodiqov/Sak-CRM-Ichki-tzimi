@@ -3,12 +3,11 @@ import {
   collection,
   doc,
   getDocs,
-  addDoc,
   deleteDoc,
-  updateDoc,
   query,
   orderBy,
-  onSnapshot
+  onSnapshot,
+  runTransaction,
 } from 'firebase/firestore'
 import { useEffect, useState } from 'react'
 import { db } from '../lib/firebase'
@@ -86,28 +85,62 @@ export function useManagerPayouts() {
   // Create Payout Mutation (To'lov chiqarish / Avans)
   const createPayoutMutation = useMutation({
     mutationFn: async (data: Omit<ManagerPayout, 'id' | 'created_at' | 'receipt_number'> & { receipt_number?: string }) => {
+      const cleanAmount = Math.round(Number(data.amount))
+      if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+        throw new Error("To'lov summasi musbat son bo'lishi shart")
+      }
+      if (!data.manager_id) {
+        throw new Error("Menejer identifikatori topilmadi")
+      }
+
       const nowIso = new Date().toISOString()
-      const receiptNumber = data.receipt_number || `PO-${Date.now().toString().slice(-6)}`
+      const uniqueSuffix = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().slice(0, 6).toUpperCase()
+        : `${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 90)}`
+      const receiptNumber = data.receipt_number || `PO-${uniqueSuffix}`
+
+      const prevBalance = Number.isFinite(Number(data.previous_balance))
+        ? Math.max(0, Math.round(Number(data.previous_balance)))
+        : undefined
+      const remBalance = Number.isFinite(Number(data.remaining_balance))
+        ? Math.max(0, Math.round(Number(data.remaining_balance)))
+        : prevBalance !== undefined
+          ? Math.max(0, prevBalance - cleanAmount)
+          : undefined
+
       const payload: Omit<ManagerPayout, 'id'> = {
         ...data,
+        amount: cleanAmount,
+        ...(prevBalance !== undefined ? { previous_balance: prevBalance } : {}),
+        ...(remBalance !== undefined ? { remaining_balance: remBalance } : {}),
         receipt_number: receiptNumber,
         created_at: nowIso,
       }
 
       // Optimistic local add
-      const tempId = `po_${Date.now()}`
-      const optimisticItem: ManagerPayout = { id: tempId, ...payload }
+      const optimisticItem: ManagerPayout = { id: receiptNumber, ...payload }
       const current = getLocalPayouts()
+      if (current.some((p) => p.receipt_number === receiptNumber || p.id === receiptNumber)) {
+        throw new Error("Ushbu to'lov akti allaqachon yuborilgan")
+      }
       saveLocalPayouts([optimisticItem, ...current])
 
       try {
-        const docRef = await addDoc(collection(db, 'manager_payouts'), payload)
-        const savedItem: ManagerPayout = { id: docRef.id, ...payload }
-        const updated = getLocalPayouts().map((p) => (p.id === tempId ? savedItem : p))
-        saveLocalPayouts(updated)
-        return savedItem
-      } catch (err) {
-        console.warn('Firestore addDoc payout kept locally:', err)
+        const payoutDocRef = doc(db, 'manager_payouts', receiptNumber)
+        await runTransaction(db, async (tx) => {
+          const existing = await tx.get(payoutDocRef)
+          if (existing.exists()) {
+            throw new Error("Takroriy to'lov urinishi aniqlandi")
+          }
+          tx.set(payoutDocRef, payload)
+        })
+        return optimisticItem
+      } catch (err: any) {
+        if (err?.message?.includes('Takroriy')) {
+          saveLocalPayouts(current)
+          throw err
+        }
+        console.warn('Firestore payout transaction kept locally:', err)
         return optimisticItem
       }
     },

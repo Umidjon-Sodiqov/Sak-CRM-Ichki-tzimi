@@ -2,7 +2,7 @@ import { useClientAuth } from '../../contexts/ClientAuthContext'
 import { useQuery } from '@tanstack/react-query'
 import { collection, getDocs, query, where } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
-import { format } from 'date-fns'
+import { safeFormatDate } from '../../lib/dateUtils'
 import { FolderOpen, Download, ExternalLink } from 'lucide-react'
 import { TableSkeleton } from '../../components/ui/Skeleton'
 import { EmptyState } from '../../components/ui/States'
@@ -68,7 +68,7 @@ export default function ClientFilesPage() {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-neutral-800 truncate">{att.file_name}</p>
                   <p className="text-xs text-neutral-400 mt-0.5">
-                    {format(new Date(att.created_at || Date.now()), 'dd.MM.yyyy')} · {formatFileSize(att.file_size)}
+                    {safeFormatDate(att.created_at, 'dd.MM.yyyy', '-')} · {formatFileSize(att.file_size)}
                   </p>
                 </div>
                 <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">

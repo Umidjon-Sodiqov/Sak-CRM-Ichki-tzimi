@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from 'react'
-import { Bell, X, CheckCircle2, Shield, Sparkles, ChevronRight, Volume2 } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { Bell, X, Volume2 } from 'lucide-react'
 import { collection, query, orderBy, limit, onSnapshot } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
 import type { Notification } from '../../types'
 import { soundNotifier } from '../../lib/sound'
-import clsx from 'clsx'
 
 export default function TopPushNotificationBanner() {
   const { user } = useAuth()

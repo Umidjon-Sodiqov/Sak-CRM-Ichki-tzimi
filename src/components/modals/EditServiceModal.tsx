@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from 'react'
-import { Briefcase, DollarSign, Tag, FileText, Save, Sparkles, Lock, ShieldCheck, Check } from 'lucide-react'
+import { Briefcase, DollarSign, Tag, Save, Sparkles, ShieldCheck } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { useAuth } from '../../contexts/AuthContext'
 import { isSuperAdminOrAdmin } from '../../lib/authAccessControl'
 import { formatUzbekCurrency, SERVICE_CATEGORIES, ServiceDefinition } from '../../lib/services'
 import { useUpdateService } from '../../hooks/useServices'
 import toast from 'react-hot-toast'
-import clsx from 'clsx'
 
 interface EditServiceModalProps {
   open: boolean

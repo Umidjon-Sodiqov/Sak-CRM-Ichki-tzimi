@@ -1,14 +1,13 @@
 import { useState, useMemo } from 'react'
 import {
-  Plane, Ticket, Calendar, Clock, Plus, Search, Filter, Users,
-  CheckCircle2, AlertCircle, Sparkles, Copy, Check, Eye, Trash2,
-  Edit2, ChevronRight, Globe, Compass, ArrowRight, Printer,
-  Phone, User, ShieldCheck, Download
+  Plane, Ticket, Calendar, Clock, Plus, Search, Users,
+  CheckCircle2, Sparkles, Copy, Check, Eye, Trash2,
+  Compass, ArrowRight,
+  Phone, ShieldCheck
 } from 'lucide-react'
 import {
   useFlightTickets,
   useCreateFlightTicket,
-  useUpdateFlightTicket,
   useDeleteFlightTicket
 } from '../../hooks/useFlightTickets'
 import { useAuth } from '../../contexts/AuthContext'
@@ -16,10 +15,9 @@ import { useProfiles } from '../../hooks/useProfiles'
 import { formatUzbekCurrency } from '../../lib/services'
 import Modal from '../../components/ui/Modal'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
-import Badge from '../../components/ui/Badge'
 import { TableSkeleton } from '../../components/ui/Skeleton'
 import { EmptyState } from '../../components/ui/States'
-import { format, isToday, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import { canUserManageFlightTicket } from '../../lib/authAccessControl'
@@ -60,11 +58,10 @@ function parseCommasToNumber(value: string): number {
 }
 
 export default function FlightsPage() {
-  const { profile, user } = useAuth()
+  const { profile } = useAuth()
   const { data: profiles = [] } = useProfiles()
-  const { data: tickets = [], isLoading, refetch } = useFlightTickets()
+  const { data: tickets = [], isLoading } = useFlightTickets()
   const createTicket = useCreateFlightTicket()
-  const updateTicket = useUpdateFlightTicket()
   const deleteTicket = useDeleteFlightTicket()
 
   const [search, setSearch] = useState('')

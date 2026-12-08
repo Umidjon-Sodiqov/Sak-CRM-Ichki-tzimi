@@ -1,22 +1,14 @@
 import React, { useState, useEffect } from 'react'
 import {
-  X,
   Save,
   Loader2,
   DollarSign,
   TrendingDown,
   TrendingUp,
-  Percent,
   User,
   Phone,
-  Briefcase,
-  FileText,
-  Building2,
-  CheckCircle2,
-  Clock,
   Sparkles,
   AlertCircle,
-  HelpCircle,
   Lock,
 } from 'lucide-react'
 import Modal from '../ui/Modal'
@@ -147,6 +139,23 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
       const computedNetProfit = Math.max(0, rawKirim - finalChiqim)
       const computedManagerCommission = Math.round(computedNetProfit * 0.40)
 
+      const alreadyCompleted =
+        client.status === 'completed' ||
+        client.payment_status === 'completed' ||
+        client.workflow_stage === 'completed'
+
+      const safeStatus: ClientStatus = alreadyCompleted
+        ? 'completed'
+        : status === 'completed'
+        ? (client.status === 'completed' ? 'pending' : client.status)
+        : status
+
+      const safePaymentStatus: PaymentStatus = alreadyCompleted
+        ? 'paid'
+        : paymentStatus === 'paid'
+        ? 'pending'
+        : paymentStatus
+
       const cleanData: Partial<Client> = {
         first_name: firstName.trim(),
         last_name: lastName.trim() || '',
@@ -158,8 +167,8 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
         net_profit: computedNetProfit,
         manager_commission_amount: computedManagerCommission,
         manager_commission_rate: 40,
-        status,
-        payment_status: paymentStatus,
+        status: safeStatus,
+        payment_status: alreadyCompleted ? 'completed' : safePaymentStatus,
         assigned_to: isSuperAdmin ? (assignedTo || null) : (client.assigned_to || null),
         notes: notes.trim() || null,
       }
@@ -494,26 +503,38 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
             <label className="label text-[11px] font-semibold text-neutral-700">Ariza Holati</label>
             <select
               className="input text-xs"
+              disabled={client.status === 'completed' || client.payment_status === 'completed'}
               value={status}
               onChange={(e) => setStatus(e.target.value as ClientStatus)}
             >
               <option value="pending">Kutilmoqda</option>
               <option value="active">Faol</option>
-              <option value="completed">Bajarildi</option>
-              <option value="cancelled">Bekor qilindi</option>
+              {(client.status === 'completed' || client.payment_status === 'completed') && (
+                <option value="completed">Yakunlandi (Tasdiqlangan)</option>
+              )}
+              <option value="inactive">Nofaol</option>
             </select>
           </div>
 
           <div>
-            <label className="label text-[11px] font-semibold text-neutral-700">To'lov Holati</label>
+            <label className="label text-[11px] font-semibold text-neutral-700">To&apos;lov Holati</label>
             <select
               className="input text-xs"
+              disabled={client.status !== 'completed' && client.payment_status !== 'completed'}
               value={paymentStatus}
               onChange={(e) => setPaymentStatus(e.target.value as PaymentStatus)}
             >
-              <option value="pending">Kutilmoqda</option>
-              <option value="paid">To'langan</option>
+              <option value="pending">To&apos;lov kutilmoqda</option>
+              {(client.status === 'completed' || client.payment_status === 'completed') && (
+                <option value="paid">To&apos;langan (Tasdiqlangan)</option>
+              )}
             </select>
+            {client.status !== 'completed' && client.payment_status !== 'completed' && (
+              <p className="text-[10px] text-amber-700 mt-1 flex items-center gap-1">
+                <Lock size={10} />
+                <span>To&apos;lov faqat Super Admin tasdig&apos;i bilan yakunlanadi</span>
+              </p>
+            )}
           </div>
 
           <div>

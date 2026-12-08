@@ -4,7 +4,6 @@ import { format } from "date-fns";
 import {
     Download,
     Edit2,
-    Eye,
     Folder,
     FolderPlus,
     Search,
@@ -29,7 +28,7 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { EmptyState, ErrorState } from "../../components/ui/States";
 import { useAuth } from "../../contexts/AuthContext";
 import { useI18n } from "../../i18n";
-import { buildStoragePath, downloadStoredFile, openStoredFile } from "../../lib/storage";
+import { buildStoragePath, downloadStoredFile } from "../../lib/storage";
 import type { DriveItem } from "../../types";
 
 function formatFileSize(bytes: number | null): string {

@@ -10,11 +10,11 @@ import {
   deleteDoc,
   query,
   where,
-  orderBy,
 } from 'firebase/firestore'
-import { db, handleFirestoreError, OperationType } from '../lib/firebase'
+import { db } from '../lib/firebase'
 import type { Client, ClientNote, ClientAttachment } from '../types'
-import { determineClientPartitionBlock, PartitionBlockName } from '../lib/partitionManager'
+import { determineClientPartitionBlock, PartitionBlockName, DatabasePartitionManager } from '../lib/partitionManager'
+import { toSafeTimeMs } from '../lib/dateUtils'
 import toast from 'react-hot-toast'
 
 export function useClients(filters?: {
@@ -56,7 +56,13 @@ export function useClients(filters?: {
             if (filters?.partitionBlock === 'archived_clients') {
               list = archList
             } else {
-              list = [...list, ...archList]
+              const seenIds = new Set(list.map((c) => c.id))
+              archList.forEach((c) => {
+                if (!seenIds.has(c.id)) {
+                  seenIds.add(c.id)
+                  list.push(c)
+                }
+              })
             }
           } catch (e) {}
         } else if (!filters?.onlyArchived) {
@@ -105,8 +111,8 @@ export function useClients(filters?: {
                 const local = localMap.get(serverItem.id)
                 if (!local) return serverItem
 
-                const serverTime = new Date(serverItem.updated_at || serverItem.created_at || 0).getTime()
-                const localTime = new Date(local.updated_at || local.created_at || 0).getTime()
+                const serverTime = toSafeTimeMs(serverItem.updated_at || serverItem.created_at)
+                const localTime = toSafeTimeMs(local.updated_at || local.created_at)
 
                 const hasLocalNewerTime = localTime >= serverTime
                 const hasFreshFinancials =
@@ -131,7 +137,7 @@ export function useClients(filters?: {
         }
 
         // Sort descending by created_at
-        list.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+        list.sort((a, b) => toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at))
 
         // Save local active block backup asynchronously
         if (typeof window !== 'undefined') {
@@ -241,8 +247,8 @@ export function useArchivedClients(filters?: {
                 const local = localMap.get(serverItem.id)
                 if (!local) return serverItem
 
-                const serverTime = new Date(serverItem.updated_at || serverItem.created_at || 0).getTime()
-                const localTime = new Date(local.updated_at || local.created_at || 0).getTime()
+                const serverTime = toSafeTimeMs(serverItem.updated_at || serverItem.created_at)
+                const localTime = toSafeTimeMs(local.updated_at || local.created_at)
 
                 const hasLocalNewerTime = localTime >= serverTime
                 const hasFreshFinancials =
@@ -267,7 +273,7 @@ export function useArchivedClients(filters?: {
         }
 
         // Sort descending by created_at / archived_at
-        list.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+        list.sort((a, b) => toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at))
 
         // Save local archive block backup
         if (typeof window !== 'undefined') {
@@ -316,8 +322,8 @@ export function useClient(id: string) {
             )
             const local = localClients.find((c: any) => c.id === id)
             if (local) {
-              const serverTime = new Date(data.updated_at || data.created_at || 0).getTime()
-              const localTime = new Date(local.updated_at || local.created_at || 0).getTime()
+              const serverTime = toSafeTimeMs(data.updated_at || data.created_at)
+              const localTime = toSafeTimeMs(local.updated_at || local.created_at)
               if (localTime >= serverTime || (Number(local.service_cost) > 0 && Number(data.service_cost) === 0)) {
                 data = {
                   ...data,
@@ -378,13 +384,18 @@ export function useCreateClient() {
   return useMutation({
     mutationFn: async (data: Partial<Client>) => {
       const now = new Date().toISOString()
+      const requestedStatus = data.status === 'completed' ? 'pending' : (data.status || 'pending')
       const newClientData = sanitizeForFirestore({
         first_name: data.first_name || '',
         last_name: data.last_name || '',
         company: data.company || null,
         phone: data.phone || '',
         email: data.email || null,
-        status: data.status || 'pending',
+        status: requestedStatus,
+        workflow_stage: data.workflow_stage || 'created',
+        reviewed_at: data.reviewed_at || null,
+        reviewed_by: data.reviewed_by || null,
+        reviewed_by_name: data.reviewed_by_name || null,
         service_type: data.service_type || null,
         service_cost: Number(data.service_cost) || 0,
         service_price: Number(data.service_price) || 0,
@@ -394,9 +405,11 @@ export function useCreateClient() {
           ? data.manager_commission_amount
           : Math.round(Math.max(0, (Number(data.service_price) || 0) - (Number(data.service_cost) || 0)) * 0.40),
         manager_commission_status: data.manager_commission_status || 'earned',
-        payment_status: data.payment_status || 'pending',
-        cashier_id: data.cashier_id || null,
-        cashier_confirmed_at: data.cashier_confirmed_at || null,
+        payment_status: 'pending',
+        cashier_id: null,
+        confirmed_by: null,
+        confirmed_by_name: null,
+        cashier_confirmed_at: null,
         end_time: data.end_time || null,
         assigned_to: data.assigned_to || null,
         created_by: data.created_by || '',
@@ -481,6 +494,22 @@ export function useUpdateClient() {
         ...JSON.parse(localStorage.getItem('crm_block_archived_clients') || '[]'),
       ]
       const existing = allLocal.find((c: any) => c.id === id) || {}
+      const alreadyCompleted =
+        existing.status === 'completed' ||
+        existing.payment_status === 'completed' ||
+        existing.workflow_stage === 'completed'
+
+      if (
+        !alreadyCompleted &&
+        (data.status === 'completed' ||
+          data.payment_status === 'completed' ||
+          data.payment_status === 'paid' ||
+          data.workflow_stage === 'completed')
+      ) {
+        throw new Error(
+          "Yakunlandi holatiga o'tish faqat Super Admin to'lovni tasdiqlaganidan so'ng amalga oshiriladi."
+        )
+      }
 
       const hasPriceUpdate = data.service_price !== undefined || data.amount !== undefined
       const hasCostUpdate = data.service_cost !== undefined
@@ -577,30 +606,6 @@ export function useUpdateClient() {
       updateStore('crm_block_archived_clients')
 
       const result = updatedList.find((c: any) => c.id === id) || { id, ...cleanUpdates }
-
-      // If active and has amount, register payment if not exists
-      if (result.status === 'active' && result.amount && result.amount > 0) {
-        try {
-          const paymentsRef = collection(db, 'payments')
-          const q = query(paymentsRef, where('client_id', '==', id))
-          const snap = await getDocs(q)
-          if (snap.empty) {
-            await addDoc(paymentsRef, {
-              client_id: id,
-              amount: result.amount,
-              payment_date: now,
-              payment_status: 'paid',
-              payment_type: 'cash',
-              description: 'Mijoz faollashtirilganda avtomatik tushum',
-              created_by: result.created_by || null,
-              created_at: now,
-              updated_at: now,
-            })
-          }
-        } catch (e) {
-          console.warn('Could not auto-add payment:', e)
-        }
-      }
 
       return result
     },
@@ -881,11 +886,8 @@ export function useArchiveDayClients() {
 export function usePartitionStats() {
   return useQuery({
     queryKey: ['partition_stats'],
-    queryFn: async () => {
-      const { DatabasePartitionManager } = await import('../lib/partitionManager')
-      return DatabasePartitionManager.getPartitionStats()
-    },
-    staleTime: 15_000,
+    queryFn: async () => DatabasePartitionManager.getPartitionStats(),
+    staleTime: 30_000,
   })
 }
 
@@ -893,10 +895,7 @@ export function usePartitionStats() {
 export function useRunPartitionSweep() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async () => {
-      const { DatabasePartitionManager } = await import('../lib/partitionManager')
-      return DatabasePartitionManager.runPartitionSweep()
-    },
+    mutationFn: async () => DatabasePartitionManager.runPartitionSweep(),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['clients'] })
       qc.invalidateQueries({ queryKey: ['archived_clients'] })

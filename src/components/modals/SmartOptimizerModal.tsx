@@ -1,8 +1,7 @@
-import { useState } from 'react'
 import Modal from '../ui/Modal'
 import {
-  Zap, CheckCircle2, RefreshCw, Sparkles, HardDrive, Gauge, ShieldCheck,
-  Activity, Cpu, Wifi, Trash2, ArrowUpRight, Check
+  Zap, CheckCircle2, RefreshCw, Sparkles, HardDrive, ShieldCheck,
+  Activity, Cpu, Wifi
 } from 'lucide-react'
 import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
 import { formatUzDateTime } from '../../lib/commission'

@@ -21,7 +21,7 @@ export function useSmartOptimizer() {
     window.addEventListener('crm_optimized_complete', handleOptimized)
     window.addEventListener('crm_performance_mode_changed', handleModeChange)
 
-    const interval = setInterval(refreshReport, 15000)
+    const interval = setInterval(refreshReport, 60000)
 
     return () => {
       window.removeEventListener('crm_optimized_complete', handleOptimized)

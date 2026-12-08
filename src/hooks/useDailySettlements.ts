@@ -4,7 +4,6 @@ import {
   fetchDailySettlements,
   setDailySettlementStatus,
   getLocalDailySettlements,
-  saveLocalDailySettlements,
   DailySettlement
 } from '../lib/commission'
 import { collection, onSnapshot } from 'firebase/firestore'

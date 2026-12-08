@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { collection, getDocs, query, orderBy, limit } from 'firebase/firestore'
 import { db } from '../lib/firebase'
+import { safeFormatDate } from '../lib/dateUtils'
 import { TableSkeleton } from '../components/ui/Skeleton'
 import { EmptyState } from '../components/ui/States'
 import { Shield } from 'lucide-react'
-import { format } from 'date-fns'
 import { useAuth } from '../contexts/AuthContext'
 import { Navigate } from 'react-router-dom'
 
@@ -12,29 +12,21 @@ export default function AuditLogsPage() {
   const { profile } = useAuth()
   const isAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
 
-  if (!isAdmin) return <Navigate to="/" replace />
-
   const { data: logs, isLoading } = useQuery({
     queryKey: ['audit-logs'],
+    enabled: isAdmin,
     queryFn: async () => {
       try {
         const q = query(collection(db, 'audit_logs'), orderBy('created_at', 'desc'), limit(300))
         const snapshot = await getDocs(q)
         return snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as any))
       } catch (e) {
-        return [
-          {
-            id: '1',
-            table_name: 'clients',
-            action: 'INSERT',
-            record_id: 'cl_init',
-            performed_by: 'Firebase Security',
-            created_at: new Date().toISOString(),
-          },
-        ]
+        return []
       }
     },
   })
+
+  if (!isAdmin) return <Navigate to="/" replace />
 
   const actionColor: Record<string, string> = {
     INSERT: 'text-success-600',
@@ -78,7 +70,7 @@ export default function AuditLogsPage() {
                     <td className="table-cell font-mono text-xs text-neutral-400 truncate max-w-[120px]">{log.record_id || '-'}</td>
                     <td className="table-cell text-xs text-neutral-500">{log.performed_by || 'Sistema'}</td>
                     <td className="table-cell text-xs text-neutral-400">
-                      {log.created_at ? format(new Date(log.created_at), 'dd.MM.yyyy HH:mm:ss') : '-'}
+                      {safeFormatDate(log.created_at, 'dd.MM.yyyy HH:mm:ss', '-')}
                     </td>
                   </tr>
                 ))}

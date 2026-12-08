@@ -3,8 +3,6 @@ import {
   collection,
   doc,
   getDocs,
-  getDoc,
-  setDoc,
   addDoc,
   updateDoc,
   deleteDoc,
@@ -12,6 +10,7 @@ import {
   orderBy
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
+import { toSafeTimeMs } from '../lib/dateUtils'
 import type { FlightTicket, Client } from '../types'
 
 export function useFlightTickets() {
@@ -73,7 +72,7 @@ export function useFlightTickets() {
         }
 
         // Sort descending by created_at
-        list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+        list.sort((a, b) => toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at))
 
         // Cache locally for offline availability
         localStorage.setItem('crm_local_flight_tickets', JSON.stringify(list))
@@ -84,6 +83,8 @@ export function useFlightTickets() {
         return local as FlightTicket[]
       }
     },
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
   })
 }
 

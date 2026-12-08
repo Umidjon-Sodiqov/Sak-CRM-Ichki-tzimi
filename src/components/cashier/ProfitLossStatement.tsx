@@ -1,12 +1,13 @@
-import React, { useState, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import {
-  TrendingUp, ArrowDownRight, ArrowUpRight, DollarSign, Calendar,
-  PieChart, Download, Printer, Filter, Building, Sparkles, CheckCircle2,
-  Users, Award, HelpCircle
+  ArrowDownRight, ArrowUpRight, DollarSign, Calendar,
+  Download, Printer, Building, Sparkles,
+  Users, Award
 } from 'lucide-react'
 import { formatUzbekCurrency } from '../../lib/services'
+import { toSafeDate } from '../../lib/dateUtils'
 import { EXPENSE_CATEGORIES, getCategoryInfo } from '../../hooks/useExpenses'
-import { format, parseISO, isToday, isWithinInterval, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, subDays } from 'date-fns'
+import { format, isWithinInterval, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, subDays } from 'date-fns'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import type { Client, Expense, ManagerPayout, Profile } from '../../types'
@@ -26,7 +27,6 @@ export default function ProfitLossStatement({
   clients,
   expenses,
   payouts,
-  profiles,
   onOpenExpenseModal,
   onOpenPayoutModal,
 }: ProfitLossStatementProps) {
@@ -56,14 +56,8 @@ export default function ProfitLossStatement({
       const isPaid = c.status === 'completed' || c.payment_status === 'completed' || c.status === 'active' || c.payment_status === 'paid'
       if (!isPaid) return false
       if (!interval) return true
-      const dateStr = c.cashier_confirmed_at || c.updated_at || c.created_at
-      if (!dateStr) return false
-      try {
-        const d = parseISO(dateStr)
-        return isWithinInterval(d, interval)
-      } catch {
-        return false
-      }
+      const d = toSafeDate(c.cashier_confirmed_at || c.updated_at || c.created_at)
+      return d ? isWithinInterval(d, interval) : false
     })
   }, [clients, interval])
 
@@ -71,12 +65,8 @@ export default function ProfitLossStatement({
   const filteredExpenses = useMemo(() => {
     return expenses.filter((e) => {
       if (!interval) return true
-      try {
-        const d = parseISO(e.date)
-        return isWithinInterval(d, interval)
-      } catch {
-        return false
-      }
+      const d = toSafeDate(e.date)
+      return d ? isWithinInterval(d, interval) : false
     })
   }, [expenses, interval])
 
@@ -84,12 +74,8 @@ export default function ProfitLossStatement({
   const filteredPayouts = useMemo(() => {
     return payouts.filter((p) => {
       if (!interval) return true
-      try {
-        const d = parseISO(p.date)
-        return isWithinInterval(d, interval)
-      } catch {
-        return false
-      }
+      const d = toSafeDate(p.date)
+      return d ? isWithinInterval(d, interval) : false
     })
   }, [payouts, interval])
 
@@ -150,6 +136,12 @@ export default function ProfitLossStatement({
 
   // Export P&L to CSV
   const handleExportCSV = () => {
+    const sanitizeCsvCell = (val: string | number) => {
+      const str = String(val ?? '').replace(/"/g, '""')
+      const safe = /^[=+\-@\t\r]/.test(str) && typeof val === 'string' ? `'${str}` : str
+      return `"${safe}"`
+    }
+
     const headers = ['Ko\'rsatkich', 'Summa (so\'m)', 'Izoh']
     const rows = [
       ['Jami Kirim (Tushum)', totalRevenue, `${filteredClients.length} ta bajarilgan mijoz arizalari`],
@@ -161,7 +153,7 @@ export default function ProfitLossStatement({
       ['KORXONA TOZA SOF FOYDASI', netOperatingProfit, 'Rahbar ixtiyorida qoladigan toza daromad'],
     ]
 
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.map((c) => `"${c}"`).join(','))].join('\n')
+    const csvContent = '\uFEFF' + [headers.map(sanitizeCsvCell).join(','), ...rows.map((r) => r.map(sanitizeCsvCell).join(','))].join('\n')
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -170,6 +162,7 @@ export default function ProfitLossStatement({
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
+    URL.revokeObjectURL(url)
     toast.success('P&L Moliya hisoboti Excel (CSV) fayliga yuklandi!')
   }
 

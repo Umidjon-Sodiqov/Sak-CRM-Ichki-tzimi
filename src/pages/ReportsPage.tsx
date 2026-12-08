@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  LineChart, Line, PieChart, Pie, Cell, Legend,
+  PieChart, Pie, Cell,
 } from 'recharts'
 import { usePayments, useMonthlyRevenue, usePaymentsByType, useRevenueStats } from '../hooks/usePayments'
 import { useClients } from '../hooks/useClients'
 import { CardSkeleton } from '../components/ui/Skeleton'
 import { EmptyState } from '../components/ui/States'
 import { Download, TrendingUp, DollarSign, Users, BarChart2, FileText, Calendar } from 'lucide-react'
-import { format, startOfMonth, endOfMonth, subMonths } from 'date-fns'
+import { format, startOfMonth, subMonths } from 'date-fns'
+import { toSafeDate, safeFormatDate } from '../lib/dateUtils'
 import clsx from 'clsx'
 
 function formatCurrency(amount: number): string {
@@ -34,9 +35,14 @@ const CustomTooltipBar = ({ active, payload, label }: any) => {
 
 function exportCSV(data: Record<string, unknown>[], filename: string) {
   if (!data.length) return
+  const sanitizeVal = (v: unknown) => {
+    const raw = String(v ?? '').replace(/"/g, '""')
+    const safe = typeof v === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+    return `"${safe}"`
+  }
   const headers = Object.keys(data[0])
-  const rows = data.map(row => headers.map(h => JSON.stringify(row[h] ?? '')).join(','))
-  const csv = [headers.join(','), ...rows].join('\n')
+  const rows = data.map(row => headers.map(h => sanitizeVal(row[h])).join(','))
+  const csv = [headers.map(h => sanitizeVal(h)).join(','), ...rows].join('\n')
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -74,8 +80,11 @@ export default function ReportsPage() {
   }
 
   const periodStart = getPeriodStart()
-  const filteredPayments = allPayments?.filter(p => new Date(p.payment_date) >= periodStart) ?? []
-  const periodTotal = filteredPayments.reduce((s, p) => s + Number(p.amount), 0)
+  const filteredPayments = allPayments?.filter(p => {
+    const d = toSafeDate(p.payment_date || p.created_at)
+    return d ? d >= periodStart : false
+  }) ?? []
+  const periodTotal = filteredPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0)
   const periodCount = filteredPayments.length
   const periodAvg = periodCount > 0 ? periodTotal / periodCount : 0
 
@@ -85,14 +94,14 @@ export default function ReportsPage() {
     if (!p.client_id) return
     const name = p.client ? `${(p.client as any).first_name} ${(p.client as any).last_name}` : p.client_id
     if (!byClient[p.client_id]) byClient[p.client_id] = { name, total: 0, count: 0 }
-    byClient[p.client_id].total += Number(p.amount)
+    byClient[p.client_id].total += Number(p.amount) || 0
     byClient[p.client_id].count += 1
   })
   const topClients = Object.values(byClient).sort((a, b) => b.total - a.total).slice(0, 10)
 
   const handleExportPayments = () => {
     const rows = filteredPayments.map(p => ({
-      'Sana': format(new Date(p.payment_date), 'dd.MM.yyyy HH:mm'),
+      'Sana': safeFormatDate(p.payment_date || p.created_at, 'dd.MM.yyyy HH:mm', '-'),
       'Miqdor': p.amount,
       "To'lov turi": p.payment_type,
       'Mijoz': p.client ? `${(p.client as any).first_name} ${(p.client as any).last_name}` : '',
@@ -108,9 +117,9 @@ export default function ReportsPage() {
       'Telefon': c.phone,
       'Kompaniya': c.company ?? '',
       'Status': c.status,
-      'Tugash vaqti': c.end_time ? format(new Date(c.end_time), 'dd.MM.yyyy') : '',
+      'Tugash vaqti': safeFormatDate(c.end_time, 'dd.MM.yyyy', ''),
       'Miqdor': c.amount ?? '',
-      "Qo'shilgan": format(new Date(c.created_at), 'dd.MM.yyyy'),
+      "Qo'shilgan": safeFormatDate(c.created_at, 'dd.MM.yyyy', ''),
     }))
     exportCSV(rows, `mijozlar_${format(new Date(), 'yyyyMMdd')}.csv`)
   }
@@ -253,7 +262,7 @@ export default function ReportsPage() {
                   paddingAngle={3}
                   dataKey="amount"
                 >
-                  {byType.map((entry, i) => (
+                  {byType.map((_, i) => (
                     <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
                   ))}
                 </Pie>

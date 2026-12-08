@@ -1,8 +1,5 @@
-import React, { useState, useMemo } from 'react'
-import {
-  X, User, DollarSign, Calendar, Sparkles, CheckCircle2,
-  ArrowDownRight, CreditCard, Banknote, ShieldAlert, Award
-} from 'lucide-react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
+import { ShieldAlert } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { useProfiles } from '../../hooks/useProfiles'
 import { useClients } from '../../hooks/useClients'
@@ -11,7 +8,7 @@ import { useDailySettlements } from '../../hooks/useDailySettlements'
 import { computeManagerCommissions } from '../../lib/commission'
 import { formatUzbekCurrency } from '../../lib/services'
 import { useAuth } from '../../contexts/AuthContext'
-import type { PaymentType, PayoutType, Profile } from '../../types'
+import type { PaymentType, PayoutType } from '../../types'
 import toast from 'react-hot-toast'
 import { format } from 'date-fns'
 
@@ -47,6 +44,17 @@ export default function NewPayoutModal({
   const [paymentMethod, setPaymentMethod] = useState<PaymentType>('cash')
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'))
   const [notes, setNotes] = useState('')
+  const submittingRef = useRef(false)
+
+  // Sync preselected manager whenever modal opens or preselectedManagerId changes
+  useEffect(() => {
+    if (!open) return
+    if (preselectedManagerId) {
+      setSelectedManagerId(preselectedManagerId)
+    } else if (!selectedManagerId && managers.length > 0) {
+      setSelectedManagerId(managers[0].id)
+    }
+  }, [open, preselectedManagerId, managers, selectedManagerId])
 
   // Compute stats for selected manager
   const targetManager = useMemo(() => {
@@ -67,7 +75,7 @@ export default function NewPayoutModal({
   }, [payouts, targetManager])
 
   const unpaidBalance = Math.max(0, totalEarned - alreadyPaid)
-  const rawAmount = parseFloat(amountStr.replace(/\D/g, '')) || 0
+  const rawAmount = Math.round(Number(amountStr.replace(/\D/g, '')) || 0)
 
   const handleAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value.replace(/\D/g, '')
@@ -75,21 +83,27 @@ export default function NewPayoutModal({
   }
 
   const setPresetAmount = (amount: number) => {
-    setAmountStr(amount.toLocaleString('uz-UZ'))
+    setAmountStr(Math.max(0, Math.round(amount)).toLocaleString('uz-UZ'))
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (submittingRef.current || isCreating) return
     if (!targetManager) {
       toast.error('Menejerni tanlang')
       return
     }
-    if (rawAmount <= 0) {
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
       toast.error('To\'lov summasi 0 dan katta bo\'lishi shart')
       return
     }
 
-    const receiptNumber = `PO-${format(new Date(), 'yyyyMMdd')}-${Math.floor(100 + Math.random() * 900)}`
+    submittingRef.current = true
+    const uniqueSuffix = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 6).toUpperCase()
+      : `${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 90)}`
+    const receiptNumber = `PO-${format(new Date(), 'yyyyMMdd')}-${uniqueSuffix}`
+    const remainingAfterPayout = Math.max(0, unpaidBalance - rawAmount)
 
     try {
       await createPayout({
@@ -102,6 +116,8 @@ export default function NewPayoutModal({
         date,
         notes: notes.trim() || null,
         receipt_number: receiptNumber,
+        previous_balance: unpaidBalance,
+        remaining_balance: remainingAfterPayout,
         created_by: profile?.id || user?.uid || 'cashier',
         created_by_name: profile?.full_name || 'Kassir',
       })
@@ -112,6 +128,8 @@ export default function NewPayoutModal({
       if (onSuccess) onSuccess(receiptNumber)
     } catch (err) {
       // error handled in hook
+    } finally {
+      submittingRef.current = false
     }
   }
 

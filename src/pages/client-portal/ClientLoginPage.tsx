@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Building2, Phone, CreditCard, Lock, Loader2, Eye, EyeOff } from 'lucide-react'
+import { Building2, Phone, Lock, Loader2, Eye, EyeOff } from 'lucide-react'
 import { useClientAuth } from '../../contexts/ClientAuthContext'
 import { useCompany } from '../../contexts/CompanyContext'
 import toast from 'react-hot-toast'

@@ -92,6 +92,8 @@ export interface SimDetails {
   phone_number?: string // Masalan: "+966 50 123 4567"
 }
 
+export type ApplicationWorkflowStage = 'created' | 'review' | 'awaiting_payment' | 'completed'
+
 export interface Client {
   id: string
   first_name: string
@@ -100,11 +102,17 @@ export interface Client {
   phone?: string | null
   email?: string | null
   status: ClientStatus
+  workflow_stage?: ApplicationWorkflowStage | null
+  reviewed_at?: string | null
+  reviewed_by?: string | null
+  reviewed_by_name?: string | null
   service_type?: string | null
   service_cost?: number | null
   service_price?: number | null
   payment_status?: 'pending' | 'completed' | 'paid' | null
   cashier_id?: string | null
+  confirmed_by?: string | null
+  confirmed_by_name?: string | null
   cashier_confirmed_at?: string | null
   end_time?: string | null
   assigned_to: string | null
@@ -291,6 +299,9 @@ export interface Payment {
   id: string
   client_id: string | null
   created_by: string
+  confirmed_by?: string | null
+  confirmed_by_name?: string | null
+  confirmed_at?: string | null
   amount: number
   payment_date: string
   description: string | null

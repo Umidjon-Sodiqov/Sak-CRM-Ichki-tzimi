@@ -4,6 +4,7 @@ import {
   createUserWithEmailAndPassword,
   signOut as fbSignOut,
   sendPasswordResetEmail,
+  confirmPasswordReset,
   onAuthStateChanged,
   signInWithPopup,
   GoogleAuthProvider,
@@ -18,6 +19,12 @@ import {
   isUserMatchedInBans,
   subscribeToAuthBans,
 } from '../lib/authAccessControl'
+import {
+  clearBackendSession,
+  establishBackendSessionFromCredentials,
+  establishBackendSessionFromFirebaseToken,
+  getApiSessionToken,
+} from '../lib/paymentWorkflow'
 import type { Profile } from '../types'
 import toast from 'react-hot-toast'
 
@@ -480,6 +487,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           localStorage.removeItem('crm_local_profile')
         } else {
           setUser(firebaseUser)
+          if (!getApiSessionToken()) {
+            firebaseUser
+              .getIdToken()
+              .then((t) => establishBackendSessionFromFirebaseToken(t))
+              .catch(() => {})
+          }
         }
       } else {
         if (!localStorage.getItem('crm_local_session')) {
@@ -618,6 +631,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         clearWelcomeSessionFlags()
         recordSessionLoginTime()
+        try {
+          const idToken = await u.getIdToken()
+          await establishBackendSessionFromFirebaseToken(idToken)
+        } catch {}
         setUser(u)
         return { error: null }
       } catch (fbErr: any) {
@@ -706,6 +723,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         clearWelcomeSessionFlags()
         recordSessionLoginTime()
+        await establishBackendSessionFromCredentials(rawInput || userEmail, cleanPassword)
         setUser(mockUser)
         setProfile(fp)
         return { error: null }
@@ -740,6 +758,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }, { merge: true })
       } catch (e) {}
       recordSessionLoginTime()
+      await establishBackendSessionFromCredentials(rawInput, cleanPassword || '123456')
       setUser(mockUser)
       setProfile(mockProfile)
       return { error: null }
@@ -765,6 +784,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       clearWelcomeSessionFlags()
       recordSessionLoginTime()
+      try {
+        const idToken = await u.getIdToken()
+        await establishBackendSessionFromFirebaseToken(idToken)
+      } catch {}
       setUser(u)
       return { error: null }
     } catch (err: any) {
@@ -892,24 +915,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const resetPasswordWithCode = async (email: string, _code: string, newPassword: string) => {
+  const resetPasswordWithCode = async (email: string, code: string, newPassword: string) => {
     const cleanEmail = email.trim().toLowerCase()
+    const cleanCode = code.trim()
 
-    // Verify existing user in DB
-    const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-    const userIdx = localUsers.findIndex((u: any) => u.email?.toLowerCase() === cleanEmail)
-    if (userIdx !== -1) {
-      localUsers[userIdx].password = newPassword
-      localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
+    if (!cleanCode || cleanCode.length < 6) {
+      return {
+        error: new Error("Parolni tiklash kodi noto'g'ri yoki kiritilmagan."),
+      }
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return {
+        error: new Error("Yangi parol kamida 6 ta belgidan iborat bo'lishi kerak."),
+      }
     }
 
-    saveRegisteredPassword(null, cleanEmail, newPassword)
-
     try {
-      await sendPasswordResetEmail(auth, cleanEmail)
+      await confirmPasswordReset(auth, cleanCode, newPassword)
+
+      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
+      const userIdx = localUsers.findIndex((u: any) => u.email?.toLowerCase() === cleanEmail)
+      if (userIdx !== -1) {
+        localUsers[userIdx].password = newPassword
+        localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
+      }
+
+      saveRegisteredPassword(null, cleanEmail, newPassword)
       return { error: null }
     } catch (err: any) {
-      return { error: null }
+      return {
+        error: new Error(err?.message || "Tasdiqlash kodi yaroqsiz yoki muddati o'tgan."),
+      }
     }
   }
 
@@ -921,6 +957,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearSessionLoginTime()
       clearWelcomeSessionFlags()
     } catch (e) {}
+
+    clearBackendSession().catch(() => {})
 
     setUser(null)
     setProfile(null)

@@ -1,56 +1,73 @@
 import { useEffect, useState, useRef, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Plus, Search, RefreshCw, Phone, Calendar, Paperclip, Loader2,
-  Clock, CheckCircle2, DollarSign, TrendingUp, Sparkles, User, Users, Briefcase,
-  Layers, Lock, ShieldCheck, Tag, Trash2, AlertTriangle, Plane, Smartphone,
-  Radio, Ticket, Globe, Compass, Archive, ArrowRight, LayoutGrid, List,
-  ChevronLeft, ChevronRight, Car, Edit2, BarChart3
+  Plus,
+  Phone,
+  Paperclip,
+  Loader2,
+  Clock,
+  Sparkles,
+  User,
+  Lock,
+  ShieldCheck,
+  Smartphone,
+  Radio,
+  Plane,
 } from 'lucide-react'
 import EditClientModal from '../../components/modals/EditClientModal'
 import MonthlyHistoryModal from '../../components/modals/MonthlyHistoryModal'
+import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import { useMonthlyFinancials } from '../../hooks/useMonthlyFinancials'
 import {
   useClients,
   useCreateClient,
   useDeleteClient,
   useArchiveClient,
-  useArchiveDayClients,
   useClearAllClients,
   usePartitionStats,
   useRunPartitionSweep,
 } from '../../hooks/useClients'
-import {
-  determineClientPartitionBlock,
-  PARTITION_BLOCKS_META,
-  PartitionBlockName,
-} from '../../lib/partitionManager'
+import { determineClientPartitionBlock, PartitionBlockName } from '../../lib/partitionManager'
 import { useProfiles } from '../../hooks/useProfiles'
 import { useServices, useCreateService } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
 import { useAuth } from '../../contexts/AuthContext'
 import { useQueryClient } from '@tanstack/react-query'
-import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
-import { TableSkeleton } from '../../components/ui/Skeleton'
-import { EmptyState } from '../../components/ui/States'
+import ClientsPageHero from '../../components/clients/ClientsPageHero'
+import ClientsKpiCards from '../../components/clients/ClientsKpiCards'
+import ClientsPartitionPanel from '../../components/clients/ClientsPartitionPanel'
+import ClientsFilterToolbar, {
+  type ClientsScopeFilter,
+  type ClientsSortBy,
+} from '../../components/clients/ClientsFilterToolbar'
+import ClientsDataView from '../../components/clients/ClientsDataView'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { format, isToday } from 'date-fns'
 import toast from 'react-hot-toast'
-import type { Client, ClientStatus, FlightDetails, SimDetails } from '../../types'
-import { collection, onSnapshot, addDoc } from 'firebase/firestore'
+import type { Client, FlightDetails, SimDetails } from '../../types'
+import { collection, addDoc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { buildStoragePath } from '../../lib/storage'
-import { SERVICES_LIST, SERVICE_CATEGORIES, formatUzbekCurrency, ServiceDefinition, findServiceByName } from '../../lib/services'
+import {
+  SERVICES_LIST,
+  SERVICE_CATEGORIES,
+  formatUzbekCurrency,
+  findServiceByName,
+} from '../../lib/services'
 import { FlightDatePicker } from '../../components/ui/FlightDatePicker'
 import { ServiceSelector } from '../../components/ui/ServiceSelector'
-import { computeManagerCommissions, persistManagerCommission, calculateClientFinancials } from '../../lib/commission'
+import {
+  computeManagerCommissions,
+  persistManagerCommission,
+  calculateClientFinancials,
+} from '../../lib/commission'
 import { showManagerCommissionToast } from '../../components/notifications/ManagerCommissionToast'
-import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import { canUserManageClient, canUserManageSystemData, isSuperAdminUser } from '../../lib/authAccessControl'
+import { toSafeDate, isSafeToday, toSafeTimeMs } from '../../lib/dateUtils'
+import { format } from 'date-fns'
 import clsx from 'clsx'
 
 const clientSchema = z.object({
@@ -59,10 +76,10 @@ const clientSchema = z.object({
   phone: z.string().optional().or(z.literal('')),
   service_type: z.string().min(1, 'Xizmat turi tanlanishi shart'),
   service_cost: z.number().default(0),
-  service_price: z.number().min(0, 'Summa 0 dan kam bo\'lmasligi kerak'),
+  service_price: z.number().min(0, "Summa 0 dan kam bo'lmasligi kerak"),
   status: z.enum(['active', 'inactive', 'pending', 'completed', 'expired', 'blocked']).default('pending'),
   notes: z.string().optional(),
-  assigned_to: z.string().min(1, 'Mas\'ul hodim tanlanishi shart'),
+  assigned_to: z.string().min(1, "Mas'ul hodim tanlanishi shart"),
 })
 
 type ClientForm = z.infer<typeof clientSchema>
@@ -72,15 +89,8 @@ interface PendingFile {
   label: string
 }
 
-const statuses = [
-  { value: 'all', label: 'Barchasi' },
-  { value: 'pending', label: 'Kutilmoqda' },
-  { value: 'completed', label: 'Bajarildi' },
-  { value: 'active', label: 'Faol' },
-]
-
 export default function ClientsPage() {
-  const { t, language } = useI18n()
+  const { t } = useI18n()
   const { user, profile } = useAuth()
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -88,15 +98,41 @@ export default function ClientsPage() {
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
-  const [scopeFilter, setScopeFilter] = useState<'today' | 'pending' | 'all'>('today')
+  const [scopeFilter, setScopeFilter] = useState<ClientsScopeFilter>('today')
+  const [dateFilter, setDateFilter] = useState('')
+  const [sortBy, setSortBy] = useState<ClientsSortBy>('newest')
+  const [selectedBlock, setSelectedBlock] = useState<PartitionBlockName>('all')
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table')
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+
+  const [searchParams, setSearchParams] = useSearchParams()
   const [addOpen, setAddOpen] = useState(false)
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'new') {
+      setAddOpen(true)
+      const next = new URLSearchParams(searchParams)
+      next.delete('action')
+      next.delete('mode')
+      setSearchParams(next, { replace: true })
+    }
+  }, [searchParams, setSearchParams])
+
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [selectedManagerId, setSelectedManagerId] = useState<string | undefined>(undefined)
   const [deleteTarget, setDeleteTarget] = useState<Client | null>(null)
+  const [archiveTarget, setArchiveTarget] = useState<Client | null>(null)
+  const [bulkAction, setBulkAction] = useState<'archive' | 'delete' | null>(null)
+  const [bulkProcessing, setBulkProcessing] = useState(false)
+  const [clearAllOpen, setClearAllOpen] = useState(false)
+  const [editingClient, setEditingClient] = useState<Client | null>(null)
+  const [monthlyHistoryOpen, setMonthlyHistoryOpen] = useState(false)
+
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
   const [uploading, setUploading] = useState(false)
 
-  // Flight specific details state
   const [flightDetails, setFlightDetails] = useState<FlightDetails>({
     iata_route: '',
     flight_date: '',
@@ -108,10 +144,49 @@ export default function ClientsPage() {
   })
   const [passengerCount, setPassengerCount] = useState<number>(1)
   const [passengersList, setPassengersList] = useState<Array<{ name: string; passport?: string; phone?: string }>>([
-    { name: '', passport: '', phone: '' }
+    { name: '', passport: '', phone: '' },
   ])
 
-  // Helpers for comma formatted money inputs (e.g. 1,000,000)
+  const [simDetails, setSimDetails] = useState<SimDetails>({
+    operator: '',
+    phone_number: '',
+  })
+
+  const [addServiceOpen, setAddServiceOpen] = useState(false)
+  const [newServiceName, setNewServiceName] = useState('')
+  const [newServiceCategory, setNewServiceCategory] = useState('Davlat xizmatlari')
+  const [newServiceKirim, setNewServiceKirim] = useState<number | string>('')
+  const [newServiceChiqim, setNewServiceChiqim] = useState<number | string>('')
+  const [creatingService, setCreatingService] = useState(false)
+
+  const { data: partitionStats } = usePartitionStats()
+  const runSweepMutation = useRunPartitionSweep()
+
+  // Fetch all active clients (filter/search applied cleanly in memory for fast response & accurate block counts)
+  const {
+    data: rawClients = [],
+    isLoading,
+    isFetching,
+    error,
+    refetch,
+  } = useClients({
+    status: 'all',
+  })
+
+  const { data: profiles } = useProfiles()
+  const { data: dynamicServices = SERVICES_LIST } = useServices()
+  const createServiceMutation = useCreateService()
+  const createClient = useCreateClient()
+  const deleteClient = useDeleteClient()
+  const archiveClientMutation = useArchiveClient()
+  const clearAllClients = useClearAllClients()
+  const { currentMonth: monthlyCurrent } = useMonthlyFinancials()
+
+  const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
+  const isAdmin = profile?.role === 'admin' || profile?.role === 'super_admin'
+  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const isSuperAdminOrAdmin = isSuperAdmin || profile?.role === 'admin'
+
   const formatCommaNum = (val: number | string | undefined | null): string => {
     if (val === undefined || val === null || val === '') return ''
     const numStr = String(val).replace(/\D/g, '')
@@ -124,95 +199,101 @@ export default function ClientsPage() {
     return digits ? parseInt(digits, 10) : 0
   }
 
-  // SIM card specific details state
-  const [simDetails, setSimDetails] = useState<SimDetails>({
-    operator: '',
-    phone_number: '',
-  })
+  // Real counts per database block
+  const blockCounts = useMemo(() => {
+    const active = rawClients.filter((c) => !c.is_archived && !c.deleted_at)
+    let gov = 0
+    let sim = 0
+    let transport = 0
 
-  // Custom service creation modal state
-  const [addServiceOpen, setAddServiceOpen] = useState(false)
-  const [newServiceName, setNewServiceName] = useState('')
-  const [newServiceCategory, setNewServiceCategory] = useState('Davlat xizmatlari')
-  const [newServiceKirim, setNewServiceKirim] = useState<number | string>('')
-  const [newServiceChiqim, setNewServiceChiqim] = useState<number | string>('')
-  const [creatingService, setCreatingService] = useState(false)
+    active.forEach((c) => {
+      const b = c.partition_block || determineClientPartitionBlock(c.service_type, undefined, false)
+      if (b === 'gov_services') gov++
+      else if (b === 'sim_orders') sim++
+      else if (b === 'transport_services') transport++
+    })
 
-  const [selectedBlock, setSelectedBlock] = useState<PartitionBlockName>('all')
-  const { data: partitionStats } = usePartitionStats()
-  const runSweepMutation = useRunPartitionSweep()
-
-  const { data: rawClients = [], isLoading, error, refetch } = useClients({
-    status: statusFilter,
-    search: search || undefined,
-    partitionBlock: selectedBlock,
-  })
-  const { data: profiles } = useProfiles()
-  const { data: dynamicServices = SERVICES_LIST } = useServices()
-  const createServiceMutation = useCreateService()
-  const createClient = useCreateClient()
-  const deleteClient = useDeleteClient()
-  const archiveClientMutation = useArchiveClient()
-  const archiveDayMutation = useArchiveDayClients()
-  const clearAllClients = useClearAllClients()
-  const [clearAllOpen, setClearAllOpen] = useState(false)
-  const [editingClient, setEditingClient] = useState<Client | null>(null)
-  const [monthlyHistoryOpen, setMonthlyHistoryOpen] = useState(false)
-  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table')
-  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
-  const isSuperAdminOrAdmin = isSuperAdmin || profile?.role === 'admin'
-  const { currentMonth: monthlyCurrent } = useMonthlyFinancials()
-
-  // Format full Uzbek date & time (day-month-year, hour:minute)
-  const formatUzDateTime = (dateStr?: string | null) => {
-    if (!dateStr) return '-'
-    try {
-      const d = new Date(dateStr)
-      const monthsUz = [
-        'yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun',
-        'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'
-      ]
-      const day = d.getDate()
-      const month = monthsUz[d.getMonth()]
-      const year = d.getFullYear()
-      const hours = String(d.getHours()).padStart(2, '0')
-      const minutes = String(d.getMinutes()).padStart(2, '0')
-      return `${day}-${month}, ${year} • ${hours}:${minutes}`
-    } catch {
-      return dateStr
+    return {
+      all: partitionStats?.activeCount ?? active.length,
+      gov,
+      sim: Math.max(sim, partitionStats?.simCount ?? 0),
+      transport,
+      flights: partitionStats?.flightsCount ?? 0,
+      archived: partitionStats?.archivedCount ?? 0,
     }
-  }
+  }, [rawClients, partitionStats])
 
-  // Filter clients based on scope and partition block
-  const clients = rawClients.filter((c) => {
-    // If explicitly archived, hide from active daily view unless archived block selected
-    if (c.is_archived && selectedBlock !== 'archived_clients') return false
+  // Apply scope, block, status, search, date filter & sort
+  const clients = useMemo(() => {
+    const q = search.trim().toLowerCase()
 
-    if (selectedBlock !== 'all') {
-      const b = determineClientPartitionBlock(c.service_type, undefined, c.is_archived || false)
-      if ((c.partition_block || b) !== selectedBlock) return false
-    }
+    const filtered = rawClients.filter((c) => {
+      if (c.deleted_at) return false
+      if (c.is_archived && selectedBlock !== 'archived_clients') return false
 
-    if (scopeFilter === 'today') {
-      return c.created_at ? isToday(new Date(c.created_at)) : true
-    }
-    if (scopeFilter === 'pending') {
-      return c.status === 'pending' || c.payment_status === 'pending'
-    }
-    return true
-  })
+      if (selectedBlock !== 'all') {
+        const b = determineClientPartitionBlock(c.service_type, undefined, c.is_archived || false)
+        if ((c.partition_block || b) !== selectedBlock) return false
+      }
 
-  // Pagination for clients (10 items per page)
-  const [currentPage, setCurrentPage] = useState(1)
-  const PAGE_SIZE = 10
+      if (statusFilter !== 'all') {
+        if (statusFilter === 'pending') {
+          if (!(c.status === 'pending' || c.payment_status === 'pending')) return false
+        } else if (statusFilter === 'completed') {
+          if (!(c.status === 'completed' || c.status === 'active' || c.payment_status === 'paid' || c.payment_status === 'completed')) {
+            return false
+          }
+        } else if (c.status !== statusFilter) {
+          return false
+        }
+      }
 
-  // Reset page when filters change
+      if (dateFilter) {
+        const d = toSafeDate(c.created_at)
+        if (!d || format(d, 'yyyy-MM-dd') !== dateFilter) return false
+      } else {
+        if (scopeFilter === 'today') {
+          if (c.created_at && !isSafeToday(c.created_at)) return false
+        } else if (scopeFilter === 'pending') {
+          if (!(c.status === 'pending' || c.payment_status === 'pending')) return false
+        }
+      }
+
+      if (q) {
+        const fullName = `${c.first_name || ''} ${c.last_name || ''}`.toLowerCase()
+        const phone = (c.phone || '').toLowerCase()
+        const srv = (c.service_type || '').toLowerCase()
+        const mgr = (c.manager_name || c.creator_name || '').toLowerCase()
+        if (!fullName.includes(q) && !phone.includes(q) && !srv.includes(q) && !mgr.includes(q)) {
+          return false
+        }
+      }
+
+      return true
+    })
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'oldest') {
+        return toSafeTimeMs(a.created_at) - toSafeTimeMs(b.created_at)
+      }
+      if (sortBy === 'amount_desc') {
+        return calculateClientFinancials(b).revenue - calculateClientFinancials(a).revenue
+      }
+      if (sortBy === 'amount_asc') {
+        return calculateClientFinancials(a).revenue - calculateClientFinancials(b).revenue
+      }
+      return toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at)
+    })
+  }, [rawClients, selectedBlock, statusFilter, dateFilter, scopeFilter, search, sortBy])
+
+  // Reset pagination & selection when filters change
   useEffect(() => {
     setCurrentPage(1)
-  }, [scopeFilter, statusFilter, search, selectedBlock])
+    setSelectedIds([])
+  }, [scopeFilter, statusFilter, search, selectedBlock, dateFilter, sortBy, pageSize])
 
   const totalItems = clients.length
-  const totalPages = Math.ceil(totalItems / PAGE_SIZE) || 1
+  const totalPages = Math.ceil(totalItems / pageSize) || 1
 
   useEffect(() => {
     if (currentPage > totalPages && totalPages > 0) {
@@ -220,15 +301,31 @@ export default function ClientsPage() {
     }
   }, [currentPage, totalPages])
 
-  const startIndex = (currentPage - 1) * PAGE_SIZE
-  const endIndex = Math.min(startIndex + PAGE_SIZE, totalItems)
-
   const paginatedClients = useMemo(() => {
-    return clients.slice(startIndex, startIndex + PAGE_SIZE)
-  }, [clients, startIndex, PAGE_SIZE])
+    const start = (currentPage - 1) * pageSize
+    return clients.slice(start, start + pageSize)
+  }, [clients, currentPage, pageSize])
 
-  const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
-  const isAdmin = profile?.role === 'admin' || profile?.role === 'super_admin'
+  // Real KPI stats computed from active rawClients (so table filtering does not distort KPI summary)
+  const kpiMetrics = useMemo(() => {
+    const active = rawClients.filter((c) => !c.is_archived && !c.deleted_at)
+    const todayList = active.filter((c) => (c.created_at ? isSafeToday(c.created_at) : false))
+    const todayCompleted = todayList.filter(
+      (c) => c.status === 'completed' || c.status === 'active' || c.payment_status === 'paid' || c.payment_status === 'completed'
+    )
+    const todayTotalIncome = todayCompleted.reduce((sum, c) => sum + calculateClientFinancials(c).revenue, 0)
+    const pendingCashierCount = active.filter((c) => c.status === 'pending' || c.payment_status === 'pending').length
+
+    return {
+      todayTotalIncome,
+      todayCompletedCount: todayCompleted.length,
+      pendingCashierCount,
+    }
+  }, [rawClients])
+
+  const myStats = useMemo(() => {
+    return computeManagerCommissions(userId, profile?.full_name || '', rawClients)
+  }, [userId, profile?.full_name, rawClients])
 
   const form = useForm<ClientForm>({
     resolver: zodResolver(clientSchema),
@@ -245,47 +342,75 @@ export default function ClientsPage() {
     },
   })
 
-  // Keep assigned_to updated with logged in manager profile
   useEffect(() => {
     if (userId && (!form.getValues('assigned_to') || !isAdmin)) {
       form.setValue('assigned_to', userId)
     }
   }, [userId, isAdmin, form])
 
-  // Watch service selection to auto-fill kirim & chiqim
   const selectedServiceName = form.watch('service_type')
   const currentCost = form.watch('service_cost') || 0
   const currentPrice = form.watch('service_price') || 0
   const currentProfit = currentPrice - currentCost
 
-  const currentServiceObj = dynamicServices.find(s => s.name.toLowerCase() === selectedServiceName?.toLowerCase()) || findServiceByName(selectedServiceName, dynamicServices)
-  const isFlightService = currentServiceObj?.serviceKind === 'flight' || selectedServiceName?.toLowerCase().includes('avia') || selectedServiceName?.toLowerCase().includes('chipta')
-  const isSimService = currentServiceObj?.serviceKind === 'sim' || selectedServiceName?.toLowerCase().includes('sim')
+  const currentServiceObj =
+    dynamicServices.find((s) => s.name.toLowerCase() === selectedServiceName?.toLowerCase()) ||
+    findServiceByName(selectedServiceName, dynamicServices)
+  const isFlightService =
+    currentServiceObj?.serviceKind === 'flight' ||
+    selectedServiceName?.toLowerCase().includes('avia') ||
+    selectedServiceName?.toLowerCase().includes('chipta')
+  const isSimService =
+    currentServiceObj?.serviceKind === 'sim' || selectedServiceName?.toLowerCase().includes('sim')
   const isGovService = currentServiceObj?.isGov ?? (!isFlightService && !isSimService && currentCost > 0)
 
   const handleServiceChange = (serviceName: string) => {
-    const found = dynamicServices.find((s) => s.name === serviceName) || findServiceByName(serviceName, dynamicServices)
+    const found =
+      dynamicServices.find((s) => s.name === serviceName) || findServiceByName(serviceName, dynamicServices)
     if (found) {
       form.setValue('service_type', found.name)
       if (found.isGov) {
         form.setValue('service_cost', found.chiqim)
         form.setValue('service_price', found.kirim)
-      } else {
-        if (form.getValues('service_price') === 0) {
-          form.setValue('service_cost', found.chiqim || 0)
-          form.setValue('service_price', found.kirim || 0)
-        }
+      } else if (form.getValues('service_price') === 0) {
+        form.setValue('service_cost', found.chiqim || 0)
+        form.setValue('service_price', found.kirim || 0)
       }
     } else {
       form.setValue('service_type', serviceName)
     }
   }
 
-  // Handle adding new custom service (Restricted to Administrator)
+  const handleOpenNewClient = () => {
+    form.reset({
+      first_name: '',
+      last_name: '',
+      phone: '',
+      service_type: '',
+      service_cost: 0,
+      service_price: 0,
+      status: 'pending',
+      assigned_to: userId,
+      notes: '',
+    })
+    setPendingFiles([])
+    setFlightDetails({
+      iata_route: '',
+      flight_date: '',
+      flight_time: '08:30',
+      airline: '',
+      flight_number: '',
+      pnr: '',
+      ticket_number: '',
+    })
+    setPassengerCount(1)
+    setPassengersList([{ name: '', passport: '', phone: '' }])
+    setSimDetails({ operator: '', phone_number: '' })
+    setAddOpen(true)
+  }
+
   const handleAddNewService = async (e?: React.FormEvent) => {
-    if (e && typeof e.preventDefault === 'function') {
-      e.preventDefault()
-    }
+    if (e && typeof e.preventDefault === 'function') e.preventDefault()
     if (!canUserManageSystemData(profile, user?.email)) {
       toast.error("Tizimdagi xizmatlar katalogini faqat administrator o'zgartira oladi!")
       setAddServiceOpen(false)
@@ -295,18 +420,12 @@ export default function ClientsPage() {
       toast.error('Xizmat nomi kiritilishi shart')
       return
     }
-
     const kirimDigits = String(newServiceKirim).replace(/\D/g, '')
     if (!kirimDigits) {
       toast.error("Mijoz to'lovi (Kirim) kiritilishi shart")
       return
     }
     const price = parseInt(kirimDigits, 10)
-    if (isNaN(price) || price < 0) {
-      toast.error("Mijoz to'lovi (Kirim) to'g'ri kiritilishi shart")
-      return
-    }
-
     const chiqimDigits = String(newServiceChiqim).replace(/\D/g, '')
     const cost = chiqimDigits ? parseInt(chiqimDigits, 10) : 0
 
@@ -321,42 +440,24 @@ export default function ClientsPage() {
         isCustom: true,
         serviceKind: 'standard',
       })
-
-      // Immediately select the newly created service in the client form
       form.setValue('service_type', created.name)
       form.setValue('service_cost', created.chiqim)
       form.setValue('service_price', created.kirim)
-
-      // Reset modal inputs & close
       setNewServiceName('')
       setNewServiceCategory('Davlat xizmatlari')
       setNewServiceKirim('')
       setNewServiceChiqim('')
       setAddServiceOpen(false)
-    } catch (err: any) {
+    } catch (err) {
       console.error('handleAddNewService failed:', err)
     } finally {
       setCreatingService(false)
     }
   }
 
-  // Statistics calculation for current manager & team
-  const todayClients = (clients || []).filter((c) => isToday(new Date(c.created_at)))
-  const todayCompleted = todayClients.filter((c) => c.status === 'completed' || c.status === 'active')
-  const todayTotalIncome = todayCompleted.reduce((sum, c) => sum + Number(c.service_price || c.amount || 0), 0)
-  const todayPendingCount = todayClients.filter((c) => c.status === 'pending').length
-
-  // Dynamic 40% commission calculation for current user/manager
-  const myStats = useMemo(() => {
-    return computeManagerCommissions(userId, profile?.full_name || '', rawClients)
-  }, [userId, profile?.full_name, rawClients])
-
   const handleFileAdd = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
-    setPendingFiles((prev) => [
-      ...prev,
-      ...files.map((f) => ({ file: f, label: f.name })),
-    ])
+    setPendingFiles((prev) => [...prev, ...files.map((f) => ({ file: f, label: f.name }))])
     e.target.value = ''
   }
 
@@ -388,8 +489,7 @@ export default function ClientsPage() {
   const onSubmit = async (data: ClientForm) => {
     setUploading(true)
     try {
-      // Non-admins must strictly assign to themselves
-      const assignedManagerId = isAdmin ? (data.assigned_to || userId) : userId
+      const assignedManagerId = isAdmin ? data.assigned_to || userId : userId
       const assignedProfile = profiles?.find((p) => p.id === assignedManagerId) || profile
       const managerFullName = assignedProfile?.full_name || profile?.full_name || user?.displayName || 'Menejer'
       const managerPhone = assignedProfile?.phone || profile?.phone || null
@@ -397,24 +497,31 @@ export default function ClientsPage() {
       const price = Number(data.service_price) || 0
       const cost = Number(data.service_cost) || 0
       const netProfit = Math.max(0, price - cost)
-      const managerCommission = Math.round(netProfit * 0.40)
+      const managerCommission = Math.round(netProfit * 0.4)
 
-      const finalPassengers: Array<{ name: string; passport?: string; phone?: string }> = passengerCount >= 2
-        ? passengersList.slice(0, passengerCount).map((p, idx) => ({
-            name: p?.name?.trim() || (idx === 0 ? `${data.first_name} ${data.last_name || ''}`.trim() : `Yo'lovchi ${idx + 1}`),
-            passport: p?.passport?.trim() || undefined,
-            phone: p?.phone?.trim() || (idx === 0 ? (data.phone || undefined) : undefined),
-          }))
-        : [{
-            name: `${data.first_name} ${data.last_name || ''}`.trim(),
-            phone: data.phone || undefined,
-          }]
+      const finalPassengers: Array<{ name: string; passport?: string; phone?: string }> =
+        passengerCount >= 2
+          ? passengersList.slice(0, passengerCount).map((p, idx) => ({
+              name:
+                p?.name?.trim() ||
+                (idx === 0 ? `${data.first_name} ${data.last_name || ''}`.trim() : `Yo'lovchi ${idx + 1}`),
+              passport: p?.passport?.trim() || undefined,
+              phone: p?.phone?.trim() || (idx === 0 ? data.phone || undefined : undefined),
+            }))
+          : [
+              {
+                name: `${data.first_name} ${data.last_name || ''}`.trim(),
+                phone: data.phone || undefined,
+              },
+            ]
 
-      const enrichedFlightDetails: FlightDetails | null = isFlightService ? {
-        ...flightDetails,
-        passenger_count: passengerCount,
-        passengers: finalPassengers,
-      } : null
+      const enrichedFlightDetails: FlightDetails | null = isFlightService
+        ? {
+            ...flightDetails,
+            passenger_count: passengerCount,
+            passengers: finalPassengers,
+          }
+        : null
 
       const result = await createClient.mutateAsync({
         first_name: data.first_name,
@@ -428,43 +535,47 @@ export default function ClientsPage() {
         manager_commission_rate: 40,
         manager_commission_amount: managerCommission,
         manager_commission_status: 'earned',
-        status: data.status || 'pending',
+        status: data.status === 'completed' ? 'pending' : (data.status || 'pending'),
+        workflow_stage: 'created',
         payment_status: 'pending',
         assigned_to: assignedManagerId,
         created_by: userId,
         manager_name: managerFullName,
         manager_phone: managerPhone,
         creator_name: profile?.full_name || user?.displayName || managerFullName,
-        creator_profile: (profile ? {
-          id: profile.id,
-          full_name: profile.full_name,
-          role: profile.role,
-          phone: profile.phone || null,
-          email: profile.email || null,
-          is_active: profile.is_active !== false,
-          language: profile.language || 'uz',
-          avatar_url: profile.avatar_url || null,
-          created_at: profile.created_at || new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        } : undefined),
-        assigned_profile: (assignedProfile ? {
-          id: assignedProfile.id,
-          full_name: assignedProfile.full_name,
-          role: assignedProfile.role,
-          phone: assignedProfile.phone || null,
-          email: assignedProfile.email || null,
-          is_active: assignedProfile.is_active !== false,
-          language: assignedProfile.language || 'uz',
-          avatar_url: assignedProfile.avatar_url || null,
-          created_at: assignedProfile.created_at || new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        } : undefined),
+        creator_profile: profile
+          ? {
+              id: profile.id,
+              full_name: profile.full_name,
+              role: profile.role,
+              phone: profile.phone || null,
+              email: profile.email || null,
+              is_active: profile.is_active !== false,
+              language: profile.language || 'uz',
+              avatar_url: profile.avatar_url || null,
+              created_at: profile.created_at || new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            }
+          : undefined,
+        assigned_profile: assignedProfile
+          ? {
+              id: assignedProfile.id,
+              full_name: assignedProfile.full_name,
+              role: assignedProfile.role,
+              phone: assignedProfile.phone || null,
+              email: assignedProfile.email || null,
+              is_active: assignedProfile.is_active !== false,
+              language: assignedProfile.language || 'uz',
+              avatar_url: assignedProfile.avatar_url || null,
+              created_at: assignedProfile.created_at || new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            }
+          : undefined,
         notes: data.notes || null,
         flight_details: enrichedFlightDetails,
         sim_details: isSimService ? simDetails : null,
       })
 
-      // Sync with dedicated Aviabiletlar (flight_tickets) collection
       if (isFlightService) {
         try {
           await addDoc(collection(db, 'flight_tickets'), {
@@ -480,8 +591,8 @@ export default function ClientsPage() {
             ticket_number: flightDetails.ticket_number || null,
             passenger_count: passengerCount,
             passengers: finalPassengers,
-            price: price,
-            cost: cost,
+            price,
+            cost,
             net_profit: netProfit,
             manager_id: assignedManagerId,
             manager_name: managerFullName,
@@ -498,24 +609,22 @@ export default function ClientsPage() {
 
       await uploadFiles(result.id)
 
-      // Persist 40% commission to manager's profile
       const commissionResult = await persistManagerCommission(assignedManagerId, {
         clientId: result.id,
         clientName: `${data.first_name} ${data.last_name || ''}`.trim(),
         serviceType: data.service_type,
         revenue: price,
-        cost: cost,
-        netProfit: netProfit,
+        cost,
+        netProfit,
         commission: managerCommission,
       })
 
-      // Pop Toastify-style rich notification showing manager's 40% share
       showManagerCommissionToast({
         clientName: `${data.first_name} ${data.last_name || ''}`.trim(),
         serviceType: data.service_type,
         revenue: price,
-        cost: cost,
-        netProfit: netProfit,
+        cost,
+        netProfit,
         commission: managerCommission,
         dailyTotal: commissionResult?.updatedDailyCommission,
         onViewDetails: () => {
@@ -533,7 +642,7 @@ export default function ClientsPage() {
           description: `Yangi ariza: ${data.first_name} ${data.last_name} (${data.service_type}) | Sof foyda: ${netProfit} so'm, Menejer ulushi (40%): ${managerCommission} so'm`,
           created_at: new Date().toISOString(),
         })
-      } catch (e) {}
+      } catch {}
 
       toast.success('Ariza kassa terminaliga yuborildi')
       qc.invalidateQueries({ queryKey: ['clients'] })
@@ -541,32 +650,6 @@ export default function ClientsPage() {
       qc.invalidateQueries({ queryKey: ['profiles'] })
       qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
       setAddOpen(false)
-
-      setFlightDetails({
-        iata_route: '',
-        flight_date: '',
-        airline: '',
-        flight_number: '',
-        pnr: '',
-        ticket_number: '',
-      })
-      setSimDetails({
-        operator: '',
-        phone_number: '',
-      })
-      
-      const defaultSrv = dynamicServices[0] || SERVICES_LIST[0]
-      form.reset({
-        first_name: '',
-        last_name: '',
-        phone: '',
-        service_type: defaultSrv.name,
-        service_cost: defaultSrv.chiqim,
-        service_price: defaultSrv.kirim,
-        status: 'pending',
-        assigned_to: userId,
-        notes: '',
-      })
       setPendingFiles([])
     } catch (err: any) {
       toast.error(err.message || 'Xatolik yuz berdi')
@@ -577,1269 +660,252 @@ export default function ClientsPage() {
 
   const onDelete = async () => {
     if (!deleteTarget) return
-    if (!canUserManageClient(profile, deleteTarget)) {
+    if (!canUserManageClient(profile, deleteTarget, user?.email)) {
       toast.error("Siz faqat o'zingiz qo'shgan arizalarni o'chira olasiz!")
       setDeleteTarget(null)
       return
     }
     try {
       await deleteClient.mutateAsync(deleteTarget.id)
-      toast.success('Mijoz arizasi o\'chirildi')
+      toast.success("Mijoz arizasi o'chirildi")
       setDeleteTarget(null)
     } catch (err: any) {
-      toast.error(err.message || 'O\'chirishda xatolik')
+      toast.error(err.message || "O'chirishda xatolik")
+    }
+  }
+
+  const onConfirmArchive = async () => {
+    if (!archiveTarget) return
+    try {
+      await archiveClientMutation.mutateAsync({ id: archiveTarget.id, is_archived: true })
+      setArchiveTarget(null)
+    } catch (err: any) {
+      toast.error(err.message || "Arxivga o'tkazishda xatolik")
+    }
+  }
+
+  // Export CSV (selected or filtered list)
+  const exportToCsv = (rows: Client[]) => {
+    if (!rows.length) {
+      toast.error("Eksport qilish uchun ma'lumot yo'q")
+      return
+    }
+    const headers = [
+      'Mijoz',
+      'Telefon',
+      'Xizmat turi',
+      'Kirim',
+      'Chiqim',
+      'Sof Foyda',
+      'Ulush (40%)',
+      'Status',
+      "Mas'ul menejer",
+      'Sana',
+    ]
+    const csvRows = rows.map((c) => {
+      const fin = calculateClientFinancials(c)
+      const mgr =
+        c.manager_name ||
+        c.creator_name ||
+        profiles?.find((p) => p.id === c.assigned_to || p.id === c.created_by)?.full_name ||
+        'Menejer'
+      const statusLabel = c.status === 'pending' || c.payment_status === 'pending' ? 'Kutilmoqda' : 'Bajarildi'
+      const safeDate = toSafeDate(c.created_at) ? format(toSafeDate(c.created_at)!, 'dd.MM.yyyy HH:mm') : ''
+      return [
+        `"${`${c.first_name || ''} ${c.last_name || ''}`.trim().replace(/"/g, '""')}"`,
+        `"${(c.phone || '').replace(/"/g, '""')}"`,
+        `"${(c.service_type || '').replace(/"/g, '""')}"`,
+        fin.revenue,
+        fin.cost,
+        fin.netProfit,
+        fin.commission,
+        `"${statusLabel}"`,
+        `"${mgr.replace(/"/g, '""')}"`,
+        `"${safeDate}"`,
+      ].join(',')
+    })
+
+    const csvContent = '\uFEFF' + [headers.join(','), ...csvRows].join('\n')
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', `sak_prime_arizalar_${format(new Date(), 'yyyy-MM-dd')}.csv`)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    toast.success(`${rows.length} ta ariza Excel (CSV) formatida yuklab olindi`)
+  }
+
+  const handleToggleSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
+  }
+
+  const handleToggleSelectAll = () => {
+    const pageIds = paginatedClients.map((c) => c.id)
+    const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id))
+    if (allSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)))
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])))
+    }
+  }
+
+  const handleConfirmBulkAction = async () => {
+    if (!bulkAction || !selectedIds.length) return
+    const selectedClients = clients.filter((c) => selectedIds.includes(c.id))
+    const manageable = selectedClients.filter((c) => canUserManageClient(profile, c, user?.email))
+    if (!manageable.length) {
+      toast.error("Tanlangan arizalarni o'zgartirish uchun ruxsatingiz yo'q")
+      setBulkAction(null)
+      return
+    }
+
+    setBulkProcessing(true)
+    try {
+      let successCount = 0
+      for (const c of manageable) {
+        if (bulkAction === 'archive') {
+          await archiveClientMutation.mutateAsync({ id: c.id, is_archived: true })
+          successCount++
+        } else if (bulkAction === 'delete') {
+          await deleteClient.mutateAsync(c.id)
+          successCount++
+        }
+      }
+      toast.success(
+        bulkAction === 'archive'
+          ? `${successCount} ta ariza arxivga o'tkazildi`
+          : `${successCount} ta ariza o'chirildi`
+      )
+      setSelectedIds([])
+      setBulkAction(null)
+    } catch (err: any) {
+      toast.error(err?.message || 'Amalni bajarishda xatolik')
+    } finally {
+      setBulkProcessing(false)
     }
   }
 
   return (
-    <div className="space-y-6">
-      {/* Top Header & Fast Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className={clsx("text-2xl font-black tracking-tight", isSuperAdmin ? "text-white" : "text-neutral-900")}>
-            Mijozlar & Arizalar
-          </h1>
-          <p className={clsx("text-sm mt-1", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
-            Kunlik mijozlar arizalarini qabul qilish va xizmat ko'rsatish
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Manager 40% Commission Profile Button */}
-          <button
-            onClick={() => {
-              setSelectedManagerId(userId)
-              setProfileModalOpen(true)
-            }}
-            className={clsx(
-              "px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs hover:shadow border",
-              isSuperAdmin
-                ? "bg-slate-900/90 text-emerald-300 border-emerald-500/40 hover:bg-slate-800"
-                : "bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-100 hover:from-emerald-100 hover:to-teal-200 text-emerald-950 border-emerald-300"
-            )}
-            title="Mening 40% ulushlarim va profilingiz"
-          >
-            <Sparkles size={16} className="text-emerald-500" />
-            <span>Mening 40% Ulushim ({formatUzbekCurrency(myStats.todayCommission)})</span>
-          </button>
+    <div className="max-w-[1440px] mx-auto space-y-5 pb-8">
+      {/* 1. Gradient Hero Page Header */}
+      <ClientsPageHero
+        todayCommission={myStats.todayCommission}
+        isSuperAdminOrAdmin={isSuperAdminOrAdmin}
+        onOpenCommissionProfile={() => {
+          setSelectedManagerId(userId)
+          setProfileModalOpen(true)
+        }}
+        onOpenNewClient={handleOpenNewClient}
+        onOpenClearAll={() => setClearAllOpen(true)}
+      />
 
-          {/* Clear Database button for Super Admin / Admin */}
-          {isSuperAdminOrAdmin && (
-            <button
-              onClick={() => setClearAllOpen(true)}
-              className={clsx(
-                "px-3.5 py-2.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all shadow-2xs hover:shadow-xs",
-                isSuperAdmin
-                  ? "bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border-rose-500/30"
-                  : "bg-danger-50 hover:bg-danger-100 text-danger-700 border-danger-200"
-              )}
-              title="Barcha mijozlarni o'chirish va bazani 0 ga tenglashtirish"
-            >
-              <Trash2 size={15} className={isSuperAdmin ? "text-rose-400" : "text-danger-600"} />
-              <span>Bazani tozalash (0 ga)</span>
-            </button>
-          )}
+      {/* 2. Five Financial Overview KPI Cards */}
+      <ClientsKpiCards
+        monthLabel={monthlyCurrent?.label || 'Shu oy'}
+        monthlyRevenue={monthlyCurrent?.revenue || 0}
+        monthlyTotalEntered={monthlyCurrent?.totalEntered || 0}
+        prevMonthDeltaPct={monthlyCurrent?.prevMonthDeltaPct ?? null}
+        todayCommission={myStats.todayCommission}
+        todayClientsCount={myStats.todayClientsCount}
+        totalCommission={myStats.totalCommission}
+        totalClientsCount={myStats.totalClientsCount}
+        todayTotalIncome={kpiMetrics.todayTotalIncome}
+        todayCompletedCount={kpiMetrics.todayCompletedCount}
+        todayPendingCount={kpiMetrics.pendingCashierCount}
+        onOpenMonthlyHistory={() => setMonthlyHistoryOpen(true)}
+        onOpenManagerProfile={() => {
+          setSelectedManagerId(userId)
+          setProfileModalOpen(true)
+        }}
+        onFilterPending={() => {
+          setDateFilter('')
+          setScopeFilter('pending')
+        }}
+      />
 
-          {/* New Client Button */}
-          <button
-            className="btn-primary flex items-center gap-2 shadow-sm hover:shadow"
-            onClick={() => {
-              form.reset({
-                first_name: '',
-                last_name: '',
-                phone: '',
-                service_type: '',
-                service_cost: 0,
-                service_price: 0,
-                status: 'pending',
-                assigned_to: userId,
-                notes: '',
-              })
-              setPendingFiles([])
-              setAddOpen(true)
-            }}
-          >
-            <Plus size={18} />
-            <span>Yangi ariza qo'shish</span>
-          </button>
-        </div>
-      </div>
+      {/* 3. Database Partitioning Section */}
+      <ClientsPartitionPanel
+        selectedBlock={selectedBlock}
+        onSelectBlock={(block) => setSelectedBlock(block)}
+        onNavigateFlights={() => navigate('/flights')}
+        onNavigateArchive={() => navigate('/archive')}
+        partitionStats={partitionStats}
+        blockCounts={blockCounts}
+        isOptimizing={runSweepMutation.isPending}
+        onOptimizeBlocks={() => runSweepMutation.mutate()}
+      />
 
-      {/* Live Manager Commission & Financial Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {/* Card 1: Current Month Revenue & Database Entries (Clickable -> Previous Months History) */}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => setMonthlyHistoryOpen(true)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              setMonthlyHistoryOpen(true)
-            }
-          }}
-          className={clsx(
-            "p-4 rounded-2xl cursor-pointer hover:shadow-md transition-all group border flex flex-col justify-between",
-            isSuperAdmin
-              ? "bg-[#0D1629] border-sky-500/35 text-slate-100 shadow-md hover:border-sky-400/60"
-              : "bg-white border-sky-200/90 shadow-2xs hover:border-sky-300"
-          )}
-          title="Oldingi oylar tushumi va baza aylanmasini ko'rish"
-        >
-          <div className="flex items-center justify-between mb-2">
-            <span className={clsx("text-[11px] font-bold uppercase tracking-wider truncate", isSuperAdmin ? "text-sky-400" : "text-sky-800")}>
-              {monthlyCurrent?.label || 'Shu oy'} Tushumi
-            </span>
-            <div className="w-8 h-8 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform shrink-0">
-              <BarChart3 size={16} />
-            </div>
-          </div>
-          <p className={clsx("text-2xl font-black tracking-tight tabular-nums", isSuperAdmin ? "text-sky-300" : "text-sky-700")}>
-            {formatUzbekCurrency(monthlyCurrent?.revenue || 0)}
-          </p>
-          <div className={clsx("mt-2 text-xs font-medium flex items-center justify-between gap-2 tabular-nums", isSuperAdmin ? "text-slate-300" : "text-neutral-600")}>
-            <span className="truncate">Bazaga kiritilgan:</span>
-            <span className="font-bold shrink-0">{formatUzbekCurrency(monthlyCurrent?.totalEntered || 0)}</span>
-          </div>
-          <p className={clsx("text-[11px] mt-1 font-semibold flex items-center gap-1", isSuperAdmin ? "text-sky-400" : "text-sky-600")}>
-            <span>Oldingi oylarni ko'rish</span>
-            <ArrowRight size={11} />
-          </p>
-        </div>
+      {/* 4. Filter & Control Toolbar */}
+      <ClientsFilterToolbar
+        scopeFilter={scopeFilter}
+        onScopeChange={(scope) => {
+          setDateFilter('')
+          setScopeFilter(scope)
+        }}
+        search={search}
+        onSearchChange={setSearch}
+        statusFilter={statusFilter}
+        onStatusFilterChange={setStatusFilter}
+        dateFilter={dateFilter}
+        onDateFilterChange={(d) => {
+          setDateFilter(d)
+          if (d) setScopeFilter('all')
+        }}
+        sortBy={sortBy}
+        onSortByChange={setSortBy}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        isFetching={isFetching}
+        onRefresh={() => refetch()}
+        onExportCsv={() => exportToCsv(clients)}
+        canExport={clients.length > 0}
+      />
 
-        {/* Card 2: Today's 40% Commission for Manager */}
-        <div
-          onClick={() => {
-            setSelectedManagerId(userId)
-            setProfileModalOpen(true)
-          }}
-          className={clsx(
-            "p-4 rounded-2xl cursor-pointer hover:shadow-md transition-all group border",
-            isSuperAdmin
-              ? "bg-[#0D1629] border-emerald-500/30 text-slate-100 shadow-md"
-              : "bg-white border-emerald-200/90 shadow-2xs hover:border-emerald-300"
-          )}
-        >
-          <div className="flex items-center justify-between mb-2">
-            <span className={clsx("text-[11px] font-bold uppercase tracking-wider", isSuperAdmin ? "text-emerald-400" : "text-emerald-800")}>
-              Bugungi 40% Ulushingiz
-            </span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
-              <Sparkles size={16} />
-            </div>
-          </div>
-          <p className={clsx("text-2xl font-black tracking-tight tabular-nums", isSuperAdmin ? "text-emerald-400" : "text-emerald-700")}>
-            +{formatUzbekCurrency(myStats.todayCommission)}
-          </p>
-          <div className={clsx("mt-2 text-xs font-medium flex items-center justify-between tabular-nums", isSuperAdmin ? "text-slate-300" : "text-emerald-700")}>
-            <span>Bugungi arizalaringiz:</span>
-            <span className="font-bold">{myStats.todayClientsCount} ta</span>
-          </div>
-          <p className={clsx("text-[11px] mt-1 font-semibold flex items-center gap-1", isSuperAdmin ? "text-emerald-400" : "text-emerald-600")}>
-            <span>Batafsil hisobotni ko'rish</span>
-            <ArrowRight size={11} />
-          </p>
-        </div>
-
-        {/* Card 3: Total Accumulated 40% Commission */}
-        <div
-          onClick={() => {
-            setSelectedManagerId(userId)
-            setProfileModalOpen(true)
-          }}
-          className={clsx(
-            "p-4 rounded-2xl cursor-pointer hover:shadow-md transition-all group border",
-            isSuperAdmin
-              ? "bg-[#0D1629] border-indigo-500/30 text-slate-100 shadow-md"
-              : "bg-white border-indigo-200/90 shadow-2xs hover:border-indigo-300"
-          )}
-        >
-          <div className="flex items-center justify-between mb-2">
-            <span className={clsx("text-[11px] font-bold uppercase tracking-wider", isSuperAdmin ? "text-indigo-400" : "text-primary-950")}>
-              Umumiy Jamg'arma Ulushingiz
-            </span>
-            <div className="w-8 h-8 rounded-xl bg-primary-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
-              <DollarSign size={16} />
-            </div>
-          </div>
-          <p className={clsx("text-2xl font-black tracking-tight tabular-nums", isSuperAdmin ? "text-indigo-300" : "text-primary-900")}>
-            {formatUzbekCurrency(myStats.totalCommission)}
-          </p>
-          <div className={clsx("mt-2 text-xs font-medium flex items-center justify-between tabular-nums", isSuperAdmin ? "text-slate-300" : "text-primary-800")}>
-            <span>Jami mijozlaringiz:</span>
-            <span className="font-bold">{myStats.totalClientsCount} ta</span>
-          </div>
-          <p className={clsx("text-[11px] mt-1 font-semibold flex items-center gap-1", isSuperAdmin ? "text-indigo-400" : "text-primary-600")}>
-            <span>Profil tarixini ko'rish</span>
-            <ArrowRight size={11} />
-          </p>
-        </div>
-
-        {/* Card 4: Today's Total Income */}
-        <div className={clsx(
-          "p-4 rounded-2xl flex flex-col justify-between border shadow-2xs transition-all",
-          isSuperAdmin ? "bg-[#0D1629] border-slate-800 text-slate-100" : "bg-white border-neutral-200/80 text-neutral-900"
-        )}>
-          <div className="flex items-center justify-between mb-2">
-            <span className={clsx("text-[11px] font-bold uppercase tracking-wider", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
-              Bugungi Jami Tushum
-            </span>
-            <div className={clsx(
-              "w-8 h-8 rounded-xl flex items-center justify-center shadow-xs text-white",
-              isSuperAdmin ? "bg-slate-800 text-slate-200" : "bg-neutral-900"
-            )}>
-              <TrendingUp size={16} />
-            </div>
-          </div>
-          <p className={clsx("text-2xl font-black tracking-tight tabular-nums", isSuperAdmin ? "text-white" : "text-neutral-900")}>
-            {formatUzbekCurrency(todayTotalIncome)}
-          </p>
-          <div className={clsx("mt-2 text-xs flex items-center justify-between tabular-nums", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
-            <span>To'langan arizalar:</span>
-            <span className="font-bold text-emerald-500">{todayCompleted.length} ta</span>
-          </div>
-          <p className={clsx("text-[11px] mt-1 font-medium", isSuperAdmin ? "text-slate-500" : "text-neutral-400")}>Ofis bo'yicha jami kirim</p>
-        </div>
-
-        {/* Card 5: Pending Cashier Count */}
-        <div className={clsx(
-          "p-4 rounded-2xl flex flex-col justify-between border shadow-2xs transition-all",
-          isSuperAdmin ? "bg-[#0D1629] border-amber-500/30 text-slate-100" : "bg-white border-neutral-200/80 text-neutral-900"
-        )}>
-          <div className="flex items-center justify-between mb-2">
-            <span className={clsx("text-[11px] font-bold uppercase tracking-wider", isSuperAdmin ? "text-amber-400" : "text-amber-800")}>
-              Kassada Kutilmoqda
-            </span>
-            <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
-              <Clock size={16} />
-            </div>
-          </div>
-          <p className={clsx("text-2xl font-black tracking-tight tabular-nums", isSuperAdmin ? "text-amber-400" : "text-amber-600")}>
-            {todayPendingCount} ta ariza
-          </p>
-          <div className={clsx("mt-2 text-xs flex items-center justify-between tabular-nums", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
-            <span>To'lov kutilmoqda:</span>
-            <span className="font-bold text-amber-500">{todayPendingCount} ta</span>
-          </div>
-          <p className={clsx("text-[11px] mt-1 font-medium", isSuperAdmin ? "text-slate-500" : "text-neutral-400")}>Kassir to'lovni kutmoqda</p>
-        </div>
-      </div>
-
-      {/* Smart Database Partition Blocks Navigator */}
-      <div className={clsx(
-        "p-4 rounded-2xl border transition-all shadow-2xs space-y-3",
-        isSuperAdmin ? "bg-[#0D1629] border-slate-800" : "bg-white border-neutral-200/90"
-      )}>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className={clsx(
-              "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-2xs",
-              isSuperAdmin ? "bg-indigo-950/80 text-indigo-400 border border-indigo-800/60" : "bg-indigo-50 text-indigo-700 border border-indigo-200"
-            )}>
-              <Layers size={18} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className={clsx("text-xs sm:text-sm font-black tracking-tight", isSuperAdmin ? "text-white" : "text-neutral-900")}>
-                  Ma'lumotlar Bazasi Bloklari (Database Partitioning)
-                </h3>
-                <span className={clsx(
-                  "text-[10px] font-extrabold px-2 py-0.5 rounded-full border",
-                  isSuperAdmin ? "bg-emerald-950/60 text-emerald-400 border-emerald-800" : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                )}>
-                  Mustaqil bloklar • Tizim qotmaydi
-                </span>
-              </div>
-              <p className={clsx("text-[11px] mt-0.5", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
-                Arizalar mustaqil bloklarga ajratilgan. Bitta umumiy bazaga ortiqcha yuklama tushmaydi va tizim 10x tezroq ishlaydi.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              onClick={() => runSweepMutation.mutate()}
-              disabled={runSweepMutation.isPending}
-              className={clsx(
-                "px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all border shadow-2xs cursor-pointer disabled:opacity-50",
-                isSuperAdmin
-                  ? "bg-indigo-900/50 hover:bg-indigo-900/80 text-indigo-200 border-indigo-700"
-                  : "bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200"
-              )}
-              title="O'tgan kunlardagi va yakunlangan arizalarni arxiv blokiga o'tkazish"
-            >
-              <RefreshCw size={13} className={runSweepMutation.isPending ? "animate-spin" : ""} />
-              <span>{runSweepMutation.isPending ? "Bloklanmoqda..." : "Bloklarni optimallash"}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Partition Block Selector Chips */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
-          {/* Chip 1: Barcha arizalar */}
-          <button
-            onClick={() => setSelectedBlock('all')}
-            className={clsx(
-              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
-              selectedBlock === 'all'
-                ? isSuperAdmin
-                  ? "bg-indigo-600 text-white border-indigo-500 shadow-xs"
-                  : "bg-neutral-900 text-white border-neutral-900 shadow-2xs"
-                : isSuperAdmin
-                  ? "bg-slate-900/70 text-slate-300 border-slate-800 hover:border-slate-700"
-                  : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
-            )}
-          >
-            <Layers size={13} />
-            <span>Barcha arizalar</span>
-            <span className={clsx(
-              "text-[10px] px-1.5 py-0.2 rounded-full font-mono",
-              selectedBlock === 'all'
-                ? "bg-white/20 text-white"
-                : isSuperAdmin ? "bg-slate-800 text-slate-300" : "bg-neutral-200 text-neutral-800"
-            )}>
-              {partitionStats?.activeCount ?? clients.length}
-            </span>
-          </button>
-
-          {/* Chip 2: Davlat xizmatlari bloki */}
-          <button
-            onClick={() => setSelectedBlock('gov_services')}
-            className={clsx(
-              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
-              selectedBlock === 'gov_services'
-                ? "bg-blue-600 text-white border-blue-500 shadow-xs"
-                : isSuperAdmin
-                  ? "bg-slate-900/70 text-slate-300 border-slate-800 hover:border-blue-900/60"
-                  : "bg-blue-50/50 text-blue-800 border-blue-200 hover:bg-blue-50"
-            )}
-          >
-            <ShieldCheck size={13} className={selectedBlock === 'gov_services' ? 'text-white' : 'text-blue-500'} />
-            <span>Davlat xizmatlari bloki</span>
-          </button>
-
-          {/* Chip 3: SIM Karta & Aloqa bloki */}
-          <button
-            onClick={() => setSelectedBlock('sim_orders')}
-            className={clsx(
-              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
-              selectedBlock === 'sim_orders'
-                ? "bg-purple-600 text-white border-purple-500 shadow-xs"
-                : isSuperAdmin
-                  ? "bg-slate-900/70 text-slate-300 border-slate-800 hover:border-purple-900/60"
-                  : "bg-purple-50/50 text-purple-800 border-purple-200 hover:bg-purple-50"
-            )}
-          >
-            <Smartphone size={13} className={selectedBlock === 'sim_orders' ? 'text-white' : 'text-purple-500'} />
-            <span>SIM Karta & Aloqa bloki</span>
-            {(partitionStats?.simCount ?? 0) > 0 && (
-              <span className={clsx(
-                "text-[10px] px-1.5 py-0.2 rounded-full font-mono",
-                selectedBlock === 'sim_orders'
-                  ? "bg-white/20 text-white"
-                  : isSuperAdmin ? "bg-purple-950/80 text-purple-300" : "bg-purple-200 text-purple-900"
-              )}>
-                {partitionStats?.simCount}
-              </span>
-            )}
-          </button>
-
-          {/* Chip 4: Avtotransport bloki */}
-          <button
-            onClick={() => setSelectedBlock('transport_services')}
-            className={clsx(
-              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
-              selectedBlock === 'transport_services'
-                ? "bg-amber-600 text-white border-amber-500 shadow-xs"
-                : isSuperAdmin
-                  ? "bg-slate-900/70 text-slate-300 border-slate-800 hover:border-amber-900/60"
-                  : "bg-amber-50/50 text-amber-800 border-amber-200 hover:bg-amber-50"
-            )}
-          >
-            <Car size={13} className={selectedBlock === 'transport_services' ? 'text-white' : 'text-amber-500'} />
-            <span>Avtotransport bloki</span>
-          </button>
-
-          {/* Chip 5: Aviabiletlar maxsus bloki */}
-          <button
-            onClick={() => navigate('/flights')}
-            className={clsx(
-              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
-              isSuperAdmin
-                ? "bg-sky-950/40 text-sky-300 border-sky-800/60 hover:bg-sky-900/50"
-                : "bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100"
-            )}
-            title="Alohida Aviabiletlar bo'limiga o'tish"
-          >
-            <Plane size={13} className="text-sky-500" />
-            <span>Aviabiletlar bloki</span>
-            <span className={clsx(
-              "text-[10px] px-1.5 py-0.2 rounded-full font-mono",
-              isSuperAdmin ? "bg-sky-900/80 text-sky-200" : "bg-sky-200 text-sky-900"
-            )}>
-              {partitionStats?.flightsCount ?? 0} ta
-            </span>
-            <ArrowRight size={11} className="text-sky-500" />
-          </button>
-
-          {/* Chip 6: Arxiv bloki */}
-          <button
-            onClick={() => navigate('/archive')}
-            className={clsx(
-              "px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 border cursor-pointer",
-              isSuperAdmin
-                ? "bg-slate-900/90 text-slate-300 border-slate-800 hover:bg-slate-800"
-                : "bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200"
-            )}
-            title="Alohida Arxiv bo'limiga o'tish"
-          >
-            <Archive size={13} className="text-amber-500" />
-            <span>Arxiv bloki</span>
-            <span className={clsx(
-              "text-[10px] px-1.5 py-0.2 rounded-full font-mono",
-              isSuperAdmin ? "bg-slate-800 text-slate-300" : "bg-neutral-200 text-neutral-800"
-            )}>
-              {partitionStats?.archivedCount ?? 0} ta
-            </span>
-            <ArrowRight size={11} className="text-amber-500" />
-          </button>
-        </div>
-      </div>
-
-      {/* Scope and Status Filters */}
-      <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
-        {/* Daily Scope Tabs */}
-        <div className={clsx(
-          "flex items-center gap-1.5 p-1 rounded-xl border transition-colors",
-          isSuperAdmin ? "bg-[#0D1629] border-slate-800" : "bg-neutral-100 border-neutral-200/80"
-        )}>
-          <button
-            onClick={() => setScopeFilter('today')}
-            className={clsx(
-              'px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5',
-              scopeFilter === 'today'
-                ? isSuperAdmin ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-neutral-900 shadow-2xs'
-                : isSuperAdmin ? 'text-slate-400 hover:text-white' : 'text-neutral-600 hover:text-neutral-900'
-            )}
-          >
-            <Calendar size={13} className={scopeFilter === 'today' ? (isSuperAdmin ? 'text-white' : 'text-primary-600') : 'text-neutral-400'} />
-            <span>Bugungi arizalar (Joriy kun)</span>
-          </button>
-          <button
-            onClick={() => setScopeFilter('pending')}
-            className={clsx(
-              'px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5',
-              scopeFilter === 'pending'
-                ? isSuperAdmin ? 'bg-amber-600 text-white shadow-xs' : 'bg-white text-amber-900 shadow-2xs'
-                : isSuperAdmin ? 'text-slate-400 hover:text-white' : 'text-neutral-600 hover:text-neutral-900'
-            )}
-          >
-            <Clock size={13} className={scopeFilter === 'pending' ? (isSuperAdmin ? 'text-white' : 'text-amber-600') : 'text-neutral-400'} />
-            <span>Barcha kutilayotganlar</span>
-          </button>
-          <button
-            onClick={() => setScopeFilter('all')}
-            className={clsx(
-              'px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5',
-              scopeFilter === 'all'
-                ? isSuperAdmin ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-neutral-900 shadow-2xs'
-                : isSuperAdmin ? 'text-slate-400 hover:text-white' : 'text-neutral-600 hover:text-neutral-900'
-            )}
-          >
-            <Layers size={13} className={scopeFilter === 'all' ? (isSuperAdmin ? 'text-white' : 'text-primary-600') : 'text-neutral-400'} />
-            <span>Barcha faol arizalar</span>
-          </button>
-        </div>
-
-        {/* Search, Status Dropdown, and View Switcher */}
-        <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
-          <div className="relative flex-1 sm:w-64">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-            <input
-              type="text"
-              className={clsx(
-                "input pl-9 text-xs w-full",
-                isSuperAdmin && "bg-slate-900/90 border-slate-700/80 text-slate-100 placeholder-slate-400"
-              )}
-              placeholder="Ism, telefon yoki xizmat..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className={clsx(
-              "input text-xs w-auto",
-              isSuperAdmin && "bg-slate-900/90 border-slate-700/80 text-slate-100"
-            )}
-          >
-            {statuses.map((s) => (
-              <option key={s.value} value={s.value}>{s.label}</option>
-            ))}
-          </select>
-
-          {/* View mode toggle: Table or Cards */}
-          <div className={clsx(
-            "flex items-center p-0.5 rounded-lg border transition-colors",
-            isSuperAdmin ? "bg-slate-900/90 border-slate-800" : "bg-neutral-100 border-neutral-200"
-          )}>
-            <button
-              onClick={() => setViewMode('table')}
-              className={clsx(
-                "p-1.5 rounded-md transition-all text-xs flex items-center gap-1",
-                viewMode === 'table'
-                  ? isSuperAdmin ? "bg-indigo-600 text-white shadow-xs" : "bg-white text-neutral-900 shadow-2xs font-bold"
-                  : isSuperAdmin ? "text-slate-400 hover:text-white" : "text-neutral-500 hover:text-neutral-900"
-              )}
-              title="Jadval ko'rinishi"
-            >
-              <List size={14} />
-            </button>
-            <button
-              onClick={() => setViewMode('cards')}
-              className={clsx(
-                "p-1.5 rounded-md transition-all text-xs flex items-center gap-1",
-                viewMode === 'cards'
-                  ? isSuperAdmin ? "bg-indigo-600 text-white shadow-xs" : "bg-white text-neutral-900 shadow-2xs font-bold"
-                  : isSuperAdmin ? "text-slate-400 hover:text-white" : "text-neutral-500 hover:text-neutral-900"
-              )}
-              title="Kartalar ko'rinishi"
-            >
-              <LayoutGrid size={14} />
-            </button>
-          </div>
-
-          <button className="btn-ghost btn-sm" onClick={() => refetch()} title="Yangilash">
-            <RefreshCw size={15} />
-          </button>
-        </div>
-      </div>
-
-      {/* Main Clients & Applications Presentation */}
-      <div>
-        {isLoading ? (
-          <TableSkeleton rows={8} cols={8} />
-        ) : !clients?.length ? (
-          <EmptyState
-            icon={<Briefcase size={28} className="text-neutral-400" />}
-            title={
-              search
-                ? 'Mijoz topilmadi'
-                : scopeFilter === 'today'
-                ? 'Bugun hali yangi ariza kiritilmagan'
-                : "Hali bu bo'limda ma'lumot yo'q"
-            }
-            description={
-              search
-                ? 'Qidiruv shartini o\'zgartiring'
-                : scopeFilter === 'today'
-                ? 'Yangi kun boshlandi. Kechagi barcha arizalar avtomatik Arxiv bo\'limiga joylashtirilgan. Yangi ariza qo\'shing!'
-                : 'Birinchi arizani qo\'shing'
-            }
-            action={
-              !search ? (
-                <div className="flex items-center gap-2 justify-center">
-                  <button
-                    className="btn-primary btn-sm cursor-pointer"
-                    onClick={() => {
-                      form.reset({
-                        first_name: '',
-                        last_name: '',
-                        phone: '',
-                        service_type: '',
-                        service_cost: 0,
-                        service_price: 0,
-                        status: 'pending',
-                        assigned_to: userId,
-                        notes: '',
-                      })
-                      setPendingFiles([])
-                      setAddOpen(true)
-                    }}
-                  >
-                    <Plus size={14} /> Yangi ariza qo'shish
-                  </button>
-                  <button className="btn-secondary btn-sm" onClick={() => navigate('/archive')}>
-                    <Archive size={14} /> Arxivni ko'rish
-                  </button>
-                </div>
-              ) : undefined
-            }
-          />
-        ) : viewMode === 'cards' ? (
-          /* Cards Grid View */
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {paginatedClients.map((client) => {
-              const isPending = client.status === 'pending' || client.payment_status === 'pending'
-              const price = Number(client.service_price !== undefined && client.service_price !== null ? client.service_price : (client.amount ?? 0))
-              const cost = Number(client.service_cost ?? 0)
-              const isFlight = client.service_type?.toLowerCase().includes('avia') || !!client.flight_details
-              const isSim = client.service_type?.toLowerCase().includes('sim') || !!client.sim_details
-              const isMyClient = client.assigned_to
-                ? client.assigned_to === userId
-                : client.created_by === userId
-              const canManage = canUserManageClient(profile, client, user?.email)
-
-              return (
-                <div
-                  key={client.id}
-                  onClick={() => navigate(`/clients/${client.id}`)}
-                  className={clsx(
-                    "rounded-2xl border p-4 cursor-pointer transition-all duration-200 space-y-3.5 group shadow-xs hover:shadow-md",
-                    isSuperAdmin
-                      ? isPending
-                        ? "bg-[#0D1629] hover:bg-[#131F3A] border-amber-500/30 hover:border-amber-500/60 text-slate-100"
-                        : "bg-[#0B1324] hover:bg-[#111C38] border-slate-800 hover:border-indigo-500/40 text-slate-100"
-                      : isPending
-                        ? "bg-gradient-to-b from-amber-50/40 to-white hover:from-amber-50/70 hover:to-white border-amber-200/80 hover:border-amber-300 shadow-2xs"
-                        : "bg-white hover:bg-slate-50/80 border-neutral-200/80 hover:border-neutral-300 shadow-2xs"
-                  )}
-                >
-                  {/* Top Row: Name, Avatar, Status */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className={clsx(
-                        "w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs flex-shrink-0 shadow-2xs",
-                        isFlight
-                          ? isSuperAdmin ? "bg-sky-950/70 text-sky-300 ring-1 ring-sky-500/40" : "bg-sky-100 text-sky-700 ring-1 ring-sky-200"
-                          : isSim
-                          ? isSuperAdmin ? "bg-purple-950/70 text-purple-300 ring-1 ring-purple-500/40" : "bg-purple-100 text-purple-700 ring-1 ring-purple-200"
-                          : isSuperAdmin ? "bg-indigo-950/70 text-indigo-300 ring-1 ring-indigo-500/40" : "bg-primary-50 text-primary-700 ring-1 ring-primary-200"
-                      )}>
-                        {isFlight ? <Plane size={15} /> : isSim ? <Smartphone size={15} /> : client.first_name.charAt(0).toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <p className={clsx(
-                          "font-bold text-sm truncate tracking-tight transition-colors",
-                          isSuperAdmin ? "text-white group-hover:text-indigo-300" : "text-neutral-900 group-hover:text-primary-600"
-                        )}>
-                          {client.first_name} {client.last_name || ''}
-                        </p>
-                        {client.phone && (
-                          <p className={clsx("text-xs font-mono font-medium flex items-center gap-1 mt-0.5", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>
-                            <Phone size={11} />
-                            <span>{client.phone}</span>
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Status Pill */}
-                    {isPending ? (
-                      <span className={clsx(
-                        "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border flex-shrink-0",
-                        isSuperAdmin
-                          ? "bg-amber-950/60 text-amber-300 border-amber-500/40"
-                          : "bg-amber-50 text-amber-800 border-amber-300/80"
-                      )}>
-                        <Clock size={10} className="animate-spin" />
-                        <span>Kutilmoqda</span>
-                      </span>
-                    ) : (
-                      <span className={clsx(
-                        "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border flex-shrink-0",
-                        isSuperAdmin
-                          ? "bg-emerald-950/60 text-emerald-300 border-emerald-500/40"
-                          : "bg-emerald-50 text-emerald-800 border-emerald-300/80"
-                      )}>
-                        <CheckCircle2 size={10} />
-                        <span>Bajarildi</span>
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Service & Badges */}
-                  <div className="pt-1">
-                    {(() => {
-                      const blockKey = determineClientPartitionBlock(client.service_type, undefined, client.is_archived || false)
-                      const blockMeta = PARTITION_BLOCKS_META[blockKey]
-                      return (
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={clsx(
-                            "text-[10px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1",
-                            blockMeta.bg, blockMeta.color, blockMeta.border
-                          )}>
-                            {blockMeta.shortName}
-                          </span>
-                          <span className={clsx(
-                            "text-xs font-semibold px-2 py-0.5 rounded-md border",
-                            isSuperAdmin ? "bg-slate-900/80 text-slate-200 border-slate-700/80" : "bg-neutral-100 text-neutral-800 border-neutral-200"
-                          )}>
-                            {client.service_type || 'Xizmat'}
-                          </span>
-                        </div>
-                      )
-                    })()}
-                    <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                      {client.flight_details?.iata_route && (
-                        <span className={clsx(
-                          "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border",
-                          isSuperAdmin ? "bg-sky-950/60 text-sky-300 border-sky-500/30" : "bg-sky-50 text-sky-800 border-sky-200"
-                        )}>
-                          <Plane size={11} className={isSuperAdmin ? "text-sky-400" : "text-sky-600"} />
-                          {client.flight_details.iata_route}
-                        </span>
-                      )}
-                      {client.sim_details?.operator && (
-                        <span className={clsx(
-                          "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border",
-                          isSuperAdmin ? "bg-purple-950/60 text-purple-300 border-purple-500/30" : "bg-purple-50 text-purple-800 border-purple-200"
-                        )}>
-                          <Smartphone size={11} />
-                          {client.sim_details.operator}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 4 Financial Metric Boxes */}
-                  <div className={clsx(
-                    "grid grid-cols-2 gap-2 p-2.5 rounded-xl border text-xs",
-                    isSuperAdmin ? "bg-[#080E1C] border-slate-800/80" : "bg-neutral-50/80 border-neutral-200/60"
-                  )}>
-                    <div>
-                      <p className={clsx("text-[10px] uppercase font-bold", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>Kirim</p>
-                      <p className={clsx("text-sm font-black mt-0.5", isSuperAdmin ? "text-emerald-400" : "text-emerald-600")}>
-                        {formatUzbekCurrency(price)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className={clsx("text-[10px] uppercase font-bold", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>Chiqim</p>
-                      <p className={clsx("text-xs font-semibold mt-0.5", isSuperAdmin ? "text-slate-300" : "text-neutral-600")}>
-                        {cost > 0 ? `-${formatUzbekCurrency(cost)}` : '0 so\'m'}
-                      </p>
-                    </div>
-                    <div className="pt-1.5 border-t border-dashed border-neutral-200 dark:border-slate-800">
-                      <p className={clsx("text-[10px] uppercase font-bold", isSuperAdmin ? "text-slate-400" : "text-neutral-500")}>Sof Foyda</p>
-                      <p className={clsx("text-xs font-bold mt-0.5", isSuperAdmin ? "text-white" : "text-neutral-900")}>
-                        {isSuperAdminOrAdmin || isMyClient ? formatUzbekCurrency(Math.max(0, price - cost)) : '—'}
-                      </p>
-                    </div>
-                    <div className="pt-1.5 border-t border-dashed border-neutral-200 dark:border-slate-800">
-                      <p className={clsx("text-[10px] uppercase font-bold", isSuperAdmin ? "text-emerald-400" : "text-emerald-700")}>Ulush (40%)</p>
-                      <p className={clsx("text-xs font-black mt-0.5", isSuperAdmin ? "text-emerald-300" : "text-emerald-800")}>
-                        {isSuperAdminOrAdmin || isMyClient ? `+${formatUzbekCurrency(Math.round(Math.max(0, price - cost) * 0.40))}` : '—'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Footer Row: Manager + Date + Actions */}
-                  <div className="flex items-center justify-between pt-1 text-xs" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center gap-1.5">
-                      <User size={12} className="text-amber-500" />
-                      <span className={clsx("font-semibold truncate max-w-[130px]", isSuperAdmin ? "text-slate-200" : "text-neutral-800")}>
-                        {client.manager_name || client.creator_name || 'Menejer'}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <span className={clsx("text-[11px] font-medium", isSuperAdmin ? "text-slate-400" : "text-neutral-400")}>
-                        {formatUzDateTime(client.created_at)}
-                      </span>
-                      {canManage && (
-                        <div className="flex items-center gap-1 ml-1.5" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            className={clsx(
-                              "p-1 rounded-md transition-colors",
-                              isSuperAdmin ? "hover:bg-slate-800 text-slate-400 hover:text-indigo-400" : "hover:bg-primary-50 text-neutral-400 hover:text-primary-600"
-                            )}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              setEditingClient(client)
-                            }}
-                            title="Arizani tahrirlash (Kirim & Chiqim)"
-                          >
-                            <Edit2 size={13} />
-                          </button>
-                          <button
-                            className={clsx(
-                              "p-1 rounded-md transition-colors",
-                              isSuperAdmin ? "hover:bg-slate-800 text-slate-400 hover:text-amber-400" : "hover:bg-amber-50 text-neutral-400 hover:text-amber-600"
-                            )}
-                            onClick={async () => {
-                              if (confirm('Ushbu arizani arxivga o\'tkazmoqchimisiz?')) {
-                                await archiveClientMutation.mutateAsync({ id: client.id, is_archived: true })
-                              }
-                            }}
-                            title="Arxivga o'tkazish"
-                          >
-                            <Archive size={13} />
-                          </button>
-                          <button
-                            className={clsx(
-                              "p-1 rounded-md transition-colors",
-                              isSuperAdmin ? "hover:bg-slate-800 text-slate-400 hover:text-rose-400" : "hover:bg-neutral-100 text-neutral-400 hover:text-danger-500"
-                            )}
-                            onClick={() => setDeleteTarget(client)}
-                            title={t('delete')}
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          /* Table View with pristine clean background */
-          <div className={clsx(
-            "rounded-2xl border shadow-sm overflow-hidden transition-all",
-            isSuperAdmin ? "bg-[#0B1324] border-slate-800 text-slate-100 shadow-xl" : "bg-white border-neutral-200/80 shadow-xs"
-          )}>
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className={clsx(
-                    "border-b text-xs font-bold uppercase tracking-wider transition-colors",
-                    isSuperAdmin ? "border-slate-800 bg-[#080E1C] text-slate-400" : "border-neutral-200/80 bg-slate-50/90 text-slate-600"
-                  )}>
-                    <th className="py-3.5 px-4 text-left">Mijoz (F.I.O)</th>
-                    <th className="py-3.5 px-4 text-left">Telefon</th>
-                    <th className="py-3.5 px-4 text-left">Xizmat & Detallar</th>
-                    <th className="py-3.5 px-4 text-right">Kirim (To'lov)</th>
-                    <th className="py-3.5 px-4 text-right">Chiqim</th>
-                    <th className="py-3.5 px-4 text-right">Sof Foyda</th>
-                    <th className="py-3.5 px-4 text-right">Ulush (40%)</th>
-                    <th className="py-3.5 px-4 text-center">Status</th>
-                    <th className="py-3.5 px-4 text-left">Mas'ul / Menejer</th>
-                    <th className="py-3.5 px-4 text-left">Sana & Vaqt</th>
-                    <th className="py-3.5 px-4 w-20 text-right">Amallar</th>
-                  </tr>
-                </thead>
-                <tbody className={clsx(
-                  "divide-y transition-colors",
-                  isSuperAdmin ? "divide-slate-800/80" : "divide-neutral-100"
-                )}>
-                  {paginatedClients.map((client) => {
-                    const isPending = client.status === 'pending' || client.payment_status === 'pending'
-                    const price = Number(client.service_price !== undefined && client.service_price !== null ? client.service_price : (client.amount ?? 0))
-                    const cost = Number(client.service_cost ?? 0)
-                    const isFlight = client.service_type?.toLowerCase().includes('avia') || !!client.flight_details
-                    const isSim = client.service_type?.toLowerCase().includes('sim') || !!client.sim_details
-                    const isMyClient = client.assigned_to
-                      ? client.assigned_to === userId
-                      : client.created_by === userId
-                    const canManage = canUserManageClient(profile, client, user?.email)
-
-                    return (
-                      <tr
-                        key={client.id}
-                        className={clsx(
-                          'transition-colors duration-150 cursor-pointer group',
-                          isSuperAdmin
-                            ? isPending
-                              ? 'bg-[#0D1629] hover:bg-[#14203D]'
-                              : 'bg-[#0B1324] hover:bg-[#101C38]'
-                            : isPending
-                              ? 'bg-amber-50/25 hover:bg-amber-50/60'
-                              : 'bg-white hover:bg-slate-50/90'
-                        )}
-                        onClick={() => navigate(`/clients/${client.id}`)}
-                      >
-                        {/* Mijoz */}
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-2.5">
-                            <div className={clsx(
-                              "w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs flex-shrink-0 shadow-2xs",
-                              isFlight
-                                ? isSuperAdmin ? "bg-sky-950/70 text-sky-300 ring-1 ring-sky-500/40" : "bg-sky-100 text-sky-700 ring-1 ring-sky-200"
-                                : isSim
-                                ? isSuperAdmin ? "bg-purple-950/70 text-purple-300 ring-1 ring-purple-500/40" : "bg-purple-100 text-purple-700 ring-1 ring-purple-200"
-                                : isSuperAdmin ? "bg-indigo-950/70 text-indigo-300 ring-1 ring-indigo-500/40" : "bg-primary-50 text-primary-700 ring-1 ring-primary-200"
-                            )}>
-                              {isFlight ? <Plane size={14} /> : isSim ? <Smartphone size={14} /> : client.first_name.charAt(0).toUpperCase()}
-                            </div>
-                            <div>
-                              <p className={clsx(
-                                "font-bold text-sm tracking-tight transition-colors",
-                                isSuperAdmin ? "text-white group-hover:text-indigo-300" : "text-neutral-900 group-hover:text-primary-600"
-                              )}>
-                                {client.first_name} {client.last_name || ''}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Telefon */}
-                        <td className="py-3.5 px-4">
-                          {client.phone ? (
-                            <div className={clsx(
-                              "flex items-center gap-1.5 text-xs font-mono font-medium",
-                              isSuperAdmin ? "text-slate-300" : "text-neutral-700"
-                            )}>
-                              <Phone size={12} className={isSuperAdmin ? "text-slate-400" : "text-neutral-400"} />
-                              <span>{client.phone}</span>
-                            </div>
-                          ) : (
-                            <span className={clsx("text-xs", isSuperAdmin ? "text-slate-500" : "text-neutral-400")}>—</span>
-                          )}
-                        </td>
-
-                        {/* Xizmat turi & Avia/SIM badges */}
-                        <td className="py-3.5 px-4 max-w-[280px]">
-                          {(() => {
-                            const blockKey = determineClientPartitionBlock(client.service_type, undefined, client.is_archived || false)
-                            const blockMeta = PARTITION_BLOCKS_META[blockKey]
-                            return (
-                              <div className="flex items-center gap-1.5 mb-1 flex-wrap">
-                                <span className={clsx(
-                                  "text-[9px] font-bold px-1.5 py-0.2 rounded border inline-flex items-center gap-1",
-                                  blockMeta.bg, blockMeta.color, blockMeta.border
-                                )}>
-                                  {blockMeta.shortName}
-                                </span>
-                              </div>
-                            )
-                          })()}
-                          <p className={clsx(
-                            "text-xs font-semibold line-clamp-1",
-                            isSuperAdmin ? "text-slate-200" : "text-neutral-800"
-                          )}>
-                            {client.service_type || 'Xizmat'}
-                          </p>
-
-                          {/* Avia bilet maxsus reys/IATA nishoni */}
-                          {(client.flight_details?.iata_route || client.flight_details?.flight_date) && (
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              {client.flight_details.iata_route && (
-                                <span className={clsx(
-                                  "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border",
-                                  isSuperAdmin ? "bg-sky-950/60 text-sky-300 border-sky-500/30" : "bg-sky-50 text-sky-800 border-sky-200"
-                                )}>
-                                  <Plane size={11} className={isSuperAdmin ? "text-sky-400" : "text-sky-600"} />
-                                  {client.flight_details.iata_route}
-                                </span>
-                              )}
-                              {client.flight_details.flight_date && (
-                                <span className={clsx(
-                                  "inline-flex items-center gap-1 text-[10px] font-bold border px-1.5 py-0.5 rounded",
-                                  isSuperAdmin ? "bg-sky-950/40 text-sky-300 border-sky-500/20" : "bg-sky-50 text-sky-700 border-sky-200"
-                                )}>
-                                  <Calendar size={10} className={isSuperAdmin ? "text-sky-400" : "text-sky-500"} />
-                                  {client.flight_details.flight_date}
-                                </span>
-                              )}
-                              {client.flight_details.airline && (
-                                <span className={clsx(
-                                  "text-[10px] px-1.5 py-0.5 rounded",
-                                  isSuperAdmin ? "text-slate-300 bg-slate-800/80" : "text-neutral-600 bg-neutral-100"
-                                )}>
-                                  {client.flight_details.airline}
-                                </span>
-                              )}
-                              {client.flight_details.pnr && (
-                                <span className={clsx(
-                                  "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded",
-                                  isSuperAdmin ? "bg-slate-800 text-slate-300" : "bg-neutral-100 text-neutral-600"
-                                )}>
-                                  PNR: {client.flight_details.pnr}
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          {/* SIM karta operator nishoni */}
-                          {client.sim_details?.operator && (
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              <span className={clsx(
-                                "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border",
-                                isSuperAdmin ? "bg-purple-950/60 text-purple-300 border-purple-500/30" : "bg-purple-50 text-purple-800 border-purple-200"
-                              )}>
-                                <Smartphone size={11} className={isSuperAdmin ? "text-purple-400" : "text-purple-600"} />
-                                {client.sim_details.operator}
-                              </span>
-                              {client.sim_details.phone_number && (
-                                <span className={clsx(
-                                  "text-[10px] font-mono px-1.5 py-0.5 rounded",
-                                  isSuperAdmin ? "text-slate-300 bg-slate-800/80" : "text-neutral-600 bg-neutral-100"
-                                )}>
-                                  {client.sim_details.phone_number}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Kirim */}
-                        <td className="py-3.5 px-4 text-right">
-                          <span className={clsx(
-                            "text-sm font-black",
-                            isSuperAdmin ? "text-emerald-400" : "text-emerald-600"
-                          )}>
-                            {formatUzbekCurrency(price)}
-                          </span>
-                        </td>
-
-                        {/* Chiqim */}
-                        <td className="py-3.5 px-4 text-right">
-                          <span className={clsx(
-                            "text-xs font-medium",
-                            isSuperAdmin ? "text-slate-400" : "text-neutral-500"
-                          )}>
-                            {cost > 0 ? `-${formatUzbekCurrency(cost)}` : '0 so\'m'}
-                          </span>
-                        </td>
-
-                        {/* Sof Foyda */}
-                        <td className={clsx(
-                          "py-3.5 px-4 text-right font-bold text-xs",
-                          isSuperAdmin ? "text-white" : "text-neutral-900"
-                        )}>
-                          {isSuperAdminOrAdmin || isMyClient ? (
-                            formatUzbekCurrency(Math.max(0, price - cost))
-                          ) : (
-                            <span className={clsx("font-medium select-none", isSuperAdmin ? "text-slate-500" : "text-neutral-400")} title="Faqat mas'ul menejer uchun">—</span>
-                          )}
-                        </td>
-
-                        {/* Menejer Ulushi (40%) */}
-                        <td className="py-3.5 px-4 text-right">
-                          {isSuperAdminOrAdmin || isMyClient ? (
-                            <span className={clsx(
-                              "inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-black border",
-                              isSuperAdmin
-                                ? "bg-emerald-950/60 text-emerald-300 border-emerald-500/30"
-                                : "bg-emerald-50 text-emerald-800 border-emerald-200/80"
-                            )}>
-                              +{formatUzbekCurrency(Math.round(Math.max(0, price - cost) * 0.40))}
-                            </span>
-                          ) : (
-                            <span className={clsx("font-medium select-none", isSuperAdmin ? "text-slate-500" : "text-neutral-400")} title="Faqat mas'ul menejer uchun">—</span>
-                          )}
-                        </td>
-
-                        {/* Status */}
-                        <td className="py-3.5 px-4 text-center">
-                          {isPending ? (
-                            <span className={clsx(
-                              "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border",
-                              isSuperAdmin
-                                ? "bg-amber-950/60 text-amber-300 border-amber-500/40"
-                                : "bg-amber-50 text-amber-800 border-amber-300/80"
-                            )}>
-                              <Clock size={11} className="animate-spin" />
-                              <span>Kutilmoqda</span>
-                            </span>
-                          ) : (
-                            <span className={clsx(
-                              "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border",
-                              isSuperAdmin
-                                ? "bg-emerald-950/60 text-emerald-300 border-emerald-500/40"
-                                : "bg-emerald-50 text-emerald-800 border-emerald-300/80"
-                            )}>
-                              <CheckCircle2 size={11} />
-                              <span>Bajarildi</span>
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Mas'ul hodim */}
-                        <td className="py-3.5 px-4 text-xs font-medium" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={() => {
-                              setSelectedManagerId(client.assigned_to || client.created_by || undefined)
-                              setProfileModalOpen(true)
-                            }}
-                            className={clsx(
-                              "hover:underline text-left font-semibold flex items-center gap-1 group/m transition-colors",
-                              isSuperAdmin ? "text-slate-200 hover:text-indigo-300" : "text-neutral-800 hover:text-primary-600"
-                            )}
-                            title="Menejer profilingiz va ulushini ko'rish"
-                          >
-                            <span>{client.manager_name || client.creator_name || client.creator_profile?.full_name || client.assigned_profile?.full_name || profiles?.find(p => p.id === client.assigned_to || p.id === client.created_by)?.full_name || 'Menejer'}</span>
-                            <Sparkles size={11} className="text-amber-500 opacity-0 group-hover/m:opacity-100 transition-opacity" />
-                          </button>
-                        </td>
-
-                        {/* Vaqt (Oy, sana, yil, soat va daqiqa) */}
-                        <td className={clsx(
-                          "py-3.5 px-4 text-left text-xs font-bold whitespace-nowrap",
-                          isSuperAdmin ? "text-slate-300" : "text-neutral-700"
-                        )}>
-                          <div className="flex items-center gap-1.5">
-                            <Clock size={12} className="text-amber-500 shrink-0" />
-                            <span>{formatUzDateTime(client.created_at)}</span>
-                          </div>
-                        </td>
-
-                        {/* Actions: Archive + Delete */}
-                        <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-end gap-1">
-                            {canManage ? (
-                              <>
-                                <button
-                                  className={clsx(
-                                    "p-1.5 rounded-lg transition-colors",
-                                    isSuperAdmin
-                                      ? "hover:bg-slate-800 text-slate-400 hover:text-indigo-400"
-                                      : "hover:bg-primary-50 text-neutral-400 hover:text-primary-600"
-                                  )}
-                                  onClick={() => setEditingClient(client)}
-                                  title="Arizani tahrirlash (Kirim & Chiqim)"
-                                >
-                                  <Edit2 size={14} />
-                                </button>
-                                <button
-                                  className={clsx(
-                                    "p-1.5 rounded-lg transition-colors",
-                                    isSuperAdmin
-                                      ? "hover:bg-slate-800 text-slate-400 hover:text-amber-400"
-                                      : "hover:bg-amber-50 text-neutral-400 hover:text-amber-600"
-                                  )}
-                                  onClick={async () => {
-                                    if (confirm('Ushbu arizani arxivga o\'tkazmoqchimisiz?')) {
-                                      await archiveClientMutation.mutateAsync({ id: client.id, is_archived: true })
-                                    }
-                                  }}
-                                  title="Arxivga o'tkazish"
-                                >
-                                  <Archive size={14} />
-                                </button>
-                                <button
-                                  className={clsx(
-                                    "p-1.5 rounded-lg transition-colors",
-                                    isSuperAdmin
-                                      ? "hover:bg-slate-800 text-slate-400 hover:text-rose-400"
-                                      : "hover:bg-neutral-100 text-neutral-400 hover:text-danger-500"
-                                  )}
-                                  onClick={() => setDeleteTarget(client)}
-                                  title={t('delete')}
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              </>
-                            ) : (
-                              <span
-                                className={clsx(
-                                  "inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded border cursor-default",
-                                  isSuperAdmin
-                                    ? "bg-slate-900 border-slate-800 text-slate-400"
-                                    : "bg-neutral-50 border-neutral-100 text-neutral-400"
-                                )}
-                                title="Faqat arizani qo'shgan xodim yoki administrator o'chira oladi"
-                              >
-                                <Lock size={11} className={isSuperAdmin ? "text-slate-400" : "text-neutral-400"} />
-                                <span>Ko'rish</span>
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* Pagination Controls when clients > 10 */}
-        {totalItems > PAGE_SIZE && (
-          <div className={clsx(
-            "mt-4 p-3.5 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs transition-colors",
-            isSuperAdmin
-              ? "bg-[#0B1324] border-slate-800 text-slate-200"
-              : "bg-white border-neutral-200/80 text-neutral-700"
-          )}>
-            {/* Range and total counter */}
-            <div className="text-xs font-medium">
-              <span>Ko'rsatilmoqda: </span>
-              <strong className={isSuperAdmin ? "text-white" : "text-neutral-900"}>
-                {startIndex + 1}–{endIndex}
-              </strong>
-              <span> / Jami: </span>
-              <strong className={isSuperAdmin ? "text-indigo-400" : "text-primary-600"}>
-                {totalItems} ta mijoz
-              </strong>
-              <span className="hidden md:inline text-neutral-400 dark:text-slate-500 ml-1.5">
-                (Har sahifada 10 tadan)
-              </span>
-            </div>
-
-            {/* Pagination Buttons */}
-            <div className="flex items-center gap-1.5 flex-wrap justify-center">
-              {/* Previous Button */}
-              <button
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                className={clsx(
-                  "px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all border",
-                  currentPage === 1
-                    ? isSuperAdmin
-                      ? "opacity-40 cursor-not-allowed bg-slate-900/50 border-slate-800 text-slate-500"
-                      : "opacity-40 cursor-not-allowed bg-neutral-100 border-neutral-200 text-neutral-400"
-                    : isSuperAdmin
-                      ? "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200 hover:text-white"
-                      : "bg-white hover:bg-neutral-50 border-neutral-200 text-neutral-700 hover:text-neutral-900 shadow-2xs"
-                )}
-                title="Oldingi sahifaga o'tish"
-              >
-                <ChevronLeft size={14} />
-                <span>Oldingisi</span>
-              </button>
-
-              {/* Numbered Page Buttons */}
-              <div className="flex items-center gap-1">
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => {
-                  const isCurrent = page === currentPage
-                  const isNear = Math.abs(page - currentPage) <= 1 || page === 1 || page === totalPages
-                  if (!isNear && totalPages > 6) {
-                    if (page === 2 || page === totalPages - 1) {
-                      return (
-                        <span key={page} className="px-1 text-xs text-neutral-400 dark:text-slate-500 select-none">
-                          ...
-                        </span>
-                      )
-                    }
-                    return null
-                  }
-
-                  return (
-                    <button
-                      key={page}
-                      onClick={() => setCurrentPage(page)}
-                      className={clsx(
-                        "min-w-[32px] h-8 rounded-xl text-xs font-black transition-all flex items-center justify-center border",
-                        isCurrent
-                          ? isSuperAdmin
-                            ? "bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-600/30"
-                            : "bg-primary-600 text-white border-primary-600 shadow-xs"
-                          : isSuperAdmin
-                            ? "bg-slate-900/80 hover:bg-slate-800 text-slate-300 border-slate-800 hover:border-slate-700"
-                            : "bg-white hover:bg-neutral-50 text-neutral-700 border-neutral-200/80 shadow-2xs hover:text-neutral-900"
-                      )}
-                    >
-                      {page}
-                    </button>
-                  )
-                })}
-              </div>
-
-              {/* Next Button */}
-              <button
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
-                className={clsx(
-                  "px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all border",
-                  currentPage === totalPages
-                    ? isSuperAdmin
-                      ? "opacity-40 cursor-not-allowed bg-slate-900/50 border-slate-800 text-slate-500"
-                      : "opacity-40 cursor-not-allowed bg-neutral-100 border-neutral-200 text-neutral-400"
-                    : isSuperAdmin
-                      ? "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200 hover:text-white"
-                      : "bg-white hover:bg-neutral-50 border-neutral-200 text-neutral-700 hover:text-neutral-900 shadow-2xs"
-                )}
-                title="Keyingi sahifaga o'tish"
-              >
-                <span>Keyingisi</span>
-                <ChevronRight size={14} />
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+      {/* 5. Applications Table / Card Grid + Pagination */}
+      <ClientsDataView
+        clients={clients}
+        paginatedClients={paginatedClients}
+        isLoading={isLoading}
+        error={error}
+        onRetry={() => refetch()}
+        viewMode={viewMode}
+        search={search}
+        scopeFilter={scopeFilter}
+        userId={userId}
+        userEmail={user?.email}
+        profile={profile}
+        profiles={profiles}
+        isSuperAdminOrAdmin={isSuperAdminOrAdmin}
+        selectedIds={selectedIds}
+        onToggleSelect={handleToggleSelect}
+        onToggleSelectAll={handleToggleSelectAll}
+        onClearSelection={() => setSelectedIds([])}
+        onBulkExportCsv={() => exportToCsv(clients.filter((c) => selectedIds.includes(c.id)))}
+        onBulkArchive={() => setBulkAction('archive')}
+        onBulkDelete={() => setBulkAction('delete')}
+        onNavigateClient={(clientId) => navigate(`/clients/${clientId}`)}
+        onNavigateArchive={() => navigate('/archive')}
+        onOpenNewClient={handleOpenNewClient}
+        onOpenManagerProfile={(mgrId) => {
+          setSelectedManagerId(mgrId)
+          setProfileModalOpen(true)
+        }}
+        onEditClient={(c) => setEditingClient(c)}
+        onArchiveClient={(c) => setArchiveTarget(c)}
+        onDeleteClient={(c) => setDeleteTarget(c)}
+        currentPage={currentPage}
+        totalPages={totalPages}
+        pageSize={pageSize}
+        totalItems={totalItems}
+        onPageChange={setCurrentPage}
+        onPageSizeChange={(size) => {
+          setPageSize(size)
+          setCurrentPage(1)
+        }}
+      />
 
       {/* Manager Profile & 40% Commissions Modal */}
       <ManagerProfileModal
@@ -1860,6 +926,7 @@ export default function ClientsPage() {
         footer={
           <>
             <button
+              type="button"
               className="btn-secondary"
               onClick={() => {
                 setAddOpen(false)
@@ -1869,6 +936,7 @@ export default function ClientsPage() {
               {t('cancel')}
             </button>
             <button
+              type="button"
               className="btn-primary flex items-center gap-2"
               onClick={form.handleSubmit(onSubmit)}
               disabled={uploading}
@@ -1880,7 +948,6 @@ export default function ClientsPage() {
         }
       >
         <form className="space-y-4" onSubmit={form.handleSubmit(onSubmit)}>
-          {/* Section 1: Modern Service Selection (Katalogni tanlash birinchi) */}
           <div className="space-y-2">
             <ServiceSelector
               services={dynamicServices}
@@ -1896,7 +963,6 @@ export default function ClientsPage() {
             )}
           </div>
 
-          {/* Section 2: Client Identity */}
           <div className="pt-2 border-t border-neutral-100">
             <h4 className="text-xs font-bold text-neutral-800 mb-2 flex items-center gap-1.5">
               <User size={13} className="text-primary-600" />
@@ -1905,11 +971,7 @@ export default function ClientsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="label font-bold text-neutral-800">Ism *</label>
-                <input
-                  className="input"
-                  placeholder="Masalan: Sardor"
-                  {...form.register('first_name')}
-                />
+                <input className="input" placeholder="Masalan: Sardor" {...form.register('first_name')} />
                 {form.formState.errors.first_name && (
                   <p className="text-xs text-danger-500 mt-1">{form.formState.errors.first_name.message}</p>
                 )}
@@ -1917,25 +979,72 @@ export default function ClientsPage() {
 
               <div>
                 <label className="label font-bold text-neutral-800">Familiya</label>
-                <input
-                  className="input"
-                  placeholder="Masalan: Rahimov"
-                  {...form.register('last_name')}
-                />
+                <input className="input" placeholder="Masalan: Rahimov" {...form.register('last_name')} />
               </div>
 
               <div className="sm:col-span-2">
                 <label className="label text-neutral-600">Telefon raqami (majburiy emas)</label>
-                <input
-                  className="input"
-                  placeholder="+998 90 123 45 67"
-                  {...form.register('phone')}
-                />
+                <input className="input" placeholder="+998 90 123 45 67" {...form.register('phone')} />
               </div>
             </div>
           </div>
 
-          {/* DEDICATED SIM KARTA FORM PANEL */}
+          {/* Flight details panel when Avia xizmati selected */}
+          {isFlightService && (
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-sky-50 via-indigo-50/40 to-blue-50/40 border border-sky-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-sky-900 font-bold text-sm">
+                  <div className="w-7 h-7 rounded-lg bg-sky-500 text-white flex items-center justify-center shadow-xs">
+                    <Plane size={15} />
+                  </div>
+                  <span>Aviabilet & Reys Ma'lumotlari</span>
+                </div>
+                <span className="text-[11px] font-bold text-sky-700 bg-sky-100 px-2 py-0.5 rounded">
+                  Avia bloki
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="text-xs font-bold text-sky-900 block mb-1">IATA Yo'nalish</label>
+                  <input
+                    type="text"
+                    className="input text-xs bg-white font-mono uppercase"
+                    placeholder="TAS - DXB"
+                    value={flightDetails.iata_route || ''}
+                    onChange={(e) => setFlightDetails((d) => ({ ...d, iata_route: e.target.value.toUpperCase() }))}
+                  />
+                </div>
+                <FlightDatePicker
+                  value={flightDetails.flight_date || ''}
+                  onChange={(dateStr) => setFlightDetails((d) => ({ ...d, flight_date: dateStr }))}
+                  label="Uchish sanasi"
+                />
+                <div>
+                  <label className="text-xs font-bold text-sky-900 block mb-1">Aviakompaniya</label>
+                  <input
+                    type="text"
+                    className="input text-xs bg-white"
+                    placeholder="Uzbekistan Airways"
+                    value={flightDetails.airline || ''}
+                    onChange={(e) => setFlightDetails((d) => ({ ...d, airline: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-sky-900 block mb-1">PNR / Bron kodi</label>
+                  <input
+                    type="text"
+                    className="input text-xs bg-white font-mono uppercase"
+                    placeholder="ABC123"
+                    value={flightDetails.pnr || ''}
+                    onChange={(e) => setFlightDetails((d) => ({ ...d, pnr: e.target.value.toUpperCase() }))}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* SIM details panel */}
           {isSimService && (
             <div className="p-4 rounded-2xl bg-gradient-to-br from-purple-50 via-fuchsia-50/40 to-pink-50/40 border border-purple-200 space-y-3">
               <div className="flex items-center justify-between">
@@ -1961,7 +1070,7 @@ export default function ClientsPage() {
                     className="input text-xs bg-white font-medium"
                     placeholder="Masalan: STC, Mobily, Zain, Ucell"
                     value={simDetails.operator}
-                    onChange={(e) => setSimDetails(d => ({ ...d, operator: e.target.value }))}
+                    onChange={(e) => setSimDetails((d) => ({ ...d, operator: e.target.value }))}
                   />
                 </div>
 
@@ -1975,24 +1084,18 @@ export default function ClientsPage() {
                     className="input text-xs bg-white font-mono"
                     placeholder="Masalan: +966 50 123 4567"
                     value={simDetails.phone_number}
-                    onChange={(e) => setSimDetails(d => ({ ...d, phone_number: e.target.value }))}
+                    onChange={(e) => setSimDetails((d) => ({ ...d, phone_number: e.target.value }))}
                   />
                 </div>
               </div>
-
-              <p className="text-[11px] text-purple-800 italic bg-purple-100/60 p-2 rounded-lg">
-                📱 Eslatma: SIM karta narxi erkin kiritiladi va tizim katalogida qotib qolmaydi.
-              </p>
             </div>
           )}
 
-          {/* FINANCIALS & LIVE PROFIT CALCULATION */}
+          {/* Financials & Live Profit Calculation */}
           <div className="p-4 bg-emerald-50/70 rounded-2xl border border-emerald-200 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-bold text-emerald-900 block mb-1">
-                  Mijoz to'lovi (Kirim) *
-                </label>
+                <label className="text-xs font-bold text-emerald-900 block mb-1">Mijoz to'lovi (Kirim) *</label>
                 <div className="relative">
                   <input
                     type="text"
@@ -2037,10 +1140,10 @@ export default function ClientsPage() {
                     type="text"
                     disabled={isGovService && !isSuperAdmin}
                     className={clsx(
-                      "input font-semibold pr-14",
+                      'input font-semibold pr-14',
                       isGovService && !isSuperAdmin
-                        ? "bg-neutral-100 text-neutral-500 cursor-not-allowed border-neutral-300"
-                        : "bg-white text-neutral-700"
+                        ? 'bg-neutral-100 text-neutral-500 cursor-not-allowed border-neutral-300'
+                        : 'bg-white text-neutral-700'
                     )}
                     placeholder="0"
                     value={formatCommaNum(currentCost)}
@@ -2054,23 +1157,13 @@ export default function ClientsPage() {
                     so'm
                   </span>
                 </div>
-                <p className="text-[10px] text-neutral-600 mt-1">
-                  {isGovService && !isSuperAdmin
-                    ? "🔒 Davlat boji/chiqimi tizimda qotirilgan (Faqat Super Admin o'zgartira oladi)"
-                    : currentCost > 0
-                    ? "Avia/xizmat tannarxi yoki davlat boji"
-                    : "Davlat to'lovi/chiqim yo'q bo'lsa 0 so'm"}
-                </p>
               </div>
             </div>
 
-            {/* Live Profit & 40% Share Calculation Box */}
             <div className="pt-2 border-t border-emerald-200 space-y-2 bg-emerald-100/70 p-3 rounded-xl">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-emerald-950">
-                  Sof Foyda:
-                </span>
-                <span className="text-sm font-black text-emerald-800">
+                <span className="text-xs font-bold text-emerald-950">Sof Foyda:</span>
+                <span className="text-sm font-black text-emerald-800 tabular-nums">
                   +{formatUzbekCurrency(Math.max(0, currentProfit))}
                 </span>
               </div>
@@ -2078,18 +1171,15 @@ export default function ClientsPage() {
               <div className="flex items-center justify-between pt-1 border-t border-emerald-200/70">
                 <div className="flex items-center gap-1.5">
                   <Sparkles size={14} className="text-amber-500 shrink-0" />
-                  <span className="text-xs font-black text-neutral-900">
-                    Menejerning 40% Ulushi:
-                  </span>
+                  <span className="text-xs font-black text-neutral-900">Menejerning 40% Ulushi:</span>
                 </div>
-                <span className="text-sm font-black text-emerald-700 bg-white px-2.5 py-0.5 rounded-lg border border-emerald-300 shadow-xs">
-                  +{formatUzbekCurrency(Math.round(Math.max(0, currentProfit) * 0.40))}
+                <span className="text-sm font-black text-emerald-700 bg-white px-2.5 py-0.5 rounded-lg border border-emerald-300 shadow-xs tabular-nums">
+                  +{formatUzbekCurrency(Math.round(Math.max(0, currentProfit) * 0.4))}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Manager / Assigned to: Auto-populated with Manager Profile & Restricted */}
           <div>
             <label className="label font-bold text-neutral-800 flex items-center justify-between">
               <span>Mas'ul xodim (Menejer) *</span>
@@ -2102,7 +1192,6 @@ export default function ClientsPage() {
             </label>
 
             {isAdmin ? (
-              /* Admin can reassign if needed */
               <select className="input text-sm" {...form.register('assigned_to')}>
                 {profile && !profiles?.some((p) => p.id === profile.id) && (
                   <option value={profile.id}>{profile.full_name} (Siz - Admin)</option>
@@ -2114,7 +1203,6 @@ export default function ClientsPage() {
                 ))}
               </select>
             ) : (
-              /* Regular manager cannot assign other employees - locked strictly to their profile */
               <div className="flex items-center gap-3 p-3 bg-neutral-50 border border-neutral-200 rounded-xl">
                 <div className="w-9 h-9 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center font-bold text-sm flex-shrink-0">
                   {(profile?.full_name || user?.displayName || 'M').charAt(0).toUpperCase()}
@@ -2123,9 +1211,7 @@ export default function ClientsPage() {
                   <p className="text-sm font-bold text-neutral-900 truncate">
                     {profile?.full_name || user?.displayName || 'Menejer'}
                   </p>
-                  <p className="text-xs text-neutral-500">
-                    {profile?.role === 'manager' ? 'Menejer' : 'Xodim'} (Siz)
-                  </p>
+                  <p className="text-xs text-neutral-500">{profile?.role === 'manager' ? 'Menejer' : 'Xodim'} (Siz)</p>
                 </div>
                 <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
                   <ShieldCheck size={13} />
@@ -2136,7 +1222,6 @@ export default function ClientsPage() {
             )}
           </div>
 
-          {/* Notes */}
           <div>
             <label className="label text-neutral-700">Izoh / Qo'shimcha ma'lumot</label>
             <textarea
@@ -2147,7 +1232,6 @@ export default function ClientsPage() {
             />
           </div>
 
-          {/* File Attachments */}
           <div>
             <input
               ref={fileInputRef}
@@ -2187,7 +1271,7 @@ export default function ClientsPage() {
           <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
             <Clock size={16} className="text-amber-600 shrink-0" />
             <span>
-              Ariza yuborilgandan so'ng darhol Kassir profilida <strong>"Kutilmoqda"</strong> statusi bilan ko'rinadi va ovozli signal chalinadi.
+              Ariza yuborilgandan so'ng darhol Kassir profilida <strong>"Kutilmoqda"</strong> statusi bilan ko'rinadi.
             </span>
           </div>
         </form>
@@ -2201,11 +1285,7 @@ export default function ClientsPage() {
         size="md"
         footer={
           <>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setAddServiceOpen(false)}
-            >
+            <button type="button" className="btn-secondary" onClick={() => setAddServiceOpen(false)}>
               {t('cancel')}
             </button>
             <button
@@ -2250,9 +1330,7 @@ export default function ClientsPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="label font-bold text-neutral-800">
-                Mijoz to'lovi (Kirim narxi) *
-              </label>
+              <label className="label font-bold text-neutral-800">Mijoz to'lovi (Kirim narxi) *</label>
               <div className="relative">
                 <input
                   type="text"
@@ -2270,13 +1348,10 @@ export default function ClientsPage() {
                   so'm
                 </span>
               </div>
-              <p className="text-[11px] text-neutral-500 mt-1">Mijozdan olinadigan umumiy summa</p>
             </div>
 
             <div>
-              <label className="label font-bold text-neutral-800">
-                Tannarx (Chiqim xarajati)
-              </label>
+              <label className="label font-bold text-neutral-800">Tannarx (Chiqim xarajati)</label>
               <div className="relative">
                 <input
                   type="text"
@@ -2293,15 +1368,7 @@ export default function ClientsPage() {
                   so'm
                 </span>
               </div>
-              <p className="text-[11px] text-neutral-500 mt-1">Davlat boji yoki xizmat xarajati (agar mavjud bo'lsa)</p>
             </div>
-          </div>
-
-          <div className="p-3 bg-primary-50/60 rounded-xl border border-primary-100 text-xs text-primary-900 flex items-start gap-2.5">
-            <Sparkles size={16} className="text-primary-600 shrink-0 mt-0.5" />
-            <span>
-              Qo'shilgan xizmat turi umumiy bazaga saqlanadi va barcha menejerlar hamda kassirlar ekranida darhol ko'rinadi.
-            </span>
           </div>
         </form>
       </Modal>
@@ -2313,6 +1380,33 @@ export default function ClientsPage() {
         onConfirm={onDelete}
         loading={deleteClient.isPending}
         message={`"${deleteTarget?.first_name} ${deleteTarget?.last_name || ''}" arizasini o'chirmoqchimisiz?`}
+      />
+
+      {/* Archive confirm dialog */}
+      <ConfirmDialog
+        open={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        onConfirm={onConfirmArchive}
+        loading={archiveClientMutation.isPending}
+        title="Arxivga o'tkazish"
+        message={`"${archiveTarget?.first_name} ${archiveTarget?.last_name || ''}" arizasini arxiv blokiga o'tkazmoqchimisiz?`}
+        confirmLabel="Arxivga o'tkazish"
+      />
+
+      {/* Bulk action confirm dialog */}
+      <ConfirmDialog
+        open={!!bulkAction}
+        onClose={() => setBulkAction(null)}
+        onConfirm={handleConfirmBulkAction}
+        loading={bulkProcessing}
+        title={bulkAction === 'archive' ? "Tanlangan arizalarni arxivga o'tkazish" : "Tanlangan arizalarni o'chirish"}
+        message={
+          bulkAction === 'archive'
+            ? `Tanlangan ${selectedIds.length} ta arizani arxiv blokiga o'tkazmoqchimisiz?`
+            : `Tanlangan ${selectedIds.length} ta arizani o'chirmoqchimisiz?`
+        }
+        confirmLabel={bulkAction === 'archive' ? "Arxivga o'tkazish" : "O'chirish"}
+        variant={bulkAction === 'delete' ? 'danger' : undefined}
       />
 
       {/* Clear all clients confirm dialog */}
@@ -2341,10 +1435,7 @@ export default function ClientsPage() {
       />
 
       {/* Current & Previous Months History Modal */}
-      <MonthlyHistoryModal
-        open={monthlyHistoryOpen}
-        onClose={() => setMonthlyHistoryOpen(false)}
-      />
+      <MonthlyHistoryModal open={monthlyHistoryOpen} onClose={() => setMonthlyHistoryOpen(false)} />
     </div>
   )
 }

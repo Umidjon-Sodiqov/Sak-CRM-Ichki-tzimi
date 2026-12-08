@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react'
-import { collection, onSnapshot, limit, query, orderBy } from 'firebase/firestore'
+import { useEffect } from 'react'
+import { collection, onSnapshot, limit, query } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../contexts/AuthContext'
@@ -13,7 +13,6 @@ import { useAuth } from '../contexts/AuthContext'
 export function useRealtimeSync() {
   const { user } = useAuth()
   const qc = useQueryClient()
-  const initialized = useRef(false)
 
   useEffect(() => {
     if (!user) return

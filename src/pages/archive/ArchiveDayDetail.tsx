@@ -1,16 +1,15 @@
-import React, { useState, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import {
   ArrowLeft, Search, Download, Printer, Eye, CheckCircle2,
-  Clock, DollarSign, TrendingUp, ArrowDownRight, ArrowUpRight,
+  Clock, TrendingUp, ArrowDownRight, ArrowUpRight,
   Plane, Smartphone, FileText, User, Phone, RotateCcw,
-  Calendar, Layers, Filter, CheckSquare, Sparkles
+  Calendar, Sparkles
 } from 'lucide-react'
 import { formatUzbekCurrency } from '../../lib/services'
 import { getDayTitleUz } from './ArchiveDayCard'
 import { formatFullUzDateTime } from './ArchiveClientModal'
-import { parseISO, format } from 'date-fns'
+import { safeFormatDate } from '../../lib/dateUtils'
 import toast from 'react-hot-toast'
-import clsx from 'clsx'
 import type { Client, Profile } from '../../types'
 import { useAuth } from '../../contexts/AuthContext'
 import { canUserManageClient, isSuperAdminOrAdmin as checkIsSuperAdminOrAdmin } from '../../lib/authAccessControl'
@@ -469,10 +468,7 @@ export default function ArchiveDayDetail({
                     client.service_type?.toLowerCase().includes('sim') ||
                     !!client.sim_details?.operator
 
-                  // Exact hour and minute from created_at
-                  const timeFormatted = client.created_at
-                    ? format(parseISO(client.created_at), 'HH:mm')
-                    : '-'
+                  const timeFormatted = safeFormatDate(client.created_at, 'HH:mm', '-')
 
                   return (
                     <tr

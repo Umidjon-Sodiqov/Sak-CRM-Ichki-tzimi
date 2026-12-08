@@ -1,9 +1,7 @@
-import { doc, getDoc, getDocs, updateDoc, setDoc, addDoc, collection } from 'firebase/firestore'
+import { doc, getDocs, setDoc, collection, runTransaction } from 'firebase/firestore'
 import { db } from './firebase'
-import { format, isToday } from 'date-fns'
-import { formatUzbekCurrency } from './services'
-import { soundNotifier } from './sound'
-import toast from 'react-hot-toast'
+import { format } from 'date-fns'
+import { toSafeDate, toSafeTimeMs, isSafeToday, safeFormatDate } from './dateUtils'
 import type { Client, Profile } from '../types'
 
 export const COMMISSION_RATE = 0.40 // 40% net profit share for managers
@@ -16,6 +14,12 @@ export interface ClientFinancials {
   commissionRate: number
 }
 
+function toFiniteNonNegative(val: unknown): number {
+  const num = Number(val)
+  if (!Number.isFinite(num) || num <= 0) return 0
+  return Math.round(num)
+}
+
 /**
  * Calculates revenue, expenses (cost), net profit (sof foyda) and 40% commission
  */
@@ -24,8 +28,11 @@ export function calculateClientFinancials(client: {
   service_cost?: number | null
   amount?: number | null
 }): ClientFinancials {
-  const revenue = Math.max(0, Number(client.service_price || client.amount || 0))
-  const cost = Math.max(0, Number(client.service_cost || 0))
+  const rawPrice = client.service_price !== null && client.service_price !== undefined
+    ? client.service_price
+    : client.amount
+  const revenue = toFiniteNonNegative(rawPrice)
+  const cost = toFiniteNonNegative(client.service_cost)
   const netProfit = Math.max(0, revenue - cost)
   const commission = Math.round(netProfit * COMMISSION_RATE)
 
@@ -208,15 +215,12 @@ const uzbekDays = [
 ]
 
 export function formatUzDateOnly(dateStr: string): string {
-  try {
-    const d = new Date(dateStr)
-    const day = d.getDate()
-    const month = uzbekMonths[d.getMonth()]
-    const year = d.getFullYear()
-    return `${day}-${month}, ${year}`
-  } catch {
-    return dateStr
-  }
+  const d = toSafeDate(dateStr)
+  if (!d) return dateStr || '-'
+  const day = d.getDate()
+  const month = uzbekMonths[d.getMonth()]
+  const year = d.getFullYear()
+  return `${day}-${month}, ${year}`
 }
 
 export function formatUzMonth(monthKey: string): string {
@@ -232,17 +236,14 @@ export function formatUzMonth(monthKey: string): string {
 
 export function formatUzDateTime(isoStr?: string | null): string {
   if (!isoStr) return ''
-  try {
-    const d = new Date(isoStr)
-    const day = d.getDate()
-    const month = uzbekMonths[d.getMonth()]
-    const year = d.getFullYear()
-    const hours = String(d.getHours()).padStart(2, '0')
-    const mins = String(d.getMinutes()).padStart(2, '0')
-    return `${day}-${month}, ${year} • ${hours}:${mins}`
-  } catch {
-    return isoStr || ''
-  }
+  const d = toSafeDate(isoStr)
+  if (!d) return String(isoStr || '')
+  const day = d.getDate()
+  const month = uzbekMonths[d.getMonth()]
+  const year = d.getFullYear()
+  const hours = String(d.getHours()).padStart(2, '0')
+  const mins = String(d.getMinutes()).padStart(2, '0')
+  return `${day}-${month}, ${year} • ${hours}:${mins}`
 }
 
 /**
@@ -255,8 +256,13 @@ export function computeManagerCommissions(
   settlementsMap?: Record<string, DailySettlement>
 ): ManagerCommissionStats {
   const settlements = settlementsMap || getLocalDailySettlements()
+  const seenClientIds = new Set<string>()
   const managerClients = allClients.filter((c) => {
-    if (c.deleted_at) return false
+    if (!c || c.deleted_at) return false
+    if (c.id) {
+      if (seenClientIds.has(c.id)) return false
+      seenClientIds.add(c.id)
+    }
     return (
       c.assigned_to === managerId ||
       c.created_by === managerId ||
@@ -300,9 +306,8 @@ export function computeManagerCommissions(
 
   const processedClients = managerClients.map((client) => {
     const financials = calculateClientFinancials(client)
-    const clientDateObj = client.created_at ? new Date(client.created_at) : new Date()
-    const isClientToday = client.created_at ? isToday(clientDateObj) : false
-    const dateKey = client.created_at ? format(clientDateObj, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd')
+    const isClientToday = isSafeToday(client.created_at)
+    const dateKey = safeFormatDate(client.created_at, 'yyyy-MM-dd', format(now, 'yyyy-MM-dd'))
     const monthKey = dateKey.slice(0, 7)
 
     totalRevenue += financials.revenue
@@ -349,8 +354,9 @@ export function computeManagerCommissions(
     currentDay.netProfit += financials.netProfit
     currentDay.commission += financials.commission
     currentDay.clients.push(enrichedClient)
-    if (client.created_at) {
-      currentDay.timestamps.push(new Date(client.created_at).getTime())
+    const clientTimeMs = toSafeTimeMs(client.created_at)
+    if (clientTimeMs > 0) {
+      currentDay.timestamps.push(clientTimeMs)
     }
     dailyMap.set(dateKey, currentDay)
 
@@ -366,13 +372,13 @@ export function computeManagerCommissions(
   })[] = Array.from(dailyMap.values())
     .sort((a, b) => b.date.localeCompare(a.date))
     .map((day) => {
-      const d = new Date(day.date + 'T12:00:00')
+      const d = toSafeDate(day.date) || new Date()
       
       const timestamps = [...day.timestamps].sort((a, b) => a - b)
       let timeFormatted = ''
       if (timestamps.length > 0) {
-        const first = format(new Date(timestamps[0]), 'HH:mm')
-        const last = format(new Date(timestamps[timestamps.length - 1]), 'HH:mm')
+        const first = safeFormatDate(timestamps[0], 'HH:mm', '09:00')
+        const last = safeFormatDate(timestamps[timestamps.length - 1], 'HH:mm', '18:00')
         timeFormatted = timestamps.length === 1 ? first : `${first} – ${last}`
       } else {
         timeFormatted = '09:00 – 18:00'
@@ -512,84 +518,122 @@ export async function persistManagerCommission(
     dateStr?: string
   }
 ) {
-  if (!managerId) return
+  if (!managerId || !clientData.clientId) return null
 
+  const commissionKey = `${managerId}_${clientData.clientId}`
   const todayStr = format(new Date(), 'yyyy-MM-dd')
   const nowIso = new Date().toISOString()
 
+  // Local idempotency guard to avoid double-crediting even in offline/concurrent triggers
   try {
-    // 1. Fetch current profile from Firestore or local
-    let currentProfile: Profile | null = null
+    const creditedRaw = localStorage.getItem('crm_credited_commission_ids')
+    const creditedIds: string[] = creditedRaw ? JSON.parse(creditedRaw) : []
+    if (creditedIds.includes(commissionKey)) {
+      return null
+    }
+  } catch {}
+
+  try {
+    const commissionAmount = toFiniteNonNegative(clientData.commission)
+    const revenueAmount = toFiniteNonNegative(clientData.revenue)
+    const costAmount = toFiniteNonNegative(clientData.cost)
+    const netProfitAmount = Math.max(0, revenueAmount - costAmount)
+
+    let resultTotals: { updatedDailyCommission: number; updatedTotalCommission: number } | null = null
+
+    // Atomic Firestore transaction: creates deterministic commission log and increments profile once
     try {
-      const profileSnap = await getDoc(doc(db, 'profiles', managerId))
-      if (profileSnap.exists()) {
-        currentProfile = { id: profileSnap.id, ...profileSnap.data() } as Profile
+      const commRef = doc(db, 'manager_commissions', commissionKey)
+      const profRef = doc(db, 'profiles', managerId)
+
+      resultTotals = await runTransaction(db, async (tx) => {
+        const existingComm = await tx.get(commRef)
+        if (existingComm.exists()) {
+          return null
+        }
+
+        const profSnap = await tx.get(profRef)
+        const pData = profSnap.exists() ? (profSnap.data() as Profile) : null
+
+        const prevTotalCommission = Number(pData?.total_commission || 0)
+        const prevDailyCommission = pData?.last_commission_date === todayStr
+          ? Number(pData?.daily_commission || 0)
+          : 0
+        const prevDailyClients = pData?.last_commission_date === todayStr
+          ? Number(pData?.daily_clients_count || 0)
+          : 0
+        const prevTotalClients = Number(pData?.clients_count || 0)
+
+        const updatedTotalCommission = prevTotalCommission + commissionAmount
+        const updatedDailyCommission = prevDailyCommission + commissionAmount
+        const updatedDailyClients = prevDailyClients + 1
+        const updatedTotalClients = prevTotalClients + 1
+
+        tx.set(commRef, {
+          manager_id: managerId,
+          client_id: clientData.clientId,
+          client_name: clientData.clientName,
+          service_type: clientData.serviceType,
+          revenue: revenueAmount,
+          cost: costAmount,
+          net_profit: netProfitAmount,
+          commission_rate: 40,
+          commission_amount: commissionAmount,
+          date: clientData.dateStr || todayStr,
+          created_at: nowIso,
+        })
+
+        if (pData && pData.is_active !== false && !pData.is_deleted && !pData.deleted_at) {
+          tx.update(profRef, {
+            total_commission: updatedTotalCommission,
+            daily_commission: updatedDailyCommission,
+            daily_clients_count: updatedDailyClients,
+            clients_count: updatedTotalClients,
+            last_commission_date: todayStr,
+            commission_rate: 40,
+            updated_at: nowIso,
+          })
+        }
+
+        return { updatedDailyCommission, updatedTotalCommission }
+      })
+
+      if (resultTotals === null) {
+        // Already credited previously
+        return null
       }
-    } catch (e) {
-      console.warn('Could not read profile from Firestore, using local cache:', e)
+    } catch (txErr) {
+      console.warn('Firestore commission transaction fallback to local:', txErr)
     }
 
-    if (!currentProfile) {
+    // Record key locally as credited
+    try {
+      const creditedRaw = localStorage.getItem('crm_credited_commission_ids')
+      const creditedIds: string[] = creditedRaw ? JSON.parse(creditedRaw) : []
+      if (!creditedIds.includes(commissionKey)) {
+        const nextIds = [commissionKey, ...creditedIds].slice(0, 1000)
+        localStorage.setItem('crm_credited_commission_ids', JSON.stringify(nextIds))
+      }
+    } catch {}
+
+    // Fallback calculation if Firestore transaction could not run (offline)
+    let fallbackTotals = resultTotals
+    if (!fallbackTotals) {
       const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
       const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      currentProfile = localStaff.find((s: any) => s.id === managerId) ||
-                       localUsers.find((u: any) => u.id === managerId) || null
-    }
+      const currentProfile: Profile | null =
+        localStaff.find((s: any) => s.id === managerId) ||
+        localUsers.find((u: any) => u.id === managerId) ||
+        null
 
-    const prevTotalCommission = Number(currentProfile?.total_commission || 0)
-    const prevDailyCommission = currentProfile?.last_commission_date === todayStr
-      ? Number(currentProfile?.daily_commission || 0)
-      : 0
-    const prevDailyClients = currentProfile?.last_commission_date === todayStr
-      ? Number(currentProfile?.daily_clients_count || 0)
-      : 0
-    const prevTotalClients = Number(currentProfile?.clients_count || 0)
-
-    const updatedTotalCommission = prevTotalCommission + clientData.commission
-    const updatedDailyCommission = prevDailyCommission + clientData.commission
-    const updatedDailyClients = prevDailyClients + 1
-    const updatedTotalClients = prevTotalClients + 1
-
-    const updates: Partial<Profile> = {
-      total_commission: updatedTotalCommission,
-      daily_commission: updatedDailyCommission,
-      daily_clients_count: updatedDailyClients,
-      clients_count: updatedTotalClients,
-      last_commission_date: todayStr,
-      commission_rate: 40,
-      updated_at: nowIso,
-    }
-
-    // Update in Firestore only if profile exists and is active (NEVER resurrect deleted manager)
-    try {
-      const profSnap = await getDoc(doc(db, 'profiles', managerId))
-      if (profSnap.exists()) {
-        const pData = profSnap.data()
-        if (pData.is_active !== false && !pData.is_deleted && !pData.deleted_at) {
-          await updateDoc(doc(db, 'profiles', managerId), updates)
-        }
+      const prevTotalCommission = Number(currentProfile?.total_commission || 0)
+      const prevDailyCommission = currentProfile?.last_commission_date === todayStr
+        ? Number(currentProfile?.daily_commission || 0)
+        : 0
+      fallbackTotals = {
+        updatedDailyCommission: prevDailyCommission + commissionAmount,
+        updatedTotalCommission: prevTotalCommission + commissionAmount,
       }
-    } catch (e) {
-      console.warn('Persist commission in Firestore note:', e)
-    }
-
-    // Save individual commission log entry in manager_commissions
-    try {
-      await addDoc(collection(db, 'manager_commissions'), {
-        manager_id: managerId,
-        client_id: clientData.clientId,
-        client_name: clientData.clientName,
-        service_type: clientData.serviceType,
-        revenue: clientData.revenue,
-        cost: clientData.cost,
-        net_profit: clientData.netProfit,
-        commission_rate: 40,
-        commission_amount: clientData.commission,
-        date: todayStr,
-        created_at: nowIso,
-      })
-    } catch (e) {
-      console.warn('Save commission log entry in Firestore note:', e)
     }
 
     // Update local profile & staff cache
@@ -598,7 +642,16 @@ export async function persistManagerCommission(
       try {
         const lp = JSON.parse(localProfileStr)
         if (lp.id === managerId) {
-          localStorage.setItem('crm_local_profile', JSON.stringify({ ...lp, ...updates }))
+          localStorage.setItem(
+            'crm_local_profile',
+            JSON.stringify({
+              ...lp,
+              total_commission: fallbackTotals.updatedTotalCommission,
+              daily_commission: fallbackTotals.updatedDailyCommission,
+              last_commission_date: todayStr,
+              updated_at: nowIso,
+            })
+          )
         }
       } catch (e) {}
     }
@@ -607,15 +660,22 @@ export async function persistManagerCommission(
     if (localStaffStr) {
       try {
         const staff = JSON.parse(localStaffStr)
-        const updated = staff.map((s: any) => s.id === managerId ? { ...s, ...updates } : s)
+        const updated = staff.map((s: any) =>
+          s.id === managerId
+            ? {
+                ...s,
+                total_commission: fallbackTotals!.updatedTotalCommission,
+                daily_commission: fallbackTotals!.updatedDailyCommission,
+                last_commission_date: todayStr,
+                updated_at: nowIso,
+              }
+            : s
+        )
         localStorage.setItem('crm_local_staff', JSON.stringify(updated))
       } catch (e) {}
     }
 
-    return {
-      updatedDailyCommission,
-      updatedTotalCommission,
-    }
+    return fallbackTotals
   } catch (error) {
     console.error('persistManagerCommission error:', error)
     return null

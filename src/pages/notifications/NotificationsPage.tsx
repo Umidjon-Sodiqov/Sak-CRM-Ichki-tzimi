@@ -1,7 +1,6 @@
 import { Bell, CheckCheck, Info, AlertTriangle, AlertCircle, CheckCircle, MessageSquare, Clock } from 'lucide-react'
 import { useNotifications, useMarkNotificationRead, useMarkAllRead } from '../../hooks/useNotifications'
 import { useI18n } from '../../i18n'
-import { TableSkeleton } from '../../components/ui/Skeleton'
 import { EmptyState } from '../../components/ui/States'
 import { formatDistanceToNow } from 'date-fns'
 import clsx from 'clsx'

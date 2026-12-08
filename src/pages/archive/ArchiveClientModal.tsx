@@ -1,13 +1,13 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import {
   Archive, User, DollarSign, Plane, Smartphone, Clock,
-  CheckCircle2, RotateCcw, Eye, X, Edit2
+  CheckCircle2, RotateCcw, Eye, Edit2
 } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import EditClientModal from '../../components/modals/EditClientModal'
 import { formatUzbekCurrency } from '../../lib/services'
 import type { Client, Profile } from '../../types'
-import { parseISO } from 'date-fns'
+import { toSafeDate } from '../../lib/dateUtils'
 import { useAuth } from '../../contexts/AuthContext'
 import { canUserManageClient } from '../../lib/authAccessControl'
 
@@ -21,21 +21,18 @@ interface ArchiveClientModalProps {
 
 export const formatFullUzDateTime = (dateStr?: string | null) => {
   if (!dateStr) return '-'
-  try {
-    const d = parseISO(dateStr)
-    const monthsUz = [
-      'yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun',
-      'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'
-    ]
-    const day = d.getDate()
-    const month = monthsUz[d.getMonth()]
-    const year = d.getFullYear()
-    const hours = String(d.getHours()).padStart(2, '0')
-    const minutes = String(d.getMinutes()).padStart(2, '0')
-    return `${day}-${month}, ${year} • ${hours}:${minutes}`
-  } catch {
-    return dateStr
-  }
+  const d = toSafeDate(dateStr)
+  if (!d) return '-'
+  const monthsUz = [
+    'yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun',
+    'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'
+  ]
+  const day = d.getDate()
+  const month = monthsUz[d.getMonth()]
+  const year = d.getFullYear()
+  const hours = String(d.getHours()).padStart(2, '0')
+  const minutes = String(d.getMinutes()).padStart(2, '0')
+  return `${day}-${month}, ${year} • ${hours}:${minutes}`
 }
 
 export default function ArchiveClientModal({

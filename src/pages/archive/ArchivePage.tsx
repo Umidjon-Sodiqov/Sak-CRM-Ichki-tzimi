@@ -1,8 +1,8 @@
-import React, { useState, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import {
-  Archive, Search, Calendar, Download, Printer, RefreshCw,
+  Archive, Search, Calendar, Download, RefreshCw,
   TrendingUp, ArrowDownRight, ArrowUpRight, Folder, FolderOpen,
-  Layers, CheckCircle2, ChevronRight, Sparkles, Filter,
+  Layers, ChevronRight,
   LayoutGrid, List, User, BarChart2
 } from 'lucide-react'
 import { useArchivedClients, useClients, useArchiveClient, usePartitionStats, useRunPartitionSweep } from '../../hooks/useClients'
@@ -16,7 +16,8 @@ import ArchiveDayDetail from './ArchiveDayDetail'
 import ArchiveClientModal, { formatFullUzDateTime } from './ArchiveClientModal'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import { computeManagerCommissions } from '../../lib/commission'
-import { parseISO, isToday, isYesterday, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, isWithinInterval, format } from 'date-fns'
+import { toSafeDate, isSafeToday } from '../../lib/dateUtils'
+import { isYesterday, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, isWithinInterval, format } from 'date-fns'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import type { Client } from '../../types'
@@ -49,7 +50,7 @@ export default function ArchivePage() {
 
     // Fallback: merge any past-day or explicitly archived client from active block if not partitioned yet
     activeClients.forEach((c) => {
-      const isPastDay = c.created_at ? !isToday(parseISO(c.created_at)) : false
+      const isPastDay = c.created_at ? !isSafeToday(c.created_at) : false
       if ((c.is_archived || isPastDay) && !map.has(c.id)) {
         map.set(c.id, c)
       }
@@ -102,7 +103,8 @@ export default function ArchivePage() {
       if (dayKey === 'Noma\'lum sana') return true
 
       try {
-        const d = parseISO(dayKey)
+        const d = toSafeDate(dayKey)
+        if (!d) return true
         const dayInfo = getDayTitleUz(dayKey)
 
         // Preset filter
@@ -194,15 +196,21 @@ export default function ArchivePage() {
       'To\'lov holati',
     ]
 
+    const sanitizeCsvCell = (v: string | number | null | undefined) => {
+      const s = String(v ?? '-')
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s
+      return `"${safe.replace(/"/g, '""')}"`
+    }
+
     const rows = archivedClients.map((c, idx) => {
       const kirim = Number(c.service_price || c.amount || 0)
       const chiqim = Number(c.service_cost || 0)
       return [
         idx + 1,
-        formatFullUzDateTime(c.created_at),
-        `"${c.first_name} ${c.last_name || ''}"`,
-        `"${c.phone || '-'}"`,
-        `"${c.service_type || '-'}"`,
+        sanitizeCsvCell(formatFullUzDateTime(c.created_at)),
+        sanitizeCsvCell(`${c.first_name} ${c.last_name || ''}`.trim()),
+        sanitizeCsvCell(c.phone || '-'),
+        sanitizeCsvCell(c.service_type || '-'),
         kirim,
         chiqim,
         kirim - chiqim,
@@ -219,6 +227,7 @@ export default function ArchivePage() {
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
     toast.success('Barcha arxiv ma\'lumotlari Excel (CSV) fayliga yuklandi!')
   }
 

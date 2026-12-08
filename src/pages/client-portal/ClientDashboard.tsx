@@ -1,10 +1,11 @@
 import { useNavigate } from 'react-router-dom'
-import { Calendar, Clock, CreditCard, FileText, Phone, User, AlertCircle } from 'lucide-react'
+import { Clock, CreditCard, FileText, User, AlertCircle } from 'lucide-react'
 import { useClientAuth } from '../../contexts/ClientAuthContext'
 import { useQuery } from '@tanstack/react-query'
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
-import { format, differenceInDays } from 'date-fns'
+import { differenceInDays } from 'date-fns'
+import { toSafeDate, safeFormatDate } from '../../lib/dateUtils'
 import clsx from 'clsx'
 import { EmptyState } from '../../components/ui/States'
 import { openStoredFile } from '../../lib/storage'
@@ -68,7 +69,8 @@ export default function ClientDashboard() {
   })
 
   const totalPayments = payments?.reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0) ?? 0
-  const daysLeft = client?.end_time ? differenceInDays(new Date(client.end_time), new Date()) : null
+  const parsedEndDate = toSafeDate(client?.end_time)
+  const daysLeft = parsedEndDate ? differenceInDays(parsedEndDate, new Date()) : null
 
   const statusColors: Record<string, string> = {
     active: 'bg-success-100 text-success-700',
@@ -121,7 +123,7 @@ export default function ClientDashboard() {
               Xizmat muddati yaqinlashmoqda!
             </p>
             <p className="text-xs text-warning-600 mt-0.5">
-              Xizmatingiz {daysLeft === 0 ? "bugun tugaydi" : `${daysLeft} kundan keyin tugaydi`}. Muddati: {format(new Date(client.end_time), 'dd.MM.yyyy')}
+              Xizmatingiz {daysLeft === 0 ? "bugun tugaydi" : `${daysLeft} kundan keyin tugaydi`}. Muddati: {safeFormatDate(client.end_time, 'dd.MM.yyyy', '—')}
             </p>
           </div>
         </div>
@@ -137,7 +139,7 @@ export default function ClientDashboard() {
             <div>
               <p className="text-xs text-neutral-400">Xizmat muddati</p>
               <p className="text-sm font-semibold text-neutral-800 mt-0.5">
-                {client?.end_time ? format(new Date(client.end_time), 'dd.MM.yyyy') : '—'}
+                {safeFormatDate(client?.end_time, 'dd.MM.yyyy', '—')}
               </p>
               {daysLeft !== null && (
                 <p className={clsx('text-xs mt-0.5', daysLeft < 0 ? 'text-danger-500 font-medium' : daysLeft <= 7 ? 'text-warning-600 font-medium' : 'text-neutral-400')}>
@@ -205,13 +207,13 @@ export default function ClientDashboard() {
           <div>
             <p className="text-xs text-neutral-400">Boshlanish sanasi</p>
             <p className="text-sm font-medium text-neutral-800 mt-0.5">
-              {client?.start_time ? format(new Date(client.start_time), 'dd.MM.yyyy') : '—'}
+              {safeFormatDate(client?.start_time, 'dd.MM.yyyy', '—')}
             </p>
           </div>
           <div>
             <p className="text-xs text-neutral-400">Tugash sanasi</p>
             <p className="text-sm font-medium text-neutral-800 mt-0.5">
-              {client?.end_time ? format(new Date(client.end_time), 'dd.MM.yyyy') : '—'}
+              {safeFormatDate(client?.end_time, 'dd.MM.yyyy', '—')}
             </p>
           </div>
           <div>
@@ -247,7 +249,7 @@ export default function ClientDashboard() {
                   <div>
                     <p className="font-medium text-neutral-800">{formatCurrency(pay.amount)}</p>
                     <p className="text-xs text-neutral-400">
-                      {format(new Date(pay.payment_date), 'dd.MM.yyyy HH:mm')}
+                      {safeFormatDate(pay.payment_date, 'dd.MM.yyyy HH:mm', '—')}
                     </p>
                   </div>
                   <span className="badge bg-success-50 text-success-700 text-xs">

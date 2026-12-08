@@ -1,6 +1,5 @@
-import React from 'react'
 import toast, { Toast } from 'react-hot-toast'
-import { Sparkles, DollarSign, X, CheckCircle2, TrendingUp, User, ArrowRight } from 'lucide-react'
+import { Sparkles, DollarSign, X, CheckCircle2, TrendingUp, ArrowRight } from 'lucide-react'
 import { formatUzbekCurrency } from '../../lib/services'
 import { soundNotifier } from '../../lib/sound'
 

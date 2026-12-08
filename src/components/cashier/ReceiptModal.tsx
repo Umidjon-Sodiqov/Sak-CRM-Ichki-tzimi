@@ -1,5 +1,5 @@
-import React, { useRef } from 'react'
-import { Printer, CheckCircle, Copy, X, Receipt, ShieldCheck, Plane } from 'lucide-react'
+import { useRef } from 'react'
+import { Printer, Copy, X, Receipt, ShieldCheck, Plane } from 'lucide-react'
 import { format } from 'date-fns'
 import toast from 'react-hot-toast'
 import { useCompany } from '../../contexts/CompanyContext'

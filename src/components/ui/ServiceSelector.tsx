@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react'
 import {
   Search, Plus, CheckCircle2, Smartphone, ShieldCheck,
   FileText, Car, Landmark, ChevronDown, ChevronUp,
-  X, Layers, Sparkles
+  X, Layers
 } from 'lucide-react'
 import clsx from 'clsx'
 import { ServiceDefinition, formatUzbekCurrency } from '../../lib/services'

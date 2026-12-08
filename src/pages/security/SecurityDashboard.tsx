@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import {
-  Shield, Monitor, Clock, CheckCircle, XCircle, Ban, RotateCcw,
-  AlertTriangle, Search, RefreshCw, Activity, Users, Key, FileText,
-  Download, Lock, Smartphone, Laptop, Globe, Server, Check, AlertCircle,
-  Trash2, Sliders, ShieldCheck, Zap, LogOut, ArrowRight, Printer
+  Shield, Monitor, Clock, CheckCircle, XCircle, Ban,
+  AlertTriangle, Search, Activity, FileText,
+  Download, Smartphone, Laptop,
+  Trash2, Sliders, ShieldCheck, LogOut, ArrowRight
 } from 'lucide-react'
 import {
   collection, doc, getDocs, updateDoc, deleteDoc, addDoc,
-  query, orderBy, limit, where, onSnapshot
+  query, orderBy, limit, onSnapshot
 } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
@@ -16,7 +16,6 @@ import { format, formatDistanceToNow } from 'date-fns'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import Modal from '../../components/ui/Modal'
-import { EmptyState } from '../../components/ui/States'
 import { soundNotifier } from '../../lib/sound'
 
 type DeviceStatus = 'pending' | 'approved' | 'blocked' | 'revoked'
@@ -74,7 +73,7 @@ export default function SecurityDashboard() {
   const [activeTab, setActiveTab] = useState<TabId>('overview')
   const [devices, setDevices] = useState<DeviceRecord[]>([])
   const [auditLogs, setAuditLogs] = useState<SecurityAuditRecord[]>([])
-  const [loading, setLoading] = useState(true)
+  const [, setLoading] = useState(true)
   const [deviceSearch, setDeviceSearch] = useState('')
   const [deviceStatusFilter, setDeviceStatusFilter] = useState<string>('all')
   const [auditSearch, setAuditSearch] = useState('')

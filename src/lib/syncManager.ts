@@ -1,7 +1,8 @@
-import { collection, doc, getDocs, setDoc, addDoc } from 'firebase/firestore'
+import { collection, doc, getDocs, setDoc } from 'firebase/firestore'
 import { db, sanitizeForFirestore } from './firebase'
+import { toSafeTimeMs } from './dateUtils'
 import { getAuthBansFromCloud, isUserMatchedInBans } from './authAccessControl'
-import type { Client, Profile, Payment } from '../types'
+import type { Client, Payment } from '../types'
 import { getDeletedServiceIds, normalizeServiceName, type ServiceDefinition } from './services'
 
 /**
@@ -41,7 +42,7 @@ class CloudSyncManager {
       const validLocalClients = localClients.filter((c) => {
         if (!c.id) return false
         if (cloudIds.has(c.id)) return true
-        const createdMs = new Date(c.created_at || 0).getTime()
+        const createdMs = toSafeTimeMs(c.created_at)
         return (now - createdMs < 15 * 60 * 1000) && (c.id.startsWith('client_') || (c as any).offline_created)
       })
 
@@ -132,7 +133,7 @@ class CloudSyncManager {
         const norm = normalizeServiceName(srv.name)
         if (srv.is_deleted || deletedIds.has(srv.id.toLowerCase()) || deletedIds.has(norm)) continue
         if (cloudIds.has(srv.id) || cloudNames.has(norm)) continue
-        const createdMs = new Date(srv.created_at || srv.updated_at || 0).getTime()
+        const createdMs = toSafeTimeMs(srv.created_at || srv.updated_at)
         if (now - createdMs < 30 * 60 * 1000) {
           await setDoc(
             doc(db, 'services', srv.id),
@@ -163,7 +164,7 @@ class CloudSyncManager {
       const validLocalPayments = localPayments.filter((p) => {
         if (!p.id) return false
         if (cloudIds.has(p.id)) return true
-        const createdMs = new Date(p.created_at || 0).getTime()
+        const createdMs = toSafeTimeMs(p.created_at)
         return (now - createdMs < 15 * 60 * 1000) && (p.id.startsWith('pay_') || (p as any).offline_created)
       })
 

@@ -6,8 +6,6 @@ import {
   getDocs,
   getDoc,
   setDoc,
-  updateDoc,
-  deleteDoc,
   onSnapshot,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'

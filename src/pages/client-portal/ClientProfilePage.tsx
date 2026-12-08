@@ -4,7 +4,7 @@ import { Building2, CreditCard, Loader2, Phone, Save, User } from "lucide-react"
 import { useState } from "react";
 import toast from "react-hot-toast";
 import { useClientAuth } from "../../contexts/ClientAuthContext";
-import { collection, doc, getDoc } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 
 const statusColors: Record<string, string> = {

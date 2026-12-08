@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
-import { collection, doc, getDocs, setDoc, query, where } from 'firebase/firestore'
+import { doc, setDoc } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { useAuth } from './AuthContext'
 
@@ -22,21 +22,6 @@ interface SecurityContextType {
 
 const ACCESS_KEY_STORAGE = 'crm_ak_session'
 const DEVICE_ID_KEY = 'crm_device_id'
-
-function getStoredSession(): AccessKeySession | null {
-  try {
-    const raw = sessionStorage.getItem(ACCESS_KEY_STORAGE)
-    if (!raw) return null
-    const session: AccessKeySession = JSON.parse(raw)
-    if (Date.now() > session.expiresAt) {
-      sessionStorage.removeItem(ACCESS_KEY_STORAGE)
-      return null
-    }
-    return session
-  } catch {
-    return null
-  }
-}
 
 function detectBrowser(ua: string): string {
   if (/Edg\//.test(ua)) return 'Edge'
@@ -95,7 +80,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
   const [deviceId, setDeviceId] = useState<string | null>(() => getOrCreateDeviceId())
   const deviceChecked = useRef(false)
 
-  const verifyAccessKey = useCallback(async (key: string) => {
+  const verifyAccessKey = useCallback(async (_key: string) => {
     setAccessKeyLoading(true)
     try {
       const session: AccessKeySession = { verified: true, expiresAt: Date.now() + 86400000 }

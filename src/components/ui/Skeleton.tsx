@@ -1,10 +1,5 @@
 import clsx from 'clsx'
 
-interface SkeletonProps {
-  className?: string
-  count?: number
-}
-
 export function Skeleton({ className }: { className?: string }) {
   return <div className={clsx('skeleton', className)} />
 }

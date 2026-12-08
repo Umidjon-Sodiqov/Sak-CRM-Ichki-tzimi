@@ -1,4 +1,4 @@
-import { doc, getDoc, setDoc, updateDoc, onSnapshot, collection, getDocs, deleteDoc } from 'firebase/firestore'
+import { doc, getDoc, setDoc, updateDoc, onSnapshot, collection, getDocs } from 'firebase/firestore'
 import { db } from './firebase'
 import type { Profile, Client, FlightTicket } from '../types'
 
@@ -520,12 +520,15 @@ export function subscribeToAuthBans(
  */
 export function isSuperAdminUser(profile: Profile | null, userEmail?: string | null): boolean {
   const role = profile?.role
-  const email = (profile?.email || userEmail || '').toLowerCase().trim()
+  const pEmail = (profile?.email || '').toLowerCase().trim()
+  const uEmail = (userEmail || '').toLowerCase().trim()
 
   if (
     role === 'super_admin' ||
-    email === 'umidjonsodiqov550@gmail.com' ||
-    email === 'superadmin@crm.local'
+    pEmail === 'umidjonsodiqov550@gmail.com' ||
+    pEmail === 'superadmin@crm.local' ||
+    uEmail === 'umidjonsodiqov550@gmail.com' ||
+    uEmail === 'superadmin@crm.local'
   ) {
     return true
   }

@@ -1,5 +1,5 @@
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
-import { Building2, LayoutDashboard, FileText, CreditCard, FolderOpen, LogOut, User } from 'lucide-react'
+import { Building2, LayoutDashboard, CreditCard, FolderOpen, LogOut, User } from 'lucide-react'
 import { useClientAuth } from '../../contexts/ClientAuthContext'
 import { useCompany } from '../../contexts/CompanyContext'
 import clsx from 'clsx'

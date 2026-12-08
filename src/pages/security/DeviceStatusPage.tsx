@@ -1,4 +1,4 @@
-import { Clock, ShieldX, RefreshCw, LogOut, Monitor, Shield } from 'lucide-react'
+import { Clock, ShieldX, RefreshCw, LogOut, Monitor } from 'lucide-react'
 import { useSecurity } from '../../contexts/SecurityContext'
 import { useAuth } from '../../contexts/AuthContext'
 import { useState } from 'react'

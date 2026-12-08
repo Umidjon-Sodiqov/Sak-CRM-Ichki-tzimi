@@ -1,11 +1,10 @@
-import React from 'react'
+import { useMemo } from 'react'
 import {
-  Folder, Calendar, ArrowRight, TrendingUp, CheckCircle2,
-  Clock, DollarSign, ArrowUpRight, ArrowDownRight, Download
+  Folder, Calendar, ArrowRight, CheckCircle2
 } from 'lucide-react'
 import { formatUzbekCurrency } from '../../lib/services'
-import { parseISO, isToday, isYesterday } from 'date-fns'
-import clsx from 'clsx'
+import { isToday, isYesterday } from 'date-fns'
+import { toSafeDate } from '../../lib/dateUtils'
 import type { Client } from '../../types'
 import { useAuth } from '../../contexts/AuthContext'
 
@@ -17,7 +16,8 @@ interface ArchiveDayCardProps {
 
 export const getDayTitleUz = (dateStr: string) => {
   try {
-    const d = parseISO(dateStr)
+    const d = toSafeDate(dateStr)
+    if (!d) throw new Error('Invalid date')
     const monthsUz = [
       'Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun',
       'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'
@@ -59,7 +59,7 @@ export default function ArchiveDayCard({
   const isSuperAdminOrAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
   const currentUserId = profile?.id || user?.id
 
-  const stats = React.useMemo(() => {
+  const stats = useMemo(() => {
     let totalKirim = 0
     let totalChiqim = 0
     let paidCount = 0

@@ -1,64 +1,69 @@
-import { useState, useRef, useEffect } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { useParams, useNavigate, Link } from 'react-router-dom'
+import { useState, useRef, useEffect, useMemo } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useParams, useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft, Edit2, Trash2, Phone, Mail, Building2, Clock, Calendar,
-  User, Tag, Save, X, Loader2, Plus, Paperclip, Download, ExternalLink,
-  CreditCard, DollarSign, MessageSquare, Printer, Plane, Smartphone, Ticket, Globe, Compass, Lock,
-  TrendingDown, TrendingUp, Sparkles, AlertCircle, Briefcase, FileText, Percent
+  Clock,
+  CreditCard,
+  FileText,
+  Loader2,
+  MessageSquare,
+  Paperclip,
+  Plane,
+  User,
 } from 'lucide-react'
 import {
-  useClient, useUpdateClient, useDeleteClient,
-  useClientNotes, useAddClientNote,
-  useClientAttachments, useDeleteClientAttachment,
+  useClient,
+  useClients,
+  useUpdateClient,
+  useDeleteClient,
+  useClientNotes,
+  useAddClientNote,
+  useClientAttachments,
+  useDeleteClientAttachment,
 } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
 import { usePayments, useCreatePayment, useDeletePayment } from '../../hooks/usePayments'
 import { useServices } from '../../hooks/useServices'
 import { formatUzbekCurrency, SERVICES_LIST } from '../../lib/services'
+import { calculateClientFinancials } from '../../lib/commission'
 import { useI18n } from '../../i18n'
-import Badge from '../../components/ui/Badge'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import Modal from '../../components/ui/Modal'
 import ReceiptModal from '../../components/cashier/ReceiptModal'
+import PaymentConfirmationDialog from '../../components/cashier/PaymentConfirmationDialog'
 import EditClientModal from '../../components/modals/EditClientModal'
 import { FormSkeleton } from '../../components/ui/Skeleton'
-import { EmptyState, ErrorState } from '../../components/ui/States'
-import { format, formatDistanceToNow, startOfDay } from 'date-fns'
+import { ErrorState } from '../../components/ui/States'
+import ClientProfileBanner from '../../components/clients/ClientProfileBanner'
+import { ClientFinancialKpis } from '../../components/clients/ClientFinancialKpis'
+import ClientOverviewSection from '../../components/clients/ClientOverviewSection'
+import {
+  ClientApplicationsTab,
+  ClientDocumentsTab,
+  ClientFilesTab,
+  ClientHistoryTab,
+  ClientNotesTab,
+  ClientPaymentsTab,
+} from '../../components/clients/ClientTabsSection'
+import ClientMessageModal from '../../components/clients/ClientMessageModal'
+import { buildClientTimeline } from '../../components/clients/clientDetailUtils'
 import toast from 'react-hot-toast'
-import { collection, doc, getDocs, getDoc, addDoc, setDoc, query, where } from 'firebase/firestore'
+import { collection, getDocs, addDoc, query, where } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
-import { buildStoragePath, downloadStoredFile, openStoredFile } from '../../lib/storage'
+import { buildStoragePath } from '../../lib/storage'
 import { useAuth } from '../../contexts/AuthContext'
-import { canUserManageClient } from '../../lib/authAccessControl'
+import { canUserManageClient, isSuperAdminUser } from '../../lib/authAccessControl'
+import {
+  advanceApplicationStage,
+  confirmApplicationPaymentBackend,
+} from '../../lib/paymentWorkflow'
+import { soundNotifier } from '../../lib/sound'
 import clsx from 'clsx'
-import type { ClientStatus, PaymentType, PaymentStatus } from '../../types'
+import type { ActivityLog, Client, ClientStatus, PaymentStatus, PaymentType } from '../../types'
 
-const PAYMENT_TYPE_LABELS: Record<PaymentType, string> = {
-  cash: 'Naqd',
-  card: 'Karta',
-  transfer: "O'tkazma",
-  other: 'Boshqa',
-}
+type DetailTabId = 'info' | 'applications' | 'payments' | 'documents' | 'notes' | 'files' | 'history'
 
-function formatFileSize(bytes: number | null): string {
-  if (!bytes) return ''
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function getFileIcon(mimeType: string | null) {
-  if (!mimeType) return '📄'
-  if (mimeType.startsWith('image/')) return '🖼️'
-  if (mimeType === 'application/pdf') return '📕'
-  if (mimeType.includes('word')) return '📝'
-  if (mimeType.includes('excel') || mimeType.includes('spreadsheet')) return '📊'
-  return '📄'
-}
-
-// Client Portal Activation Component
-function ClientPortalActivation({ clientId, clientName }: { clientId: string; clientName: string }) {
-  const { user } = useAuth()
+function ClientPortalActivation({ clientId }: { clientId: string }) {
   const [loading, setLoading] = useState(false)
   const [hasPortalAccount, setHasPortalAccount] = useState(false)
   const [tempPassword, setTempPassword] = useState<string | null>(null)
@@ -78,39 +83,32 @@ function ClientPortalActivation({ clientId, clientName }: { clientId: string; cl
 
   const handleActivate = async () => {
     setLoading(true)
+    const generatedPass = Math.random().toString(36).slice(-8) + 'A1!'
     try {
-      const generatedPass = Math.random().toString(36).slice(-8) + 'A1!'
       await addDoc(collection(db, 'client_users'), {
         client_id: clientId,
         active: true,
         temporary_password: generatedPass,
         created_at: new Date().toISOString(),
       })
-      const local = JSON.parse(localStorage.getItem('crm_client_users') || '[]')
-      local.push({ client_id: clientId, active: true, temporary_password: generatedPass })
-      localStorage.setItem('crm_client_users', JSON.stringify(local))
-
-      setTempPassword(generatedPass)
-      setHasPortalAccount(true)
-      toast.success('Portal hisobi yaratildi')
-    } catch (err: any) {
-      const generatedPass = Math.random().toString(36).slice(-8) + 'A1!'
-      const local = JSON.parse(localStorage.getItem('crm_client_users') || '[]')
-      local.push({ client_id: clientId, active: true, temporary_password: generatedPass })
-      localStorage.setItem('crm_client_users', JSON.stringify(local))
-      setTempPassword(generatedPass)
-      setHasPortalAccount(true)
-      toast.success('Portal hisobi yaratildi')
+    } catch {
+      // Fallback to localStorage below
     } finally {
+      const local = JSON.parse(localStorage.getItem('crm_client_users') || '[]')
+      local.push({ client_id: clientId, active: true, temporary_password: generatedPass })
+      localStorage.setItem('crm_client_users', JSON.stringify(local))
+      setTempPassword(generatedPass)
+      setHasPortalAccount(true)
       setLoading(false)
+      toast.success('Portal hisobi yaratildi')
     }
   }
 
   if (hasPortalAccount && !tempPassword) {
     return (
-      <div className="flex items-center gap-2 text-sm">
-        <div className="w-2 h-2 bg-success-500 rounded-full" />
-        <span className="text-neutral-600">Portal hisobi faol</span>
+      <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/40 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+        <span>Portal hisobi faol</span>
+        <span className="w-2 h-2 rounded-full bg-emerald-500" />
       </div>
     )
   }
@@ -118,19 +116,16 @@ function ClientPortalActivation({ clientId, clientName }: { clientId: string; cl
   if (tempPassword) {
     return (
       <div className="space-y-2">
-        <div className="flex items-center gap-2 text-sm text-success-600">
-          <div className="w-2 h-2 bg-success-500 rounded-full" />
-          Portal hisobi yaratildi
-        </div>
-        <div className="bg-warning-50 border border-warning-200 rounded-lg p-3">
-          <p className="text-xs text-warning-700 mb-1">Muvaqqat parol:</p>
-          <p className="font-mono font-bold text-warning-900 text-lg">{tempPassword}</p>
-          <p className="text-xs text-warning-600 mt-2">
-            Bu parolni mijozga bering. Mijoz kirganda yangi parol o'rnatishi kerak.
+        <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/40 p-3">
+          <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300 mb-1">Muvaqqat parol:</p>
+          <p className="font-mono font-bold text-amber-950 dark:text-amber-100 text-base select-all">{tempPassword}</p>
+          <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1.5">
+            Ushbu parolni mijozga taqdim eting.
           </p>
         </div>
         <button
-          className="btn-secondary btn-sm text-xs w-full mt-2"
+          type="button"
+          className="btn-secondary btn-sm text-xs w-full"
           onClick={() => setTempPassword(null)}
         >
           Yopish
@@ -141,12 +136,13 @@ function ClientPortalActivation({ clientId, clientName }: { clientId: string; cl
 
   return (
     <button
-      className="btn-primary btn-sm w-full"
+      type="button"
+      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#635BFF] hover:bg-[#5249F5] px-3 py-2 text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-60"
       onClick={handleActivate}
       disabled={loading}
     >
-      {loading ? <Loader2 size={14} className="animate-spin" /> : null}
-      Portalni faollashtirish
+      {loading && <Loader2 size={13} className="animate-spin" />}
+      <span>Portalni faollashtirish</span>
     </button>
   )
 }
@@ -154,17 +150,35 @@ function ClientPortalActivation({ clientId, clientName }: { clientId: string; cl
 export default function ClientDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { t, language } = useI18n()
+  const { t } = useI18n()
   const { user, profile } = useAuth()
   const isAdmin = profile?.role === 'admin' || profile?.role === 'super_admin'
+  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const isCashier = profile?.role === 'cashier'
   const qc = useQueryClient()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const { data: client, isLoading, error, refetch } = useClient(id!)
+  const { data: allClients } = useClients({ status: 'all', includeArchived: true })
   const { data: notes } = useClientNotes(id!)
   const { data: attachments } = useClientAttachments(id!)
   const { data: payments } = usePayments(id!)
   const { data: profiles } = useProfiles()
+  const { data: servicesList = SERVICES_LIST } = useServices()
+
+  const { data: activityLogs = [] } = useQuery({
+    queryKey: ['client-activity-logs', id],
+    enabled: !!id,
+    queryFn: async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'activity_logs'), where('entity_id', '==', id)))
+        return snap.docs.map((d) => ({ id: d.id, ...d.data() } as ActivityLog))
+      } catch {
+        return []
+      }
+    },
+  })
+
   const updateClient = useUpdateClient()
   const deleteClient = useDeleteClient()
   const addNote = useAddClientNote()
@@ -172,20 +186,20 @@ export default function ClientDetailPage() {
   const createPayment = useCreatePayment()
   const deletePayment = useDeletePayment()
 
-  const { data: servicesList = SERVICES_LIST } = useServices()
   const [editing, setEditing] = useState(false)
   const [editModalOpen, setEditModalOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [messageModalOpen, setMessageModalOpen] = useState(false)
   const [noteText, setNoteText] = useState('')
   const [uploadingFile, setUploadingFile] = useState(false)
   const [formData, setFormData] = useState<Record<string, string | null>>({})
-  const [activeTab, setActiveTab] = useState<'info' | 'notes' | 'files' | 'payments'>('info')
+  const [activeTab, setActiveTab] = useState<DetailTabId>('info')
   const [paymentOpen, setPaymentOpen] = useState(false)
   const [paymentForm, setPaymentForm] = useState({
     amount: '',
     amountDisplay: '',
     payment_type: 'cash' as PaymentType,
-    payment_status: 'paid' as PaymentStatus,
+    payment_status: (isSuperAdmin ? 'paid' : 'pending') as PaymentStatus,
     description: '',
     payment_date: new Date().toISOString().slice(0, 16),
   })
@@ -193,7 +207,94 @@ export default function ClientDetailPage() {
   const [deletePayTarget, setDeletePayTarget] = useState<string | null>(null)
   const [receiptOpen, setReceiptOpen] = useState(false)
   const [selectedReceiptPayment, setSelectedReceiptPayment] = useState<any>(null)
+  const [advancingStage, setAdvancingStage] = useState(false)
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false)
+  const [confirmPaymentType, setConfirmPaymentType] = useState<PaymentType>('cash')
+  const [confirmingPayment, setConfirmingPayment] = useState(false)
+  const [paymentConfirmError, setPaymentConfirmError] = useState<string | null>(null)
+
   const canManage = canUserManageClient(profile, client, user?.email)
+
+  useEffect(() => {
+    if (!id || typeof BroadcastChannel === 'undefined') return
+    const bc = new BroadcastChannel('crm_realtime_sync')
+    bc.onmessage = (msg) => {
+      if (msg.data?.type === 'PAYMENT_CONFIRMED' && msg.data?.clientId === id) {
+        qc.invalidateQueries({ queryKey: ['clients', id] })
+        qc.invalidateQueries({ queryKey: ['payments', id] })
+        qc.invalidateQueries({ queryKey: ['client-activity-logs', id] })
+      }
+    }
+    return () => bc.close()
+  }, [id, qc])
+
+  const managerName = useMemo(() => {
+    if (!client) return '—'
+    return (
+      client.manager_name ||
+      (client.assigned_profile as any)?.full_name ||
+      profiles?.find((p) => p.id === client.assigned_to)?.full_name ||
+      client.creator_name ||
+      (client.creator_profile as any)?.full_name ||
+      profiles?.find((p) => p.id === client.created_by)?.full_name ||
+      '—'
+    )
+  }, [client, profiles])
+
+  const creatorName = useMemo(() => {
+    if (!client) return '—'
+    return (
+      client.creator_name ||
+      (client.creator_profile as any)?.full_name ||
+      profiles?.find((p) => p.id === client.created_by)?.full_name ||
+      managerName
+    )
+  }, [client, profiles, managerName])
+
+  const managerProfile = useMemo(() => {
+    if (!client || !profiles?.length) return null
+    const mgrId = client.assigned_to || client.created_by
+    return profiles.find((p) => p.id === mgrId) || null
+  }, [client, profiles])
+
+  const financials = useMemo(() => {
+    if (!client) return { revenue: 0, cost: 0, netProfit: 0, commission: 0 }
+    return calculateClientFinancials(client)
+  }, [client])
+
+  const relatedApplications = useMemo(() => {
+    if (!client) return []
+    if (!allClients?.length) return [client]
+
+    const normPhone = (client.phone || '').replace(/\D/g, '')
+    const normFull = `${client.first_name || ''} ${client.last_name || ''}`.trim().toLowerCase()
+
+    const matched = allClients.filter((c) => {
+      if (c.id === client.id) return true
+      const cPhone = (c.phone || '').replace(/\D/g, '')
+      if (normPhone.length >= 7 && cPhone === normPhone) return true
+      const cFull = `${c.first_name || ''} ${c.last_name || ''}`.trim().toLowerCase()
+      if (normFull.length >= 4 && normFull !== 'yoq' && normFull !== "yo'q" && cFull === normFull) {
+        return true
+      }
+      return false
+    })
+
+    return matched.length > 0 ? matched : [client]
+  }, [client, allClients])
+
+  const timelineEvents = useMemo(() => {
+    if (!client) return []
+    return buildClientTimeline({
+      client,
+      managerName,
+      creatorName,
+      payments,
+      attachments,
+      notes,
+      activityLogs,
+    })
+  }, [client, managerName, creatorName, payments, attachments, notes, activityLogs])
 
   const startEdit = () => {
     if (!client) return
@@ -201,8 +302,7 @@ export default function ClientDetailPage() {
       toast.error("Siz faqat o'zingiz qo'shgan mijoz ma'lumotlarini tahrirlashingiz mumkin!")
       return
     }
-
-    const priceVal = client.service_price !== undefined ? Number(client.service_price) : (Number(client.amount) || 0)
+    const priceVal = client.service_price !== undefined ? Number(client.service_price) : Number(client.amount) || 0
     const costVal = Number(client.service_cost || 0)
 
     setFormData({
@@ -220,6 +320,7 @@ export default function ClientDetailPage() {
       amount: String(priceVal),
       service_cost: String(costVal),
     })
+    setActiveTab('info')
     setEditing(true)
   }
 
@@ -234,7 +335,13 @@ export default function ClientDetailPage() {
       const kirimNum = parseFloat(formData.service_price || formData.amount || '0') || 0
       const chiqimNum = parseFloat(formData.service_cost || '0') || 0
       const netProfit = Math.max(0, kirimNum - chiqimNum)
-      const commission = Math.round(netProfit * 0.40)
+      const commission = Math.round(netProfit * 0.4)
+
+      const isAlreadyCompleted =
+        client.status === 'completed' || client.payment_status === 'completed'
+      const requestedStatus = (formData.status as ClientStatus) || client.status
+      const safeStatus =
+        !isAlreadyCompleted && requestedStatus === 'completed' ? client.status : requestedStatus
 
       await updateClient.mutateAsync({
         id: client.id,
@@ -251,7 +358,7 @@ export default function ClientDetailPage() {
           service_cost: chiqimNum,
           net_profit: netProfit,
           manager_commission_amount: commission,
-          status: (formData.status as ClientStatus) || client.status,
+          status: safeStatus,
         },
       })
       try {
@@ -260,13 +367,16 @@ export default function ClientDetailPage() {
           action: 'update',
           entity_type: 'client',
           entity_id: client.id,
-          description: `Ariza moliyaviy ma'lumotlari tahrirlandi: ${client.first_name} ${client.last_name} (Kirim: ${formatUzbekCurrency(kirimNum)}, Chiqim: ${formatUzbekCurrency(chiqimNum)})`,
+          description: `Ariza ma'lumotlari tahrirlandi: ${client.first_name} ${client.last_name} (Kirim: ${formatUzbekCurrency(kirimNum)}, Chiqim: ${formatUzbekCurrency(chiqimNum)})`,
           created_at: new Date().toISOString(),
         })
-      } catch (e) {}
+        qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })
+      } catch {}
       toast.success(`Mijoz yangilandi: Kirim ${formatUzbekCurrency(kirimNum)}, Chiqim ${formatUzbekCurrency(chiqimNum)}`)
       setEditing(false)
-    } catch (err: any) { toast.error(err.message) }
+    } catch (err: any) {
+      toast.error(err.message)
+    }
   }
 
   const onDelete = async () => {
@@ -278,9 +388,11 @@ export default function ClientDetailPage() {
     }
     try {
       await deleteClient.mutateAsync(client.id)
-      toast.success('Mijoz o\'chirildi')
+      toast.success("Mijoz o'chirildi")
       navigate('/clients')
-    } catch (err: any) { toast.error(err.message) }
+    } catch (err: any) {
+      toast.error(err.message)
+    }
   }
 
   const onAddNote = async () => {
@@ -288,7 +400,10 @@ export default function ClientDetailPage() {
     try {
       await addNote.mutateAsync({ clientId: id, content: noteText.trim() })
       setNoteText('')
-    } catch (err: any) { toast.error(err.message) }
+      qc.invalidateQueries({ queryKey: ['client-activity-logs', id] })
+    } catch (err: any) {
+      toast.error(err.message)
+    }
   }
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -315,7 +430,9 @@ export default function ClientDetailPage() {
       toast.success(files.length > 1 ? 'Fayllar yuklandi' : 'Fayl yuklandi')
       qc.invalidateQueries({ queryKey: ['client-attachments', id] })
       qc.invalidateQueries({ queryKey: ['storage-usage'] })
-    } catch (err: any) { toast.error(err.message) } finally {
+    } catch (err: any) {
+      toast.error(err.message)
+    } finally {
       setUploadingFile(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
     }
@@ -324,33 +441,137 @@ export default function ClientDetailPage() {
   const onAddPayment = async (forcePaid = false) => {
     const rawAmount = parseFloat(paymentForm.amount.replace(/,/g, ''))
     if (!rawAmount || !id) return
+    const requestedStatus: PaymentStatus =
+      isSuperAdmin && (forcePaid || paymentForm.payment_status === 'paid') ? 'paid' : 'pending'
     try {
       await createPayment.mutateAsync({
         client_id: id,
         amount: rawAmount,
         payment_type: paymentForm.payment_type,
-        payment_status: forcePaid ? 'paid' : paymentForm.payment_status,
+        payment_status: requestedStatus,
         description: paymentForm.description || null,
-        payment_date: paymentForm.payment_date ? new Date(paymentForm.payment_date).toISOString() : new Date().toISOString(),
+        payment_date: paymentForm.payment_date
+          ? new Date(paymentForm.payment_date).toISOString()
+          : new Date().toISOString(),
       })
-      toast.success('To\'lov qo\'shildi')
+      toast.success("To'lov qo'shildi")
       setPaymentOpen(false)
-      setPaymentForm({ amount: '', amountDisplay: '', payment_type: 'cash', payment_status: 'paid', description: '', payment_date: new Date().toISOString().slice(0, 16) })
-    } catch (err: any) { toast.error(err.message) }
+      setPaymentForm({
+        amount: '',
+        amountDisplay: '',
+        payment_type: 'cash',
+        payment_status: isSuperAdmin ? 'paid' : 'pending',
+        description: '',
+        payment_date: new Date().toISOString().slice(0, 16),
+      })
+      qc.invalidateQueries({ queryKey: ['client-activity-logs', id] })
+    } catch (err: any) {
+      toast.error(err.message)
+    }
   }
 
-  const totalPayments = payments?.filter(p => p.payment_status === 'paid').reduce((sum, p) => sum + Number(p.amount), 0) ?? 0
-  const formatCurrency = (amount: number) =>
-    new Intl.NumberFormat('uz-UZ').format(amount) + ' so\'m'
+  const syncClientCache = (updatedClient: Client) => {
+    qc.setQueryData<Client>(['clients', updatedClient.id], updatedClient)
+    qc.setQueryData<Client[]>(['clients'], (prev = []) =>
+      prev.map((c) => (c.id === updatedClient.id ? updatedClient : c))
+    )
+    qc.setQueryData<Client[]>(['cashier-clients'], (prev = []) =>
+      prev.map((c) => (c.id === updatedClient.id ? updatedClient : c))
+    )
+    try {
+      const local = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+      const idx = local.findIndex((c: any) => c.id === updatedClient.id)
+      if (idx !== -1) {
+        local[idx] = updatedClient
+      } else {
+        local.unshift(updatedClient)
+      }
+      localStorage.setItem('crm_local_clients', JSON.stringify(local))
+    } catch {}
+  }
+
+  const handleAdvanceStage = async (targetStage: 'review' | 'awaiting_payment') => {
+    if (!client || advancingStage) return
+    setAdvancingStage(true)
+    setPaymentConfirmError(null)
+    try {
+      const updated = await advanceApplicationStage(client.id, targetStage)
+      syncClientCache(updated)
+      qc.invalidateQueries({ queryKey: ['clients', client.id] })
+      qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })
+      toast.success(
+        targetStage === 'review'
+          ? "Ariza ko'rib chiqish jarayoniga o'tkazildi"
+          : "Ariza to'lov kutish bosqichiga o'tkazildi"
+      )
+    } catch (err: any) {
+      toast.error(err?.message || "Bosqichni yangilashda xatolik yuz berdi.")
+    } finally {
+      setAdvancingStage(false)
+    }
+  }
+
+  const handleConfirmPayment = async () => {
+    if (!client || confirmingPayment) return
+    if (!isSuperAdmin) {
+      const msg = "Faqat vakolatli Super Admin to'lovni tasdiqlashi mumkin."
+      setPaymentConfirmError(msg)
+      toast.error(msg)
+      return
+    }
+    setConfirmingPayment(true)
+    setPaymentConfirmError(null)
+    try {
+      const result = await confirmApplicationPaymentBackend({
+        clientId: client.id,
+        paymentType: confirmPaymentType,
+      })
+      syncClientCache(result.client)
+      setConfirmModalOpen(false)
+      setPaymentConfirmError(null)
+      soundNotifier.playSuccessSound()
+      toast.success('To‘lov tasdiqlandi! Ariza muvaffaqiyatli yakunlandi.')
+
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('crm_realtime_sync')
+          bc.postMessage({ type: 'PAYMENT_CONFIRMED', clientId: client.id })
+          bc.close()
+        } catch {}
+      }
+
+      qc.invalidateQueries({ queryKey: ['clients', client.id] })
+      qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+      qc.invalidateQueries({ queryKey: ['payments'] })
+      qc.invalidateQueries({ queryKey: ['payments', client.id] })
+      qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+      qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })
+    } catch (err: any) {
+      const msg =
+        err?.message ||
+        "To'lovni tasdiqlashda xatolik yuz berdi. Ariza holati o'zgarmadi."
+      setPaymentConfirmError(msg)
+      toast.error(msg)
+    } finally {
+      setConfirmingPayment(false)
+    }
+  }
 
   if (isLoading) {
     return (
-      <div className="max-w-5xl space-y-5">
-        <div className="flex items-center gap-3">
-          <div className="skeleton h-8 w-8 rounded-lg" />
-          <div className="skeleton h-6 w-48" />
+      <div className="max-w-[1400px] mx-auto space-y-5">
+        <div className="h-36 rounded-2xl skeleton" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="h-24 rounded-2xl skeleton" />
+          <div className="h-24 rounded-2xl skeleton" />
+          <div className="h-24 rounded-2xl skeleton" />
+          <div className="h-24 rounded-2xl skeleton" />
         </div>
-        <div className="card p-6"><FormSkeleton fields={8} /></div>
+        <div className="card p-6">
+          <FormSkeleton fields={8} />
+        </div>
       </div>
     )
   }
@@ -359,537 +580,180 @@ export default function ClientDetailPage() {
     return <ErrorState message={t('error_loading')} onRetry={() => refetch()} />
   }
 
-  const tabs = [
-    { id: 'info' as const, label: "Ma'lumotlar" },
-    { id: 'notes' as const, label: `Izohlar (${notes?.length ?? 0})` },
-    { id: 'files' as const, label: `Fayllar (${attachments?.length ?? 0})` },
-    { id: 'payments' as const, label: `To'lovlar (${payments?.length ?? 0})` },
+  const hasReceipt =
+    client.status === 'completed' ||
+    client.payment_status === 'completed' ||
+    Boolean(payments && payments.length > 0)
+
+  const tabs: { id: DetailTabId; label: string; icon: any }[] = [
+    { id: 'info', label: "Ma'lumotlar", icon: User },
+    { id: 'applications', label: `Arizalar (${relatedApplications.length})`, icon: Plane },
+    { id: 'payments', label: `To'lovlar (${payments?.length ?? 0})`, icon: CreditCard },
+    { id: 'documents', label: `Hujjatlar (${attachments?.length ?? 0})`, icon: FileText },
+    { id: 'notes', label: `Izohlar (${notes?.length ?? 0})`, icon: MessageSquare },
+    { id: 'files', label: 'Fayllar', icon: Paperclip },
+    { id: 'history', label: 'Tarix', icon: Clock },
   ]
 
   return (
-    <div className="max-w-5xl space-y-5">
-      {/* Header */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <Link to="/clients" className="p-2 rounded-lg text-neutral-400 hover:bg-neutral-100 transition-colors">
-          <ArrowLeft size={18} />
-        </Link>
-        <div className="flex-1 min-w-0">
-          <h1 className="text-xl font-bold text-neutral-900">{client.first_name} {client.last_name}</h1>
-          <p className="text-sm text-neutral-400">{client.company || 'Kompaniya ko\'rsatilmagan'}</p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Badge value={client.status} type="client_status" lang={language} />
+    <div className="max-w-[1400px] mx-auto space-y-5 pb-8">
+      {/* Shared hidden file input for Quick Actions, Hujjatlar & Fayllar tabs */}
+      <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileUpload} />
 
-          {/* Print Receipt button if completed or has payments */}
-          {(client.status === 'completed' || client.payment_status === 'completed' || (payments && payments.length > 0)) && (
-            <button
-              className="btn-secondary btn-sm text-emerald-700 border-emerald-300 hover:bg-emerald-50 bg-emerald-50/40"
-              onClick={() => {
-                setSelectedReceiptPayment(payments?.[0] || null)
-                setReceiptOpen(true)
-              }}
-              title="Kassa to'lov chekini chop etish"
-            >
-              <Printer size={13} className="text-emerald-600" />
-              <span>Chek chiqarish</span>
-            </button>
-          )}
+      {/* 1. Profile Hero Banner */}
+      <ClientProfileBanner
+        client={client}
+        managerName={managerName}
+        canManage={canManage}
+        editing={editing}
+        isSavingEdit={updateClient.isPending}
+        hasReceipt={hasReceipt}
+        onStartInlineEdit={startEdit}
+        onSaveInlineEdit={saveEdit}
+        onCancelInlineEdit={() => setEditing(false)}
+        onOpenFinanceModal={() => setEditModalOpen(true)}
+        onOpenDocumentsTab={() => setActiveTab('documents')}
+        onOpenMessageModal={() => setMessageModalOpen(true)}
+        onOpenReceiptModal={() => {
+          setSelectedReceiptPayment(payments?.[0] || null)
+          setReceiptOpen(true)
+        }}
+        onDeleteClick={() => setDeleteOpen(true)}
+      />
 
-          {canManage ? (
-            !editing ? (
-              <>
-                <button
-                  className="btn-primary btn-sm flex items-center gap-1.5 shadow-xs"
-                  onClick={() => setEditModalOpen(true)}
-                  title="Arizaning barcha moliyaviy ma'lumotlarini (Kirim, Chiqim, Xizmat turi) to'liq tahrirlash"
-                >
-                  <Edit2 size={13} />
-                  <span>Kirim & Chiqimni tahrirlash</span>
-                </button>
-                <button className="btn-secondary btn-sm" onClick={startEdit}><FileText size={13} />{t('edit')}</button>
-                <button className="btn-danger btn-sm" onClick={() => setDeleteOpen(true)}><Trash2 size={13} />{t('delete')}</button>
-              </>
-            ) : (
-              <>
-                <button className="btn-secondary btn-sm" onClick={() => setEditing(false)}><X size={13} />{t('cancel')}</button>
-                <button className="btn-primary btn-sm" onClick={saveEdit} disabled={updateClient.isPending}>
-                  {updateClient.isPending ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}{t('save')}
-                </button>
-              </>
+      {/* 2. 4 Financial KPI Cards */}
+      <ClientFinancialKpis
+        revenue={financials.revenue}
+        cost={financials.cost}
+        netProfit={financials.netProfit}
+        commission={financials.commission}
+      />
+
+      {/* 3. Navigation Tabs */}
+      <div className="border-b border-slate-200 dark:border-slate-800 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 min-w-max">
+          {tabs.map((tab) => {
+            const Icon = tab.icon
+            const isActive = activeTab === tab.id
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={clsx(
+                  'inline-flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap cursor-pointer',
+                  isActive
+                    ? 'border-[#635BFF] text-[#635BFF] dark:text-indigo-400'
+                    : 'border-transparent text-[#616A85] dark:text-slate-400 hover:text-[#151A35] dark:hover:text-slate-200'
+                )}
+              >
+                <Icon size={15} className={isActive ? 'text-[#635BFF] dark:text-indigo-400' : 'text-[#8B94AD]'} />
+                <span>{tab.label}</span>
+              </button>
             )
-          ) : (
-            <span
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-neutral-100 text-neutral-600 border border-neutral-200 cursor-default"
-              title="Siz ushbu arizani tahrirlay yoki o'chira olmaysiz. Faqat ko'rish rejimi."
-            >
-              <Lock size={12} className="text-neutral-500" />
-              <span>Faqat ko'rish (Boshqa menejer arizasi)</span>
-            </span>
-          )}
+          })}
         </div>
       </div>
 
-      {/* Stat cards: Kirim, Chiqim, Sof Foyda, 40% Menejer ulushi */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="card p-4 bg-white border border-emerald-100 shadow-2xs">
-          <p className="text-xs text-neutral-500 font-semibold flex items-center gap-1">
-            <TrendingUp size={12} className="text-emerald-600" />
-            <span>Kirim (Mijoz to'lovi)</span>
-          </p>
-          <p className="text-base font-black text-emerald-700 mt-1">
-            {formatUzbekCurrency(Number(client.service_price !== undefined ? client.service_price : (client.amount || 0)))}
-          </p>
-        </div>
-        <div className="card p-4 bg-white border border-rose-100 shadow-2xs">
-          <p className="text-xs text-neutral-500 font-semibold flex items-center gap-1">
-            <TrendingDown size={12} className="text-rose-600" />
-            <span>Chiqim (Tannarx / Boj)</span>
-          </p>
-          <p className="text-base font-black text-rose-700 mt-1">
-            {Number(client.service_cost || 0) > 0 ? `-${formatUzbekCurrency(Number(client.service_cost))}` : '0 so\'m'}
-          </p>
-        </div>
-        <div className="card p-4 bg-white border border-indigo-100 shadow-2xs">
-          <p className="text-xs text-neutral-500 font-semibold flex items-center gap-1">
-            <DollarSign size={12} className="text-indigo-600" />
-            <span>Sof Foyda</span>
-          </p>
-          <p className="text-base font-black text-indigo-700 mt-1">
-            {formatUzbekCurrency(Math.max(0, Number(client.service_price !== undefined ? client.service_price : (client.amount || 0)) - Number(client.service_cost || 0)))}
-          </p>
-        </div>
-        <div className="card p-4 bg-white border border-amber-100 shadow-2xs">
-          <p className="text-xs text-neutral-500 font-semibold flex items-center gap-1">
-            <Percent size={12} className="text-amber-600" />
-            <span>Menejer Ulushi (40%)</span>
-          </p>
-          <p className="text-base font-black text-amber-700 mt-1">
-            {formatUzbekCurrency(Math.round(Math.max(0, Number(client.service_price !== undefined ? client.service_price : (client.amount || 0)) - Number(client.service_cost || 0)) * 0.40))}
-          </p>
-        </div>
-      </div>
+      {/* 4. Active Tab Content */}
+      {activeTab === 'info' && (
+        <ClientOverviewSection
+          client={client}
+          payments={payments}
+          managerName={managerName}
+          creatorName={creatorName}
+          revenue={financials.revenue}
+          cost={financials.cost}
+          netProfit={financials.netProfit}
+          commission={financials.commission}
+          timelineEvents={timelineEvents}
+          editing={editing}
+          canManage={canManage}
+          isAdmin={isAdmin}
+          isSuperAdmin={isSuperAdmin}
+          isCashier={isCashier}
+          advancingStage={advancingStage}
+          paymentError={paymentConfirmError}
+          formData={formData}
+          setFormData={setFormData}
+          servicesList={servicesList}
+          profiles={profiles}
+          onStartInlineEdit={startEdit}
+          onSaveInlineEdit={saveEdit}
+          onCancelInlineEdit={() => setEditing(false)}
+          isSavingEdit={updateClient.isPending}
+          onAdvanceStage={handleAdvanceStage}
+          onOpenConfirmPayment={() => {
+            setPaymentConfirmError(null)
+            setConfirmModalOpen(true)
+          }}
+          portalNode={<ClientPortalActivation clientId={client.id} />}
+          onNewApplication={() => navigate('/clients?action=new')}
+          onAddPayment={() => setPaymentOpen(true)}
+          onUploadDocument={() => fileInputRef.current?.click()}
+          onLeaveNote={() => setActiveTab('notes')}
+          onSendMessage={() => setMessageModalOpen(true)}
+          onViewAllHistory={() => setActiveTab('history')}
+        />
+      )}
 
-      {/* Tabs */}
-      <div className="border-b border-neutral-200">
-        <div className="flex gap-0">
-          {tabs.map(tab => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={clsx(
-                'px-5 py-3 text-sm font-medium border-b-2 transition-colors',
-                activeTab === tab.id
-                  ? 'border-primary-600 text-primary-700'
-                  : 'border-transparent text-neutral-500 hover:text-neutral-700'
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      {activeTab === 'applications' && (
+        <ClientApplicationsTab
+          currentClientId={client.id}
+          applications={relatedApplications}
+          onNewApplication={() => navigate('/clients?action=new')}
+        />
+      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Main content */}
-        <div className="lg:col-span-2">
-          {/* INFO tab */}
-          {activeTab === 'info' && (
-            <div className="card p-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {editing ? (
-                  <>
-                    <div><label className="label">Ism *</label><input className="input" value={formData.first_name ?? ''} onChange={e => setFormData(f => ({ ...f, first_name: e.target.value }))} /></div>
-                    <div><label className="label">Familiya</label><input className="input" value={formData.last_name ?? ''} onChange={e => setFormData(f => ({ ...f, last_name: e.target.value }))} /></div>
-                    <div><label className="label">Telefon *</label><input className="input" value={formData.phone ?? ''} onChange={e => setFormData(f => ({ ...f, phone: e.target.value }))} /></div>
-                    <div>
-                      <label className="label">Xizmat turi</label>
-                      <select
-                        className="input"
-                        value={formData.service_type ?? ''}
-                        onChange={e => {
-                          const srvName = e.target.value
-                          const found = servicesList.find(s => s.name === srvName)
-                          setFormData(f => ({
-                            ...f,
-                            service_type: srvName,
-                            service_price: found && found.kirim > 0 ? String(found.kirim) : f.service_price,
-                            service_cost: found && found.chiqim > 0 ? String(found.chiqim) : f.service_cost,
-                          }))
-                        }}
-                      >
-                        <option value="">-- Xizmatni tanlang --</option>
-                        {formData.service_type && !servicesList.some(s => s.name === formData.service_type) && (
-                          <option value={formData.service_type}>{formData.service_type}</option>
-                        )}
-                        {servicesList.map(s => <option key={s.id} value={s.name}>{s.name} ({formatUzbekCurrency(s.kirim)})</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="label font-bold text-emerald-800">Kirim (Mijoz to'lovi - so'm) *</label>
-                      <input
-                        className="input font-bold font-mono text-emerald-700"
-                        type="number"
-                        min="0"
-                        value={formData.service_price ?? formData.amount ?? ''}
-                        onChange={e => setFormData(f => ({ ...f, service_price: e.target.value, amount: e.target.value }))}
-                      />
-                    </div>
-                    <div>
-                      <label className="label font-bold text-rose-800">Chiqim (Tannarx / Davlat boji - so'm)</label>
-                      <input
-                        className="input font-bold font-mono text-rose-700"
-                        type="number"
-                        min="0"
-                        value={formData.service_cost ?? '0'}
-                        onChange={e => setFormData(f => ({ ...f, service_cost: e.target.value }))}
-                      />
-                    </div>
-                    <div><label className="label">Email</label><input className="input" type="email" value={formData.email ?? ''} onChange={e => setFormData(f => ({ ...f, email: e.target.value }))} /></div>
-                    <div><label className="label">Kompaniya</label><input className="input" value={formData.company ?? ''} onChange={e => setFormData(f => ({ ...f, company: e.target.value }))} /></div>
-                    <div><label className="label">Status</label>
-                      <select className="input" value={formData.status ?? 'active'} onChange={e => setFormData(f => ({ ...f, status: e.target.value }))}>
-                        <option value="active">Faol</option><option value="inactive">Nofaol</option>
-                        <option value="pending">Kutilmoqda</option><option value="expired">Muddati o'tgan</option>
-                        <option value="blocked">Bloklangan</option>
-                      </select>
-                    </div>
-                    <div><label className="label">Tugash vaqti</label><input className="input" type="datetime-local" value={formData.end_time ?? ''} onChange={e => setFormData(f => ({ ...f, end_time: e.target.value }))} /></div>
-                    <div><label className="label">Mas'ul</label>
-                      {isAdmin ? (
-                        <select className="input" value={formData.assigned_to ?? ''} onChange={e => setFormData(f => ({ ...f, assigned_to: e.target.value }))}>
-                          <option value="">Tanlanmagan</option>
-                          {profiles?.map(p => <option key={p.id} value={p.id}>{p.full_name} ({p.role})</option>)}
-                        </select>
-                      ) : (
-                        <input
-                          className="input bg-neutral-100 text-neutral-600 cursor-not-allowed"
-                          disabled
-                          value={profiles?.find(p => p.id === formData.assigned_to)?.full_name || profile?.full_name || 'Menejer'}
-                        />
-                      )}
-                    </div>
-                    <div className="sm:col-span-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between flex-wrap gap-2 text-xs">
-                      <span className="font-bold text-emerald-900">
-                        Hisoblangan Sof Foyda: {formatUzbekCurrency(Math.max(0, (parseFloat(formData.service_price || formData.amount || '0') || 0) - (parseFloat(formData.service_cost || '0') || 0)))}
-                      </span>
-                      <span className="font-bold text-amber-800">
-                        Menejer ulushi (40%): {formatUzbekCurrency(Math.round(Math.max(0, (parseFloat(formData.service_price || formData.amount || '0') || 0) - (parseFloat(formData.service_cost || '0') || 0)) * 0.40))}
-                      </span>
-                    </div>
-                    <div className="sm:col-span-2"><label className="label">Izohlar</label><textarea className="input" rows={3} value={formData.notes ?? ''} onChange={e => setFormData(f => ({ ...f, notes: e.target.value }))} /></div>
-                  </>
-                ) : (
-                  <>
-                    {[
-                      { icon: Briefcase, label: 'Xizmat turi', value: client.service_type || 'Belgilanmagan' },
-                      { icon: Phone, label: 'Telefon', value: client.phone },
-                      { icon: TrendingUp, label: 'Kirim (Mijoz to\'lovi)', value: formatUzbekCurrency(Number(client.service_price !== undefined ? client.service_price : (client.amount || 0))) },
-                      { icon: TrendingDown, label: 'Chiqim (Tannarx / Boj)', value: Number(client.service_cost || 0) > 0 ? `-${formatUzbekCurrency(Number(client.service_cost))}` : '0 so\'m' },
-                      { icon: DollarSign, label: 'Sof Foyda', value: formatUzbekCurrency(Math.max(0, Number(client.service_price !== undefined ? client.service_price : (client.amount || 0)) - Number(client.service_cost || 0))) },
-                      { icon: Mail, label: 'Email', value: client.email || '-' },
-                      { icon: Building2, label: 'Kompaniya', value: client.company || '-' },
-                      { icon: User, label: "Mas'ul", value: client.manager_name || client.creator_name || (client.assigned_profile as any)?.full_name || (client.creator_profile as any)?.full_name || profiles?.find(p => p.id === client.assigned_to || p.id === client.created_by)?.full_name || '-' },
-                      { icon: Calendar, label: 'Tugash vaqti', value: client.end_time ? (
-                        (() => {
-                          const endTime = new Date(client.end_time);
-                          const now = new Date();
-                          const startOfNow = startOfDay(now);
-                          const startOfEnd = startOfDay(endTime);
-                          const diffDays = Math.round((startOfEnd.getTime() - startOfNow.getTime()) / (1000 * 60 * 60 * 24));
-                          
-                          if (diffDays < 0) {
-                            return (
-                              <span className="inline-flex items-center gap-1 text-danger-600 font-semibold text-sm">
-                                {format(endTime, 'dd.MM.yyyy HH:mm')} 
-                                <span className="text-[10px] bg-danger-500 text-white px-1.5 py-0.5 rounded-full ml-1 font-normal">Muddati o'tgan</span>
-                              </span>
-                            );
-                          } else if (diffDays <= 3) {
-                            return (
-                              <span className="inline-flex items-center gap-1 text-warning-600 font-semibold text-sm">
-                                {format(endTime, 'dd.MM.yyyy HH:mm')} 
-                                <span className="text-[10px] bg-warning-500 text-white px-1.5 py-0.5 rounded-full ml-1 font-normal">
-                                  {diffDays === 0 ? 'Bugun' : `${diffDays} kunda`}
-                                </span>
-                              </span>
-                            );
-                          } else {
-                            return (
-                              <span className="text-success-600 font-semibold text-sm">
-                                {format(endTime, 'dd.MM.yyyy HH:mm')}
-                              </span>
-                            );
-                          }
-                        })()
-                      ) : '-' },
-                    ].map(({ icon: Icon, label, value, mono }: { icon: any, label: string, value: any, mono?: boolean }) => (
-                      <div key={label} className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-lg bg-neutral-100 flex items-center justify-center flex-shrink-0">
-                          <Icon size={15} className="text-neutral-500" />
-                        </div>
-                        <div>
-                          <p className="text-xs text-neutral-400">{label}</p>
-                          <p className={clsx('text-sm font-medium text-neutral-800', mono && 'font-mono')}>{value}</p>
-                        </div>
-                      </div>
-                    ))}
-                    {client.notes && (
-                      <div className="sm:col-span-2">
-                        <p className="text-xs text-neutral-400 mb-1">Izohlar</p>
-                        <p className="text-sm text-neutral-700 bg-neutral-50 rounded-lg p-3">{client.notes}</p>
-                      </div>
-                    )}
+      {activeTab === 'payments' && (
+        <ClientPaymentsTab
+          payments={payments}
+          canManage={canManage}
+          onOpenAddPayment={() => setPaymentOpen(true)}
+          onPrintReceipt={(pay) => {
+            setSelectedReceiptPayment(pay)
+            setReceiptOpen(true)
+          }}
+          onRequestDeletePayment={(payId) => setDeletePayTarget(payId)}
+        />
+      )}
 
-                    {/* Aviachipta ma'lumotlari kartasi */}
-                    {client.flight_details && (client.flight_details.iata_route || client.flight_details.flight_date || client.flight_details.pnr) && (
-                      <div className="sm:col-span-2 p-4 rounded-xl bg-sky-50/70 border border-sky-200 space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 text-sky-900 font-bold text-xs">
-                            <div className="w-6 h-6 rounded-lg bg-sky-500 text-white flex items-center justify-center">
-                              <Plane size={13} />
-                            </div>
-                            <span>Aviachipta & Reys Ma'lumotlari</span>
-                          </div>
-                          <span className="text-[10px] font-bold text-sky-700 bg-sky-100 px-2 py-0.5 rounded">
-                            Avia xizmati
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
-                          <div>
-                            <span className="text-[10px] text-sky-700 block">IATA Yo'nalish</span>
-                            <strong className="text-sky-950 font-mono text-sm">{client.flight_details.iata_route || '-'}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-sky-700 block">Uchish sanasi</span>
-                            <strong className="text-sky-950">{client.flight_details.flight_date || '-'}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-sky-700 block">Aviakompaniya</span>
-                            <strong className="text-sky-950">{client.flight_details.airline || '-'}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-sky-700 block">PNR / Bron</span>
-                            <strong className="text-sky-950 font-mono">{client.flight_details.pnr || '-'}</strong>
-                          </div>
-                        </div>
-                      </div>
-                    )}
+      {activeTab === 'documents' && (
+        <ClientDocumentsTab
+          attachments={attachments}
+          canManage={canManage}
+          uploadingFile={uploadingFile}
+          hasReceipt={hasReceipt}
+          onTriggerUpload={() => fileInputRef.current?.click()}
+          onOpenReceipt={() => {
+            setSelectedReceiptPayment(payments?.[0] || null)
+            setReceiptOpen(true)
+          }}
+          onRequestDeleteAttachment={(attId) => setDeleteAttachTarget(attId)}
+        />
+      )}
 
-                    {/* SIM Karta ma'lumotlari kartasi */}
-                    {client.sim_details && (client.sim_details.operator || client.sim_details.phone_number) && (
-                      <div className="sm:col-span-2 p-4 rounded-xl bg-purple-50/70 border border-purple-200 space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 text-purple-900 font-bold text-xs">
-                            <div className="w-6 h-6 rounded-lg bg-purple-500 text-white flex items-center justify-center">
-                              <Smartphone size={13} />
-                            </div>
-                            <span>SIM Karta Ma'lumotlari</span>
-                          </div>
-                          <span className="text-[10px] font-bold text-purple-700 bg-purple-100 px-2 py-0.5 rounded">
-                            Sim karta
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-xs">
-                          <div>
-                            <span className="text-[10px] text-purple-700 block">Operator</span>
-                            <strong className="text-purple-950">{client.sim_details.operator || '-'}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-purple-700 block">SIM / Telefon raqami</span>
-                            <strong className="text-purple-950 font-mono">{client.sim_details.phone_number || '-'}</strong>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          )}
+      {activeTab === 'notes' && (
+        <ClientNotesTab
+          notes={notes}
+          noteText={noteText}
+          setNoteText={setNoteText}
+          isSubmitting={addNote.isPending}
+          onAddNote={onAddNote}
+        />
+      )}
 
-          {/* NOTES tab */}
-          {activeTab === 'notes' && (
-            <div className="card p-6">
-              <div className="flex gap-3 mb-5">
-                <textarea
-                  className="input flex-1 resize-none"
-                  rows={2}
-                  placeholder="Izoh yozing..."
-                  value={noteText}
-                  onChange={(e) => setNoteText(e.target.value)}
-                />
-                <button
-                  className="btn-primary btn-sm self-end"
-                  onClick={onAddNote}
-                  disabled={!noteText.trim() || addNote.isPending}
-                >
-                  <Plus size={14} />Qo'shish
-                </button>
-              </div>
-              <div className="space-y-3">
-                {!notes?.length && <EmptyState icon={<MessageSquare size={24} />} title="Hali bu bo'limda ma'lumot yo'q" description="Izohlar qo'shilmagan" />}
-                {notes?.map((note) => (
-                  <div key={note.id} className="flex gap-3">
-                    <div className="w-7 h-7 rounded-full bg-primary-100 flex items-center justify-center text-primary-600 text-xs font-bold flex-shrink-0 mt-0.5">
-                      {(note.author as any)?.full_name?.charAt(0) ?? '?'}
-                    </div>
-                    <div className="flex-1 bg-neutral-50 rounded-xl p-3">
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="text-xs font-semibold text-neutral-700">{(note.author as any)?.full_name}</span>
-                        <span className="text-xs text-neutral-400">{formatDistanceToNow(new Date(note.created_at), { addSuffix: true })}</span>
-                      </div>
-                      <p className="text-sm text-neutral-700">{note.content}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+      {activeTab === 'files' && (
+        <ClientFilesTab
+          attachments={attachments}
+          canManage={canManage}
+          uploadingFile={uploadingFile}
+          onTriggerUpload={() => fileInputRef.current?.click()}
+          onRequestDeleteAttachment={(attId) => setDeleteAttachTarget(attId)}
+        />
+      )}
 
-          {/* FILES tab */}
-          {activeTab === 'files' && (
-            <div className="card p-6">
-              <div className="flex items-center justify-between mb-4">
-                <p className="text-sm font-semibold text-neutral-700">Biriktirilgan fayllar</p>
-                <div>
-                  <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileUpload} />
-                  {canManage && (
-                    <button
-                      className="btn-primary btn-sm"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={uploadingFile}
-                    >
-                      {uploadingFile ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
-                      Fayl qo'shish
-                    </button>
-                  )}
-                </div>
-              </div>
-              {!attachments?.length ? (
-                <EmptyState icon={<Paperclip size={24} />} title="Hali bu bo'limda ma'lumot yo'q" description="Mijoz uchun fayl biriktirilmagan" />
-              ) : (
-                <div className="space-y-2">
-                  {attachments.map((att) => (
-                    <div key={att.id} className="flex items-center gap-3 bg-neutral-50 rounded-xl px-4 py-3 border border-neutral-100 group">
-                      <span className="text-lg flex-shrink-0">{getFileIcon(att.file_type)}</span>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-neutral-800 truncate">{att.file_name}</p>
-                        <p className="text-xs text-neutral-400">
-                          {(att.uploader as any)?.full_name} · {format(new Date(att.created_at), 'dd.MM.yyyy')} · {formatFileSize(att.file_size)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button type="button" onClick={() => openStoredFile('client-files', att.storage_path, att.file_url)} className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-primary-500 transition-colors">
-                          <ExternalLink size={13} />
-                        </button>
-                        <button type="button" onClick={() => downloadStoredFile('client-files', att.storage_path, att.file_name, att.file_url)} className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-primary-500 transition-colors">
-                          <Download size={13} />
-                        </button>
-                        {canManage && (
-                          <button className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-danger-500 transition-colors" onClick={() => setDeleteAttachTarget(att.id)}>
-                            <Trash2 size={13} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* PAYMENTS tab */}
-          {activeTab === 'payments' && (
-            <div className="card p-6">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <p className="text-sm font-semibold text-neutral-700">To'lovlar tarixi</p>
-                  <p className="text-xs text-neutral-400 mt-0.5">Jami: <span className="font-semibold text-success-600">{formatCurrency(totalPayments)}</span></p>
-                </div>
-                {canManage && (
-                  <button className="btn-primary btn-sm" onClick={() => setPaymentOpen(true)}>
-                    <Plus size={13} />To'lov qo'shish
-                  </button>
-                )}
-              </div>
-              {!payments?.length ? (
-                <EmptyState icon={<DollarSign size={24} />} title="Hali bu bo'limda ma'lumot yo'q" description="To'lovlar qo'shilmagan" />
-              ) : (
-                <div className="space-y-2">
-                  {payments.map((pay) => (
-                    <div key={pay.id} className="flex items-center gap-4 bg-neutral-50 rounded-xl px-4 py-3 border border-neutral-100 group">
-                      <div className="w-8 h-8 rounded-lg bg-success-50 flex items-center justify-center flex-shrink-0">
-                        <DollarSign size={15} className="text-success-600" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className="text-sm font-semibold text-neutral-900">{formatCurrency(pay.amount)}</p>
-                          <span className="badge bg-neutral-100 text-neutral-500 text-xs">{PAYMENT_TYPE_LABELS[pay.payment_type]}</span>
-                          {pay.payment_status === 'paid' ? (
-                            <span className="badge bg-success-50 text-success-700 text-xs">To'landi</span>
-                          ) : (
-                            <span className="badge bg-warning-50 text-warning-700 text-xs">Kutilmoqda</span>
-                          )}
-                        </div>
-                        <p className="text-xs text-neutral-400 mt-0.5">
-                          {format(new Date(pay.payment_date), 'dd.MM.yyyy HH:mm')}
-                          {pay.description && ` · ${pay.description}`}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          className="p-1.5 rounded hover:bg-white text-emerald-600 hover:text-emerald-700 transition-colors"
-                          onClick={() => {
-                            setSelectedReceiptPayment(pay)
-                            setReceiptOpen(true)
-                          }}
-                          title="Chekni chop etish"
-                        >
-                          <Printer size={14} />
-                        </button>
-                        {canManage && (
-                          <button
-                            className="p-1.5 rounded hover:bg-white text-neutral-400 hover:text-danger-500 transition-colors opacity-0 group-hover:opacity-100"
-                            onClick={() => setDeletePayTarget(pay.id)}
-                            title="To'lovni o'chirish"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Sidebar */}
-        <div className="space-y-4">
-          <div className="card p-5">
-            <h2 className="text-xs font-semibold text-neutral-500 uppercase tracking-wider mb-3">Ma'lumot</h2>
-            <div className="space-y-3">
-              {[
-                { label: 'Yaratilgan', value: format(new Date(client.created_at), 'dd.MM.yyyy') },
-                { label: 'Yangilangan', value: format(new Date(client.updated_at), 'dd.MM.yyyy') },
-                { label: "Qo'shgan", value: (client.creator_profile as any)?.full_name || '-' },
-              ].map(({ label, value }) => (
-                <div key={label} className="flex justify-between items-center">
-                  <span className="text-xs text-neutral-500">{label}</span>
-                  <span className="text-xs font-medium text-neutral-700">{value}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Client Portal Activation */}
-          <div className="card p-5">
-            <h2 className="text-xs font-semibold text-neutral-500 uppercase tracking-wider mb-3">Mijoz Portali</h2>
-            <ClientPortalActivation clientId={client.id} clientName={`${client.first_name} ${client.last_name}`} />
-          </div>
-        </div>
-      </div>
+      {activeTab === 'history' && <ClientHistoryTab events={timelineEvents} />}
 
       {/* Add Payment Modal */}
       <Modal
@@ -899,52 +763,67 @@ export default function ClientDetailPage() {
         size="sm"
         footer={
           <>
-            <button className="btn-secondary" onClick={() => setPaymentOpen(false)}>{t('cancel')}</button>
-            <button className="btn-primary" onClick={() => onAddPayment(false)} disabled={!paymentForm.amount || createPayment.isPending}>
+            <button type="button" className="btn-secondary" onClick={() => setPaymentOpen(false)}>
+              {t('cancel')}
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => onAddPayment(false)}
+              disabled={!paymentForm.amount || createPayment.isPending}
+            >
               {createPayment.isPending && <Loader2 size={13} className="animate-spin" />}
               Saqlash
             </button>
-            <button className="btn-success" onClick={() => onAddPayment(true)} disabled={!paymentForm.amount || createPayment.isPending}>
-              {createPayment.isPending && <Loader2 size={13} className="animate-spin" />}
-              To'landi
-            </button>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                className="btn-success"
+                onClick={() => onAddPayment(true)}
+                disabled={!paymentForm.amount || createPayment.isPending}
+              >
+                {createPayment.isPending && <Loader2 size={13} className="animate-spin" />}
+                To&apos;landi
+              </button>
+            )}
           </>
         }
       >
         <div className="space-y-4">
-          {/* Payment status toggle */}
           <div>
-            <label className="label">To'lov holati *</label>
+            <label className="label">To&apos;lov holati *</label>
             <div className="flex gap-2 mt-1">
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentForm((f) => ({ ...f, payment_status: 'paid' }))}
+                  className={clsx(
+                    'flex-1 py-2.5 rounded-xl border-2 text-sm font-semibold transition-all cursor-pointer',
+                    paymentForm.payment_status === 'paid'
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-500 hover:border-slate-300'
+                  )}
+                >
+                  To&apos;landi
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setPaymentForm(f => ({ ...f, payment_status: 'paid' }))}
+                onClick={() => setPaymentForm((f) => ({ ...f, payment_status: 'pending' }))}
                 className={clsx(
-                  'flex-1 py-2.5 rounded-xl border-2 text-sm font-semibold transition-all',
-                  paymentForm.payment_status === 'paid'
-                    ? 'border-success-500 bg-success-50 text-success-700'
-                    : 'border-neutral-200 text-neutral-500 hover:border-neutral-300'
-                )}
-              >
-                To'landi
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentForm(f => ({ ...f, payment_status: 'pending' }))}
-                className={clsx(
-                  'flex-1 py-2.5 rounded-xl border-2 text-sm font-semibold transition-all',
-                  paymentForm.payment_status === 'pending'
-                    ? 'border-warning-500 bg-warning-50 text-warning-700'
-                    : 'border-neutral-200 text-neutral-500 hover:border-neutral-300'
+                  'flex-1 py-2.5 rounded-xl border-2 text-sm font-semibold transition-all cursor-pointer',
+                  !isSuperAdmin || paymentForm.payment_status === 'pending'
+                    ? 'border-amber-500 bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500 hover:border-slate-300'
                 )}
               >
                 Kutilmoqda
               </button>
             </div>
-            <p className="text-xs text-neutral-400 mt-1.5">
-              {paymentForm.payment_status === 'paid'
-                ? 'Kunlik tushumlarga qo\'shiladi'
-                : 'Tushumlarga qo\'shilmaydi, kutilayotgan holat'}
+            <p className="text-xs text-slate-400 mt-1.5">
+              {isSuperAdmin && paymentForm.payment_status === 'paid'
+                ? "Kunlik tushumlarga qo'shiladi"
+                : "To'lov Super Admin tasdig'idan so'ng yakunlanadi"}
             </p>
           </div>
 
@@ -957,16 +836,20 @@ export default function ClientDetailPage() {
               placeholder="0"
               value={paymentForm.amountDisplay}
               autoFocus
-              onChange={e => {
+              onChange={(e) => {
                 const raw = e.target.value.replace(/[^0-9]/g, '')
                 const display = raw ? raw.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : ''
-                setPaymentForm(f => ({ ...f, amount: raw, amountDisplay: display }))
+                setPaymentForm((f) => ({ ...f, amount: raw, amountDisplay: display }))
               }}
             />
           </div>
           <div>
             <label className="label">To'lov turi</label>
-            <select className="input" value={paymentForm.payment_type} onChange={e => setPaymentForm(f => ({ ...f, payment_type: e.target.value as PaymentType }))}>
+            <select
+              className="input"
+              value={paymentForm.payment_type}
+              onChange={(e) => setPaymentForm((f) => ({ ...f, payment_type: e.target.value as PaymentType }))}
+            >
               <option value="cash">Naqd pul</option>
               <option value="card">Bank kartasi</option>
               <option value="transfer">Bank o'tkazma</option>
@@ -975,18 +858,65 @@ export default function ClientDetailPage() {
           </div>
           <div>
             <label className="label">Sana va vaqt</label>
-            <input className="input" type="datetime-local" value={paymentForm.payment_date} onChange={e => setPaymentForm(f => ({ ...f, payment_date: e.target.value }))} />
+            <input
+              className="input"
+              type="datetime-local"
+              value={paymentForm.payment_date}
+              onChange={(e) => setPaymentForm((f) => ({ ...f, payment_date: e.target.value }))}
+            />
           </div>
           <div>
             <label className="label">Tavsif (ixtiyoriy)</label>
-            <input className="input" value={paymentForm.description} onChange={e => setPaymentForm(f => ({ ...f, description: e.target.value }))} />
+            <input
+              className="input"
+              value={paymentForm.description}
+              onChange={(e) => setPaymentForm((f) => ({ ...f, description: e.target.value }))}
+            />
           </div>
         </div>
       </Modal>
 
-      <ConfirmDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} onConfirm={onDelete} loading={deleteClient.isPending} message={`"${client.first_name} ${client.last_name}" mijozini o'chirmoqchimisiz?`} />
-      <ConfirmDialog open={!!deleteAttachTarget} onClose={() => setDeleteAttachTarget(null)} onConfirm={() => deleteAttachTarget && deleteAttachment.mutate({ id: deleteAttachTarget, clientId: id! })} loading={deleteAttachment.isPending} message="Bu faylni o'chirmoqchimisiz?" />
-      <ConfirmDialog open={!!deletePayTarget} onClose={() => setDeletePayTarget(null)} onConfirm={() => deletePayTarget && deletePayment.mutate(deletePayTarget)} loading={deletePayment.isPending} message="Bu to'lovni o'chirmoqchimisiz?" />
+      {/* Send Message Modal */}
+      <ClientMessageModal
+        open={messageModalOpen}
+        onClose={() => setMessageModalOpen(false)}
+        client={client}
+        senderId={profile?.id || (user as any)?.uid || ''}
+        senderName={profile?.full_name || 'Menejer'}
+        onMessageSent={() => qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })}
+      />
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={onDelete}
+        loading={deleteClient.isPending}
+        message={`"${client.first_name} ${client.last_name}" mijozini o'chirmoqchimisiz?`}
+      />
+      <ConfirmDialog
+        open={!!deleteAttachTarget}
+        onClose={() => setDeleteAttachTarget(null)}
+        onConfirm={() => {
+          if (deleteAttachTarget) {
+            deleteAttachment.mutate({ id: deleteAttachTarget, clientId: id! })
+            setDeleteAttachTarget(null)
+          }
+        }}
+        loading={deleteAttachment.isPending}
+        message="Bu faylni o'chirmoqchimisiz?"
+      />
+      <ConfirmDialog
+        open={!!deletePayTarget}
+        onClose={() => setDeletePayTarget(null)}
+        onConfirm={() => {
+          if (deletePayTarget) {
+            deletePayment.mutate(deletePayTarget)
+            setDeletePayTarget(null)
+          }
+        }}
+        loading={deletePayment.isPending}
+        message="Bu to'lovni o'chirmoqchimisiz?"
+      />
 
       {/* Printable Receipt Modal */}
       <ReceiptModal
@@ -998,6 +928,21 @@ export default function ClientDetailPage() {
         amount={selectedReceiptPayment?.amount || client?.amount || client?.service_price || 0}
       />
 
+      {/* Super Admin Payment Confirmation Dialog */}
+      <PaymentConfirmationDialog
+        client={confirmModalOpen ? client : null}
+        managerInfo={{ name: managerName, phone: managerProfile?.phone || null }}
+        paymentType={confirmPaymentType}
+        onChangePaymentType={setConfirmPaymentType}
+        processing={confirmingPayment}
+        errorMessage={paymentConfirmError}
+        isSuperAdmin={isSuperAdmin}
+        onClose={() => {
+          if (!confirmingPayment) setConfirmModalOpen(false)
+        }}
+        onConfirm={handleConfirmPayment}
+      />
+
       {/* Edit Client (Kirim & Chiqim) Full Modal */}
       <EditClientModal
         open={editModalOpen}
@@ -1005,6 +950,7 @@ export default function ClientDetailPage() {
         client={client}
         onSaved={() => {
           refetch()
+          qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })
         }}
       />
     </div>

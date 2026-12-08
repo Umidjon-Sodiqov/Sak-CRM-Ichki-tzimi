@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { X, DollarSign, Calendar, FileText, ArrowDownRight, Tag, CreditCard, Building, User } from 'lucide-react'
+import { ArrowDownRight } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { EXPENSE_CATEGORIES, useExpenses } from '../../hooks/useExpenses'
 import { useAuth } from '../../contexts/AuthContext'

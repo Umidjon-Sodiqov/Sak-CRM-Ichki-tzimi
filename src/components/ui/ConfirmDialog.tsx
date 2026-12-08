@@ -1,4 +1,3 @@
-import React from 'react'
 import { AlertTriangle, Trash2 } from 'lucide-react'
 import Modal from './Modal'
 import { useI18n } from '../../i18n'

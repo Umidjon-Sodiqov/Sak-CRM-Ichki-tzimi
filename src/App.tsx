@@ -1,35 +1,38 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
-import { useEffect } from 'react'
+import { useEffect, lazy, Suspense } from 'react'
 import { AuthProvider, useAuth, isSessionExpired } from './contexts/AuthContext'
+import { isSuperAdminUser } from './lib/authAccessControl'
 import { ClientAuthProvider, useClientAuth } from './contexts/ClientAuthContext'
 import { SecurityProvider, useSecurity } from './contexts/SecurityContext'
 import { CompanyProvider } from './contexts/CompanyContext'
 import { I18nProvider } from './i18n'
 import Layout from './components/layout/Layout'
 import AuthPage from './pages/AuthPage'
-import Dashboard from './pages/Dashboard'
-import ClientsPage from './pages/clients/ClientsPage'
-import ClientDetailPage from './pages/clients/ClientDetailPage'
-import CashierPage from './pages/cashier/CashierPage'
-import ArchivePage from './pages/archive/ArchivePage'
-import MyDrivePage from './pages/drive/MyDrivePage'
-import DocumentsPage from './pages/documents/DocumentsPage'
-import FlightsPage from './pages/flights/FlightsPage'
-import NotificationsPage from './pages/notifications/NotificationsPage'
-import UsersPage from './pages/users/UsersPage'
-import SettingsPage from './pages/settings/SettingsPage'
-import AuditLogsPage from './pages/AuditLogsPage'
-import ReportsPage from './pages/ReportsPage'
-import SecurityDashboard from './pages/security/SecurityDashboard'
 import { DevicePendingPage, DeviceBlockedPage } from './pages/security/DeviceStatusPage'
 
-// Client Portal
-import ClientLoginPage from './pages/client-portal/ClientLoginPage'
-import ClientPortalLayout from './pages/client-portal/ClientPortalLayout'
-import ClientDashboard from './pages/client-portal/ClientDashboard'
-import ClientProfilePage from './pages/client-portal/ClientProfilePage'
-import ClientPaymentsPage from './pages/client-portal/ClientPaymentsPage'
-import ClientFilesPage from './pages/client-portal/ClientFilesPage'
+// Lazy-loaded main CRM routes for faster initial bundle load
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const ClientsPage = lazy(() => import('./pages/clients/ClientsPage'))
+const ClientDetailPage = lazy(() => import('./pages/clients/ClientDetailPage'))
+const CashierPage = lazy(() => import('./pages/cashier/CashierPage'))
+const ArchivePage = lazy(() => import('./pages/archive/ArchivePage'))
+const MyDrivePage = lazy(() => import('./pages/drive/MyDrivePage'))
+const DocumentsPage = lazy(() => import('./pages/documents/DocumentsPage'))
+const FlightsPage = lazy(() => import('./pages/flights/FlightsPage'))
+const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'))
+const UsersPage = lazy(() => import('./pages/users/UsersPage'))
+const SettingsPage = lazy(() => import('./pages/settings/SettingsPage'))
+const AuditLogsPage = lazy(() => import('./pages/AuditLogsPage'))
+const ReportsPage = lazy(() => import('./pages/ReportsPage'))
+const SecurityDashboard = lazy(() => import('./pages/security/SecurityDashboard'))
+
+// Lazy-loaded Client Portal routes
+const ClientLoginPage = lazy(() => import('./pages/client-portal/ClientLoginPage'))
+const ClientPortalLayout = lazy(() => import('./pages/client-portal/ClientPortalLayout'))
+const ClientDashboard = lazy(() => import('./pages/client-portal/ClientDashboard'))
+const ClientProfilePage = lazy(() => import('./pages/client-portal/ClientProfilePage'))
+const ClientPaymentsPage = lazy(() => import('./pages/client-portal/ClientPaymentsPage'))
+const ClientFilesPage = lazy(() => import('./pages/client-portal/ClientFilesPage'))
 
 function FullPageSpinner({ label }: { label?: string }) {
   return (
@@ -82,54 +85,58 @@ function AppRoutes() {
   }
 
   const isValidUser = user && profile && !isSessionExpired()
-  const isSuperAdmin = profile?.role === 'super_admin' || (profile?.email || '').toLowerCase() === 'umidjonsodiqov550@gmail.com'
+  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
   const isAdmin = isSuperAdmin || profile?.role === 'admin'
   const isCashier = profile?.role === 'cashier'
   const canAccessCashier = isCashier || isSuperAdmin || isAdmin
 
   return (
-    <Routes>
-      <Route
-        path="/auth"
-        element={
-          isValidUser ? (
-            <Navigate to={sessionStorage.getItem('crm_last_route') || (isCashier ? "/cashier" : "/")} replace />
-          ) : (
-            <AuthPage />
-          )
-        }
-      />
-      <Route path="/login" element={<Navigate to="/auth" replace />} />
+    <Suspense fallback={<FullPageSpinner label="Sahifa yuklanmoqda..." />}>
+      <Routes>
+        <Route
+          path="/auth"
+          element={
+            isValidUser ? (
+              <Navigate to={sessionStorage.getItem('crm_last_route') || (isCashier ? "/cashier" : "/")} replace />
+            ) : (
+              <AuthPage />
+            )
+          }
+        />
+        <Route path="/login" element={<Navigate to="/auth" replace />} />
 
-      <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-        <Route index element={isCashier ? <Navigate to="/cashier" replace /> : <Dashboard />} />
-        <Route path="clients" element={<ClientsPage />} />
-        <Route path="clients/:id" element={<ClientDetailPage />} />
-        <Route path="cashier" element={canAccessCashier ? <CashierPage /> : <Navigate to="/" replace />} />
-        <Route path="archive" element={<ArchivePage />} />
-        <Route path="tasks" element={<Navigate to="/archive" replace />} />
-        <Route path="drive" element={<MyDrivePage />} />
-        <Route path="documents" element={<DocumentsPage />} />
-        <Route path="flights" element={<FlightsPage />} />
-        <Route path="notifications" element={<NotificationsPage />} />
-        <Route path="reports" element={<ReportsPage />} />
-        <Route path="settings" element={<SettingsPage />} />
-        <Route path="users" element={isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
-        <Route path="audit-logs" element={isAdmin ? <AuditLogsPage /> : <Navigate to="/" replace />} />
-        <Route path="security" element={isAdmin ? <SecurityDashboard /> : <Navigate to="/" replace />} />
-      </Route>
+        <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
+          <Route index element={isCashier ? <Navigate to="/cashier" replace /> : <Dashboard />} />
+          <Route path="clients" element={<ClientsPage />} />
+          <Route path="clients/:id" element={<ClientDetailPage />} />
+          <Route path="cashier" element={canAccessCashier ? <CashierPage /> : <Navigate to="/" replace />} />
+          <Route path="payments" element={canAccessCashier ? <CashierPage /> : <ReportsPage />} />
+          <Route path="archive" element={<ArchivePage />} />
+          <Route path="tasks" element={<Navigate to="/archive" replace />} />
+          <Route path="drive" element={<MyDrivePage />} />
+          <Route path="documents" element={<DocumentsPage />} />
+          <Route path="flights" element={<FlightsPage />} />
+          <Route path="notifications" element={<NotificationsPage />} />
+          <Route path="reports" element={<ReportsPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="users" element={isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
+          <Route path="managers" element={!isCashier ? <UsersPage /> : <Navigate to="/cashier" replace />} />
+          <Route path="audit-logs" element={isAdmin ? <AuditLogsPage /> : <Navigate to="/" replace />} />
+          <Route path="security" element={isAdmin ? <SecurityDashboard /> : <Navigate to="/" replace />} />
+        </Route>
 
-      {/* Client Portal */}
-      <Route path="/client/login" element={<ClientLoginPage />} />
-      <Route path="/client" element={<ClientPortalRoute><ClientPortalLayout /></ClientPortalRoute>}>
-        <Route index element={<ClientDashboard />} />
-        <Route path="profile" element={<ClientProfilePage />} />
-        <Route path="payments" element={<ClientPaymentsPage />} />
-        <Route path="files" element={<ClientFilesPage />} />
-      </Route>
+        {/* Client Portal */}
+        <Route path="/client/login" element={<ClientLoginPage />} />
+        <Route path="/client" element={<ClientPortalRoute><ClientPortalLayout /></ClientPortalRoute>}>
+          <Route index element={<ClientDashboard />} />
+          <Route path="profile" element={<ClientProfilePage />} />
+          <Route path="payments" element={<ClientPaymentsPage />} />
+          <Route path="files" element={<ClientFilesPage />} />
+        </Route>
 
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
   )
 }
 

@@ -23,8 +23,9 @@ const STORAGE_QUOTA_ESTIMATE_KB = 5120 // ~5MB typical localStorage quota
 class SmartPerformanceEngine {
   private mode: PerformanceMode = 'smart'
   private isUserActive: boolean = false
-  private activeTimer: any = null
+  private activeTimer: ReturnType<typeof setTimeout> | null = null
   private lastOptimizedAt: string | null = null
+  private handleActivityRef: (() => void) | null = null
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -35,17 +36,31 @@ class SmartPerformanceEngine {
       this.lastOptimizedAt = localStorage.getItem('crm_last_optimized_at') || null
 
       // Attach lightweight interaction listener to throttle background heavy ops during user typing/scrolling
-      const handleActivity = () => {
+      this.handleActivityRef = () => {
         this.isUserActive = true
         if (this.activeTimer) clearTimeout(this.activeTimer)
         this.activeTimer = setTimeout(() => {
           this.isUserActive = false
+          this.activeTimer = null
         }, 800)
       }
 
-      window.addEventListener('keydown', handleActivity, { passive: true })
-      window.addEventListener('pointerdown', handleActivity, { passive: true })
-      window.addEventListener('scroll', handleActivity, { passive: true })
+      window.addEventListener('keydown', this.handleActivityRef, { passive: true })
+      window.addEventListener('pointerdown', this.handleActivityRef, { passive: true })
+      window.addEventListener('scroll', this.handleActivityRef, { passive: true })
+    }
+  }
+
+  public destroy() {
+    if (this.activeTimer) {
+      clearTimeout(this.activeTimer)
+      this.activeTimer = null
+    }
+    if (typeof window !== 'undefined' && this.handleActivityRef) {
+      window.removeEventListener('keydown', this.handleActivityRef)
+      window.removeEventListener('pointerdown', this.handleActivityRef)
+      window.removeEventListener('scroll', this.handleActivityRef)
+      this.handleActivityRef = null
     }
   }
 

@@ -1,13 +1,11 @@
-import React from 'react'
+import { useMemo } from 'react'
 import {
-  Folder, Calendar, ArrowRight, CheckCircle2, Clock,
-  ArrowUpRight, ArrowDownRight, TrendingUp, Download, Eye
+  Folder, Calendar, ArrowRight, CheckCircle2, Eye
 } from 'lucide-react'
 import { formatUzbekCurrency } from '../../lib/services'
 import { getDayTitleUz } from './ArchiveDayCard'
 import type { Client } from '../../types'
 import { useAuth } from '../../contexts/AuthContext'
-import clsx from 'clsx'
 
 interface ArchiveDayRowProps {
   dayKey: string
@@ -25,7 +23,7 @@ export default function ArchiveDayRow({
   const isSuperAdminOrAdmin = profile?.role === 'super_admin' || profile?.role === 'admin'
   const currentUserId = profile?.id || user?.id
 
-  const stats = React.useMemo(() => {
+  const stats = useMemo(() => {
     let totalKirim = 0
     let totalChiqim = 0
     let paidCount = 0

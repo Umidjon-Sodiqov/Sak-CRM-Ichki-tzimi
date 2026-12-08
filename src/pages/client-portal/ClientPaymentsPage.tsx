@@ -2,7 +2,7 @@ import { useClientAuth } from '../../contexts/ClientAuthContext'
 import { useQuery } from '@tanstack/react-query'
 import { collection, getDocs, query, where } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
-import { format } from 'date-fns'
+import { safeFormatDate } from '../../lib/dateUtils'
 import { CreditCard, DollarSign } from 'lucide-react'
 import type { PaymentType } from '../../types'
 import { EmptyState } from '../../components/ui/States'
@@ -84,7 +84,7 @@ export default function ClientPaymentsPage() {
                     </span>
                   </div>
                   <p className="text-sm text-neutral-500 mt-0.5">
-                    {format(new Date(pay.payment_date || Date.now()), 'dd MMMM yyyy, HH:mm')}
+                    {safeFormatDate(pay.payment_date, 'dd MMMM yyyy, HH:mm', '-')}
                   </p>
                   {pay.description && (
                     <p className="text-xs text-neutral-400 mt-1">{pay.description}</p>

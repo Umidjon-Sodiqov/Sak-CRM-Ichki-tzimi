@@ -2,13 +2,8 @@ import {
   collection,
   doc,
   getDocs,
-  getDoc,
   setDoc,
-  deleteDoc,
   writeBatch,
-  query,
-  where,
-  limit,
 } from 'firebase/firestore'
 import { db } from './firebase'
 import type { Client } from '../types'
@@ -163,7 +158,6 @@ export class DatabasePartitionManager {
     try {
       const activeRef = collection(db, 'clients')
       const archiveRef = collection(db, 'archived_clients')
-      const simRef = collection(db, 'sim_orders')
 
       const snapshot = await getDocs(activeRef)
       let migratedCount = 0

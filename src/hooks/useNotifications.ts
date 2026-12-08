@@ -4,9 +4,9 @@ import {
   doc,
   getDocs,
   updateDoc,
-  query,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
+import { toSafeTimeMs } from '../lib/dateUtils'
 import type { Notification } from '../types'
 
 export function useNotifications() {
@@ -20,7 +20,7 @@ export function useNotifications() {
           ...d.data(),
         } as Notification))
 
-        list.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+        list.sort((a, b) => toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at))
         localStorage.setItem('crm_local_notifications', JSON.stringify(list))
         return list
       } catch (e) {
