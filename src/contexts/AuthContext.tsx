@@ -350,19 +350,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         const uId = u.id
         const uEmail = u.email?.toLowerCase().trim()
-        const uPrefix = uEmail ? uEmail.split('@')[0] : ''
         const uPhone = (u.phone || '').replace(/\D/g, '')
 
-        const ids: string[] = d.ids || []
-        const emails: string[] = d.emails || []
-        const usernames: string[] = d.usernames || []
-        const phones: string[] = d.phones || []
+        const ids: string[] = Array.isArray(d.ids) ? d.ids : []
+        const emails: string[] = Array.isArray(d.emails)
+          ? d.emails.map((e: string) => String(e || '').toLowerCase().trim())
+          : []
+        const phones: string[] = Array.isArray(d.phones) ? d.phones : []
 
         if (
           (uId && ids.includes(uId)) ||
           (uEmail && emails.includes(uEmail)) ||
-          (uPrefix && (usernames.includes(uPrefix) || emails.includes(uPrefix))) ||
-          (uPhone && uPhone.length >= 7 && phones.some((p) => p.endsWith(uPhone) || uPhone.endsWith(p)))
+          (uPhone && uPhone.length >= 7 && phones.some((p) => {
+            const pd = String(p || '').replace(/\D/g, '')
+            return pd.length >= 7 && (pd === uPhone || pd.endsWith(uPhone) || uPhone.endsWith(pd))
+          }))
         ) {
           toast.error("Sizning hisobingiz administrator tomonidan tizimdan o'chirildi. Tizimdan chiqarildingiz.")
           signOut()
