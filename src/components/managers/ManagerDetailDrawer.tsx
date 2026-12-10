@@ -12,8 +12,8 @@ import {
 } from 'recharts'
 import {
   X, Phone, Mail, Calendar, Layers, TrendingUp, FileText,
-  Wallet, Copy, Check, Eye, EyeOff, Edit2, Key, Ban, CheckCircle2, Trash2,
-  ArrowUpRight, UserPlus, CreditCard, Sparkles, Clock, Download, CheckCircle
+  Wallet, Copy, Check, Edit2, Key, Ban, CheckCircle2, Trash2,
+  ArrowUpRight, UserPlus, CreditCard, Sparkles, Clock, Download, CheckCircle, Link2
 } from 'lucide-react'
 import { format, subDays } from 'date-fns'
 import { db } from '../../lib/firebase'
@@ -40,9 +40,10 @@ interface ManagerDetailDrawerProps {
   onOpenFinancialReport: (managerId: string) => void
   onEdit: (profile: Profile) => void
   onChangePassword: (profile: Profile) => void
+  onLinkAuth: (profile: Profile) => void
   onToggleBlock: (profile: Profile) => void
   onDelete: (profile: Profile) => void
-  onCopyCredentials: (email: string, pass: string, name: string, id: string) => void
+  onCopyLogin: (email: string, name: string, id: string) => void
 }
 
 export default function ManagerDetailDrawer({
@@ -54,20 +55,19 @@ export default function ManagerDetailDrawer({
   onOpenFinancialReport,
   onEdit,
   onChangePassword,
+  onLinkAuth,
   onToggleBlock,
   onDelete,
-  onCopyCredentials,
+  onCopyLogin,
 }: ManagerDetailDrawerProps) {
   const navigate = useNavigate()
   const [activeTab, setActiveTab] = useState<DrawerTab>('umumiy')
-  const [showPass, setShowPass] = useState(false)
   const [copiedField, setCopiedField] = useState<'phone' | 'email' | null>(null)
   const [appSearch, setAppSearch] = useState('')
   const { payouts = [], getManagerPayoutStats } = useManagerPayouts()
 
   useEffect(() => {
     setActiveTab('umumiy')
-    setShowPass(false)
     setAppSearch('')
   }, [manager?.profile.id])
 
@@ -238,7 +238,7 @@ export default function ManagerDetailDrawer({
 
   if (!manager) return null
 
-  const { profile, stats, statusCategory, commissionRate, displayEmail, displayPassword } = manager
+  const { profile, stats, statusCategory, commissionRate, displayEmail, authLinked } = manager
   const isCurrent = profile.id === currentUserId
 
   const copySingle = (field: 'phone' | 'email', val: string) => {
@@ -723,42 +723,45 @@ export default function ManagerDetailDrawer({
           <div className="space-y-3">
             {isSuperAdmin && (
               <div className="p-3.5 rounded-xl border border-[#E7EAF3] dark:border-slate-800 bg-[#F9FAFD] dark:bg-slate-900/60 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#151A35] dark:text-white">
-                    Login & Parol
+                    Kirish Login & Auth Holati
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowPass((v) => !v)}
-                      className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-[#E7EAF3] text-[10.5px] font-semibold flex items-center gap-1"
-                    >
-                      {showPass ? <EyeOff size={11} /> : <Eye size={11} />}
-                      <span>{showPass ? 'Yashirish' : "Ko'rish"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onCopyCredentials(displayEmail, displayPassword, profile.full_name, profile.id)
-                      }
-                      className="px-2 py-1 rounded-lg bg-[#635BFF] text-white text-[10.5px] font-semibold flex items-center gap-1"
-                    >
-                      <Copy size={11} />
-                      <span>Nusxalash</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onCopyLogin(displayEmail, profile.full_name, profile.id)}
+                    className="px-2 py-1 rounded-lg bg-[#635BFF] text-white text-[10.5px] font-semibold flex items-center gap-1"
+                  >
+                    <Copy size={11} />
+                    <span>Loginni nusxalash</span>
+                  </button>
                 </div>
-                <div className="text-[11px] space-y-1">
+                <div className="text-[11px] space-y-1.5">
                   <p className="text-[#78819B]">
                     Login: <code className="font-mono font-bold text-[#151A35] dark:text-white">{displayEmail}</code>
                   </p>
                   <p className="text-[#78819B]">
-                    Parol:{' '}
-                    <code className="font-mono font-bold text-[#151A35] dark:text-white">
-                      {showPass ? displayPassword : '••••••••'}
-                    </code>
+                    Firebase Auth:{' '}
+                    <span
+                      className={clsx(
+                        'font-bold',
+                        authLinked ? 'text-emerald-600' : 'text-amber-600'
+                      )}
+                    >
+                      {authLinked ? "Ulangan (Faol)" : "Ulanmagan (Legacy profil)"}
+                    </span>
                   </p>
                 </div>
+                {!authLinked && statusCategory !== 'blocked' && (
+                  <button
+                    type="button"
+                    onClick={() => onLinkAuth(profile)}
+                    className="w-full mt-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <Link2 size={13} />
+                    <span>Firebase Auth ga ulash</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -807,7 +810,7 @@ export default function ManagerDetailDrawer({
                 >
                   <span className="flex items-center gap-2.5">
                     <Key size={15} className="text-[#F59E0B]" />
-                    <span>Parolni o'zgartirish</span>
+                    <span>Parolni tiklash</span>
                   </span>
                   <ArrowUpRight size={14} className="text-[#78819B]" />
                 </button>

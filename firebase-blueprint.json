@@ -1,20 +1,43 @@
 {
   "entities": {
+    "UserRoleMapping": {
+      "title": "UserRoleMapping",
+      "description": "UID-keyed authoritative role and legacy profile link",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "profile_id": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "manager", "cashier", "employee"] },
+        "is_active": { "type": "boolean" },
+        "is_deleted": { "type": "boolean" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["uid", "profile_id", "role", "is_active"]
+    },
     "Profile": {
       "title": "Profile",
       "description": "User profile in the CRM system",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
-        "full_name": { "type": "string", "maxLength": 100 },
+        "full_name": { "type": "string", "maxLength": 120 },
         "avatar_url": { "type": "string" },
-        "phone": { "type": "string", "maxLength": 20 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string" },
         "role": { "type": "string", "enum": ["super_admin", "admin", "manager", "cashier", "employee"] },
         "is_active": { "type": "boolean" },
+        "is_deleted": { "type": "boolean" },
+        "deleted_at": { "type": "string" },
+        "blocked_at": { "type": "string" },
         "language": { "type": "string" },
         "daily_commission": { "type": "number" },
         "total_commission": { "type": "number" },
         "commission_rate": { "type": "number" },
+        "clients_count": { "type": "number" },
+        "daily_clients_count": { "type": "number" },
+        "last_commission_date": { "type": "string" },
+        "commissions_by_date": { "type": "object" },
         "created_at": { "type": "string" },
         "updated_at": { "type": "string" },
         "welcome_until": { "type": "string" }
@@ -27,22 +50,28 @@
       "type": "object",
       "properties": {
         "id": { "type": "string" },
-        "first_name": { "type": "string", "maxLength": 100 },
-        "last_name": { "type": "string", "maxLength": 100 },
+        "first_name": { "type": "string", "maxLength": 120 },
+        "last_name": { "type": "string", "maxLength": 120 },
         "company": { "type": "string" },
-        "phone": { "type": "string", "maxLength": 20 },
+        "phone": { "type": "string", "maxLength": 30 },
         "email": { "type": "string" },
         "status": { "type": "string", "enum": ["active", "inactive", "pending", "completed", "expired", "blocked"] },
         "workflow_stage": { "type": "string", "enum": ["created", "review", "awaiting_payment", "completed"] },
+        "review_started_at": { "type": "string" },
+        "review_started_by": { "type": "string" },
+        "review_started_by_name": { "type": "string" },
         "reviewed_at": { "type": "string" },
         "reviewed_by": { "type": "string" },
         "reviewed_by_name": { "type": "string" },
+        "completed_at": { "type": "string" },
+        "payment_reference": { "type": "string" },
         "service_type": { "type": "string", "maxLength": 200 },
         "service_cost": { "type": "number" },
         "service_price": { "type": "number" },
         "net_profit": { "type": "number" },
         "manager_commission_rate": { "type": "number" },
         "manager_commission_amount": { "type": "number" },
+        "manager_commission_status": { "type": "string" },
         "payment_status": { "type": "string", "enum": ["pending", "completed", "paid"] },
         "cashier_id": { "type": "string" },
         "confirmed_by": { "type": "string" },
@@ -51,14 +80,22 @@
         "end_time": { "type": "string" },
         "assigned_to": { "type": "string" },
         "created_by": { "type": "string" },
+        "creator_name": { "type": "string" },
+        "manager_name": { "type": "string" },
+        "manager_phone": { "type": "string" },
         "notes": { "type": "string" },
         "tags": { "type": "array" },
         "amount": { "type": "number" },
+        "flight_details": { "type": "object" },
+        "sim_details": { "type": "object" },
+        "is_archived": { "type": "boolean" },
+        "archived_at": { "type": "string" },
+        "partition_block": { "type": "string" },
         "deleted_at": { "type": "string" },
         "created_at": { "type": "string" },
         "updated_at": { "type": "string" }
       },
-      "required": ["first_name", "last_name", "status"]
+      "required": ["first_name", "last_name", "status", "created_by"]
     },
     "Payment": {
       "title": "Payment",
@@ -68,6 +105,7 @@
         "id": { "type": "string" },
         "client_id": { "type": "string" },
         "created_by": { "type": "string" },
+        "manager_id": { "type": "string" },
         "confirmed_by": { "type": "string" },
         "confirmed_by_name": { "type": "string" },
         "confirmed_at": { "type": "string" },
@@ -81,6 +119,167 @@
         "updated_at": { "type": "string" }
       },
       "required": ["amount", "payment_type", "payment_status"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operational expense record with Super Admin lock support",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string" },
+        "amount": { "type": "number" },
+        "date": { "type": "string" },
+        "payment_method": { "type": "string", "enum": ["cash", "card", "transfer", "other"] },
+        "recipient": { "type": "string" },
+        "description": { "type": "string" },
+        "receipt_number": { "type": "string" },
+        "created_by": { "type": "string" },
+        "created_by_name": { "type": "string" },
+        "is_locked": { "type": "boolean" },
+        "locked_by": { "type": "string" },
+        "locked_by_name": { "type": "string" },
+        "locked_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["title", "category", "amount", "date"]
+    },
+    "ManagerCommission": {
+      "title": "ManagerCommission",
+      "description": "Server/cashier verified commission ledger entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "client_id": { "type": "string" },
+        "manager_id": { "type": "string" },
+        "manager_name": { "type": "string" },
+        "service_type": { "type": "string" },
+        "revenue": { "type": "number" },
+        "cost": { "type": "number" },
+        "net_profit": { "type": "number" },
+        "commission_rate": { "type": "number" },
+        "commission_amount": { "type": "number" },
+        "date": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["client_id", "manager_id", "commission_amount"]
+    },
+    "DailySettlement": {
+      "title": "DailySettlement",
+      "description": "Daily manager commission summary",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "manager_id": { "type": "string" },
+        "date": { "type": "string" },
+        "total_revenue": { "type": "number" },
+        "total_cost": { "type": "number" },
+        "total_profit": { "type": "number" },
+        "total_commission": { "type": "number" },
+        "orders_count": { "type": "number" },
+        "status": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["manager_id", "date", "total_commission"]
+    },
+    "ManagerPayout": {
+      "title": "ManagerPayout",
+      "description": "Manager salary/commission payout receipt",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "manager_id": { "type": "string" },
+        "manager_name": { "type": "string" },
+        "amount": { "type": "number" },
+        "payout_type": { "type": "string", "enum": ["commission", "advance", "monthly"] },
+        "period": { "type": "string" },
+        "payment_method": { "type": "string", "enum": ["cash", "card", "transfer", "other"] },
+        "date": { "type": "string" },
+        "settled_dates": { "type": "array" },
+        "previous_balance": { "type": "number" },
+        "remaining_balance": { "type": "number" },
+        "notes": { "type": "string" },
+        "receipt_number": { "type": "string" },
+        "created_by": { "type": "string" },
+        "created_by_name": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["manager_id", "amount", "payout_type", "receipt_number", "created_by"]
+    },
+    "ClientNote": {
+      "title": "ClientNote",
+      "description": "Internal manager/staff notes on a client",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "client_id": { "type": "string" },
+        "author_id": { "type": "string" },
+        "manager_id": { "type": "string" },
+        "content": { "type": "string", "maxLength": 5000 },
+        "note_type": { "type": "string" },
+        "deleted_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["client_id", "author_id", "content"]
+    },
+    "ClientAttachment": {
+      "title": "ClientAttachment",
+      "description": "File attachment linked to a client application",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "client_id": { "type": "string" },
+        "uploaded_by": { "type": "string" },
+        "manager_id": { "type": "string" },
+        "file_name": { "type": "string" },
+        "file_url": { "type": "string" },
+        "storage_path": { "type": "string" },
+        "file_type": { "type": "string" },
+        "file_size": { "type": "number" },
+        "deleted_at": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["client_id", "uploaded_by", "file_name", "file_url"]
+    },
+    "ClientUser": {
+      "title": "ClientUser",
+      "description": "Client portal activation record",
+      "type": "object",
+      "properties": {
+        "client_id": { "type": "string" },
+        "manager_id": { "type": "string" },
+        "active": { "type": "boolean" },
+        "temporary_password": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["client_id", "active"]
+    },
+    "FlightTicket": {
+      "title": "FlightTicket",
+      "description": "Airline ticket booking record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "client_id": { "type": "string" },
+        "client_name": { "type": "string" },
+        "client_phone": { "type": "string" },
+        "airline": { "type": "string" },
+        "flight_number": { "type": "string" },
+        "iata_route": { "type": "string" },
+        "flight_date": { "type": "string" },
+        "price": { "type": "number" },
+        "cost": { "type": "number" },
+        "net_profit": { "type": "number" },
+        "manager_id": { "type": "string" },
+        "manager_name": { "type": "string" },
+        "status": { "type": "string", "enum": ["confirmed", "pending", "flown", "cancelled"] },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["client_name", "airline", "iata_route", "price", "status"]
     },
     "Task": {
       "title": "Task",
@@ -110,30 +309,87 @@
       "properties": {
         "id": { "type": "string" },
         "user_id": { "type": "string" },
+        "recipient_manager_id": { "type": "string" },
+        "application_id": { "type": "string" },
+        "application_number": { "type": "string" },
         "title": { "type": "string", "maxLength": 200 },
         "body": { "type": "string" },
+        "message": { "type": "string" },
         "type": { "type": "string" },
         "is_read": { "type": "boolean" },
+        "read_at": { "type": "string" },
         "related_table": { "type": "string" },
         "related_id": { "type": "string" },
+        "related_status": { "type": "string", "enum": ["created", "review", "awaiting_payment", "completed"] },
+        "event_id": { "type": "string" },
         "created_at": { "type": "string" }
       },
       "required": ["title", "body", "type", "is_read"]
     },
     "ActivityLog": {
       "title": "ActivityLog",
-      "description": "User activity and audit log",
+      "description": "Immutable user activity and audit log",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
         "user_id": { "type": "string" },
+        "manager_id": { "type": "string" },
+        "actor_id": { "type": "string" },
+        "actor_role": { "type": "string" },
+        "actor_name": { "type": "string" },
         "action": { "type": "string" },
         "entity_type": { "type": "string" },
         "entity_id": { "type": "string" },
+        "previous_status": { "type": "string" },
+        "new_status": { "type": "string" },
         "description": { "type": "string" },
+        "metadata": { "type": "object" },
         "created_at": { "type": "string" }
       },
-      "required": ["action", "entity_type"]
+      "required": ["action", "entity_type", "created_at"]
+    },
+    "SecurityAuditLog": {
+      "title": "SecurityAuditLog",
+      "description": "Immutable security event audit log",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string" },
+        "actor_id": { "type": "string" },
+        "actor_email": { "type": "string" },
+        "target_id": { "type": "string" },
+        "details": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["action", "created_at"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable system table mutation log",
+      "type": "object",
+      "properties": {
+        "table_name": { "type": "string" },
+        "record_id": { "type": "string" },
+        "action": { "type": "string" },
+        "performed_by": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["table_name", "action", "created_at"]
+    },
+    "ApprovedDevice": {
+      "title": "ApprovedDevice",
+      "description": "Registered staff device approval entry",
+      "type": "object",
+      "properties": {
+        "fingerprint": { "type": "string" },
+        "device_name": { "type": "string" },
+        "browser": { "type": "string" },
+        "os": { "type": "string" },
+        "user_id": { "type": "string" },
+        "user_email": { "type": "string" },
+        "status": { "type": "string", "enum": ["approved", "pending", "blocked", "revoked"] },
+        "last_login_at": { "type": "string" }
+      },
+      "required": ["user_id", "status"]
     },
     "Document": {
       "title": "Document",
@@ -154,7 +410,7 @@
         "created_at": { "type": "string" },
         "updated_at": { "type": "string" }
       },
-      "required": ["title"]
+      "required": ["title", "owner_id"]
     },
     "DriveItem": {
       "title": "DriveItem",
@@ -169,11 +425,12 @@
         "file_size": { "type": "number" },
         "mime_type": { "type": "string" },
         "uploaded_by": { "type": "string" },
+        "is_shared": { "type": "boolean" },
         "deleted_at": { "type": "string" },
         "created_at": { "type": "string" },
         "updated_at": { "type": "string" }
       },
-      "required": ["name", "item_type"]
+      "required": ["name", "item_type", "uploaded_by"]
     },
     "Service": {
       "title": "Service",
@@ -196,32 +453,112 @@
         "updated_at": { "type": "string" }
       },
       "required": ["id", "name", "category", "kirim", "chiqim"]
+    },
+    "SystemMetadata": {
+      "title": "SystemMetadata",
+      "description": "Restricted internal registries (passwords_registry, auth_bans, deleted_registry, partition_stats)",
+      "type": "object",
+      "properties": {
+        "updated_at": { "type": "string" }
+      }
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Company configuration document",
+      "type": "object",
+      "properties": {
+        "company_name": { "type": "string" },
+        "company_phone": { "type": "string" },
+        "company_address": { "type": "string" },
+        "updated_at": { "type": "string" }
+      }
+    },
+    "SmsLog": {
+      "title": "SmsLog",
+      "description": "SMS notification log",
+      "type": "object",
+      "properties": {
+        "recipient_phone": { "type": "string" },
+        "message_body": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "sent", "failed", "retrying"] },
+        "sent_by": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["recipient_phone", "message_body", "status"]
+    },
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Per-user UI/notification preferences",
+      "type": "object",
+      "properties": {
+        "user_id": { "type": "string" },
+        "language": { "type": "string" },
+        "theme": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["user_id"]
     }
   },
   "firestore": {
+    "/user_roles/{uid}": {
+      "schema": "UserRoleMapping",
+      "description": "UID-keyed authoritative role and legacy profile ID map"
+    },
     "/profiles/{profileId}": {
       "schema": "Profile",
       "description": "User profiles and permissions in CRM"
     },
     "/clients/{clientId}": {
       "schema": "Client",
-      "description": "Client applications, services and orders"
+      "description": "Active client applications, services and orders"
+    },
+    "/archived_clients/{clientId}": {
+      "schema": "Client",
+      "description": "Archived client applications partition"
+    },
+    "/sim_orders/{orderId}": {
+      "schema": "Client",
+      "description": "SIM card orders partition"
     },
     "/payments/{paymentId}": {
       "schema": "Payment",
       "description": "Payment transactions processed by cashier"
     },
-    "/tasks/{taskId}": {
-      "schema": "Task",
-      "description": "Tasks and reminders assigned to staff"
+    "/expenses/{expenseId}": {
+      "schema": "Expense",
+      "description": "Operational expenses ledger"
     },
-    "/notifications/{notificationId}": {
-      "schema": "Notification",
-      "description": "Notifications for users"
+    "/manager_commissions/{commissionId}": {
+      "schema": "ManagerCommission",
+      "description": "Verified manager commission records"
     },
-    "/activity_logs/{logId}": {
-      "schema": "ActivityLog",
-      "description": "Audit trails and user action logs"
+    "/daily_settlements/{settlementId}": {
+      "schema": "DailySettlement",
+      "description": "Daily manager settlement summaries"
+    },
+    "/manager_payouts/{payoutId}": {
+      "schema": "ManagerPayout",
+      "description": "Salary and commission payout receipts"
+    },
+    "/client_notes/{noteId}": {
+      "schema": "ClientNote",
+      "description": "Notes attached to client applications"
+    },
+    "/client_attachments/{attachmentId}": {
+      "schema": "ClientAttachment",
+      "description": "Files attached to client applications"
+    },
+    "/client_users/{userId}": {
+      "schema": "ClientUser",
+      "description": "Client portal activation credentials"
+    },
+    "/flight_tickets/{ticketId}": {
+      "schema": "FlightTicket",
+      "description": "Flight ticket reservations"
+    },
+    "/services/{serviceId}": {
+      "schema": "Service",
+      "description": "Service catalog definitions and tariff rates managed by Super Admin"
     },
     "/documents/{documentId}": {
       "schema": "Document",
@@ -231,9 +568,45 @@
       "schema": "DriveItem",
       "description": "Drive folder and file hierarchy"
     },
-    "/services/{serviceId}": {
-      "schema": "Service",
-      "description": "Service catalog definitions and tariff rates managed by Super Admin"
+    "/notifications/{notificationId}": {
+      "schema": "Notification",
+      "description": "Notifications for users"
+    },
+    "/approved_devices/{deviceId}": {
+      "schema": "ApprovedDevice",
+      "description": "Staff device approvals and blocklist"
+    },
+    "/activity_logs/{logId}": {
+      "schema": "ActivityLog",
+      "description": "Immutable audit trails and user action logs"
+    },
+    "/security_audit_logs/{logId}": {
+      "schema": "SecurityAuditLog",
+      "description": "Immutable security center event logs"
+    },
+    "/audit_logs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Immutable database audit records"
+    },
+    "/system_metadata/{docId}": {
+      "schema": "SystemMetadata",
+      "description": "System registries (passwords_registry, auth_bans, deleted_registry, partition_stats)"
+    },
+    "/system_settings/{settingId}": {
+      "schema": "SystemSettings",
+      "description": "Company configuration"
+    },
+    "/sms_logs/{smsId}": {
+      "schema": "SmsLog",
+      "description": "SMS dispatch history"
+    },
+    "/tasks/{taskId}": {
+      "schema": "Task",
+      "description": "Tasks and reminders assigned to staff"
+    },
+    "/user_preferences/{prefId}": {
+      "schema": "UserPreference",
+      "description": "User UI preferences"
     }
   }
 }

@@ -4,7 +4,19 @@ export type TaskStatus = 'new' | 'in_progress' | 'completed' | 'overdue'
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent'
 export type SmsStatus = 'pending' | 'sent' | 'failed' | 'retrying'
 export type DriveItemType = 'file' | 'folder'
-export type NotificationType = 'info' | 'warning' | 'error' | 'success' | 'sms_alert' | 'task_due' | 'client_expiry' | 'new_order' | 'payment_received'
+export type NotificationType =
+  | 'info'
+  | 'warning'
+  | 'error'
+  | 'success'
+  | 'sms_alert'
+  | 'task_due'
+  | 'client_expiry'
+  | 'new_order'
+  | 'payment_received'
+  | 'application_review'
+  | 'application_awaiting_payment'
+  | 'application_completed'
 
 export interface Profile {
   id: string
@@ -12,8 +24,6 @@ export interface Profile {
   avatar_url: string | null
   phone: string | null
   email?: string | null
-  password?: string | null
-  raw_password?: string | null
   role: UserRole
   is_active: boolean
   is_deleted?: boolean
@@ -30,6 +40,16 @@ export interface Profile {
   last_commission_date?: string
   welcome_until?: string | null
   commissions_by_date?: Record<string, { count: number; net_profit: number; commission: number; revenue: number; cost: number }>
+}
+
+export interface UserRoleMapping {
+  uid: string
+  profile_id: string
+  email?: string | null
+  role: UserRole
+  is_active: boolean
+  is_deleted?: boolean
+  updated_at?: string
 }
 
 export interface Passenger {
@@ -103,6 +123,9 @@ export interface Client {
   email?: string | null
   status: ClientStatus
   workflow_stage?: ApplicationWorkflowStage | null
+  review_started_at?: string | null
+  review_started_by?: string | null
+  review_started_by_name?: string | null
   reviewed_at?: string | null
   reviewed_by?: string | null
   reviewed_by_name?: string | null
@@ -110,10 +133,12 @@ export interface Client {
   service_cost?: number | null
   service_price?: number | null
   payment_status?: 'pending' | 'completed' | 'paid' | null
+  payment_reference?: string | null
   cashier_id?: string | null
   confirmed_by?: string | null
   confirmed_by_name?: string | null
   cashier_confirmed_at?: string | null
+  completed_at?: string | null
   end_time?: string | null
   assigned_to: string | null
   created_by: string
@@ -144,6 +169,7 @@ export interface ClientNote {
   id: string
   client_id: string
   author_id: string
+  manager_id?: string | null
   content: string
   note_type: string
   deleted_at: string | null
@@ -208,12 +234,19 @@ export interface Task {
 export interface Notification {
   id: string
   user_id: string
+  recipient_manager_id?: string | null
+  application_id?: string | null
+  application_number?: string | null
   title: string
   body: string
+  message?: string | null
   type: NotificationType
   is_read: boolean
+  read_at?: string | null
   related_table: string | null
   related_id: string | null
+  related_status?: ApplicationWorkflowStage | null
+  event_id?: string | null
   created_at: string
 }
 
@@ -237,9 +270,15 @@ export interface SmsLog {
 export interface ActivityLog {
   id: string
   user_id: string | null
+  manager_id?: string | null
+  actor_id?: string | null
+  actor_role?: string | null
+  actor_name?: string | null
   action: string
   entity_type: string
   entity_id: string | null
+  previous_status?: string | null
+  new_status?: string | null
   description: string | null
   metadata: Record<string, unknown>
   created_at: string
@@ -285,6 +324,7 @@ export interface ClientAttachment {
   id: string
   client_id: string
   uploaded_by: string
+  manager_id?: string | null
   file_name: string
   file_url: string
   storage_path: string | null
@@ -299,6 +339,7 @@ export interface Payment {
   id: string
   client_id: string | null
   created_by: string
+  manager_id?: string | null
   confirmed_by?: string | null
   confirmed_by_name?: string | null
   confirmed_at?: string | null

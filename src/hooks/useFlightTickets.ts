@@ -7,18 +7,28 @@ import {
   updateDoc,
   deleteDoc,
   query,
-  orderBy
+  orderBy,
+  where,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { toSafeTimeMs } from '../lib/dateUtils'
+import { useAuth } from '../contexts/AuthContext'
+import { isSuperAdminOrAdmin } from '../lib/authAccessControl'
 import type { FlightTicket, Client } from '../types'
 
 export function useFlightTickets() {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['flight_tickets'],
+    queryKey: ['flight_tickets', staffId, isPrivileged],
+    enabled: Boolean(user && profile),
     queryFn: async () => {
       try {
-        const q = query(collection(db, 'flight_tickets'), orderBy('created_at', 'desc'))
+        const q = isPrivileged
+          ? query(collection(db, 'flight_tickets'), orderBy('created_at', 'desc'))
+          : query(collection(db, 'flight_tickets'), where('manager_id', '==', staffId))
         const snapshot = await getDocs(q)
         const list: FlightTicket[] = snapshot.docs.map((d) => ({
           id: d.id,
@@ -27,9 +37,27 @@ export function useFlightTickets() {
 
         // Also check if any clients with flight_details exist that aren't yet in flight_tickets
         try {
-          const clientsSnap = await getDocs(collection(db, 'clients'))
-          clientsSnap.docs.forEach((cd) => {
-            const c = { id: cd.id, ...cd.data() } as Client
+          let clientDocs: Array<{ id: string; data: Client }> = []
+          if (isPrivileged) {
+            const clientsSnap = await getDocs(collection(db, 'clients'))
+            clientDocs = clientsSnap.docs.map((cd) => ({ id: cd.id, data: cd.data() as Client }))
+          } else {
+            const clientsRef = collection(db, 'clients')
+            const [assignedSnap, createdSnap] = await Promise.all([
+              getDocs(query(clientsRef, where('assigned_to', '==', staffId))),
+              getDocs(query(clientsRef, where('created_by', '==', staffId))),
+            ])
+            const seen = new Set<string>()
+            ;[...assignedSnap.docs, ...createdSnap.docs].forEach((cd) => {
+              if (!seen.has(cd.id)) {
+                seen.add(cd.id)
+                clientDocs.push({ id: cd.id, data: cd.data() as Client })
+              }
+            })
+          }
+
+          clientDocs.forEach((cd) => {
+            const c = { ...cd.data, id: cd.id } as Client
             if (c.flight_details?.iata_route || c.service_type?.toLowerCase().includes('avia')) {
               const alreadyInList = list.some((t) => t.id === c.id || t.client_id === c.id)
               if (!alreadyInList) {

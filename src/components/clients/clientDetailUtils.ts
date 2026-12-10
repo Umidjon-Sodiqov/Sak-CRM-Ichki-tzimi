@@ -1,16 +1,13 @@
 import { format } from 'date-fns'
 import type { ActivityLog, Client, ClientAttachment, ClientNote, ClientStatus, Payment } from '../../types'
 import { toSafeDate, safeFormatDate } from '../../lib/dateUtils'
+import {
+  formatApplicationNumber,
+  resolveApplicationStage,
+} from '../../lib/applicationWorkflow'
 
 export function formatClientCode(id: string): string {
-  if (!id) return '#C-00000'
-  // Keep deterministic short numeric/alphanumeric code from Firestore ID
-  let hash = 0
-  for (let i = 0; i < id.length; i++) {
-    hash = (hash * 31 + id.charCodeAt(i)) % 90000
-  }
-  const num = 10000 + Math.abs(hash)
-  return `#C-${num}`
+  return formatApplicationNumber(id)
 }
 
 export function formatCurrencyUz(amount: number): string {
@@ -21,27 +18,7 @@ export function resolveWorkflowStage(
   client: Client,
   _payments?: Payment[]
 ): 'created' | 'review' | 'awaiting_payment' | 'completed' {
-  if (
-    client.status === 'completed' ||
-    client.payment_status === 'completed' ||
-    client.workflow_stage === 'completed'
-  ) {
-    return 'completed'
-  }
-  if (
-    client.workflow_stage === 'created' ||
-    client.workflow_stage === 'review' ||
-    client.workflow_stage === 'awaiting_payment'
-  ) {
-    return client.workflow_stage
-  }
-  if (client.status === 'active') {
-    return 'awaiting_payment'
-  }
-  if (client.updated_at && client.created_at && client.updated_at !== client.created_at) {
-    return 'review'
-  }
-  return 'created'
+  return resolveApplicationStage(client)
 }
 
 export function getClientStatusMeta(
@@ -180,16 +157,52 @@ export function buildClientTimeline(params: {
   const events: TimelineEvent[] = []
   const stage = resolveWorkflowStage(client, payments)
 
+  const reviewLog = activityLogs.find(
+    (l) => l.action === 'stage_update' && (l.new_status === 'review' || (l.metadata as any)?.new_status === 'review')
+  )
+  const awaitingPaymentLog = activityLogs.find(
+    (l) =>
+      l.action === 'stage_update' &&
+      (l.new_status === 'awaiting_payment' || (l.metadata as any)?.new_status === 'awaiting_payment')
+  )
+  const completedLog = activityLogs.find(
+    (l) => l.action === 'payment_confirmed' || l.new_status === 'completed'
+  )
+
+  const reviewActor =
+    client.review_started_by_name ||
+    reviewLog?.actor_name ||
+    (reviewLog?.metadata as any)?.actor_name ||
+    client.reviewed_by_name ||
+    'Super Admin'
+  const awaitingPaymentActor =
+    client.reviewed_by_name ||
+    awaitingPaymentLog?.actor_name ||
+    (awaitingPaymentLog?.metadata as any)?.actor_name ||
+    'Super Admin'
+  const completedActor =
+    client.confirmed_by_name ||
+    completedLog?.actor_name ||
+    (completedLog?.metadata as any)?.actor_name ||
+    'Super Admin'
+
   events.push({
     id: 'created',
-    title: 'Ariza yaratildi',
-    subtitle: creatorName && creatorName !== '-' ? `${creatorName} tomonidan` : `${managerName} tomonidan`,
+    title: 'Yaratildi',
+    subtitle: creatorName && creatorName !== '—' ? `${creatorName} tomonidan yaratildi` : `${managerName} tomonidan yaratildi`,
     timestamp: client.created_at || null,
     state: 'done',
     category: 'lifecycle',
   })
 
-  const reviewTs = client.reviewed_at || (stage !== 'created' ? client.updated_at : null)
+  const reviewTs =
+    client.review_started_at ||
+    reviewLog?.created_at ||
+    (stage !== 'created' ? client.reviewed_at || client.updated_at : null)
+  const awaitingPaymentTs =
+    client.reviewed_at ||
+    awaitingPaymentLog?.created_at ||
+    (stage === 'awaiting_payment' || stage === 'completed' ? client.updated_at : null)
   const paidPayment = payments.find((p) => p.payment_status === 'paid')
 
   events.push({
@@ -197,10 +210,10 @@ export function buildClientTimeline(params: {
     title: "Ko'rib chiqilmoqda",
     subtitle:
       stage === 'awaiting_payment' || stage === 'completed'
-        ? "Hujjatlar va ma'lumotlar tekshiruvdan o'tdi"
+        ? `${reviewActor} tomonidan ko'rib chiqildi`
         : stage === 'review'
-        ? "Hujjatlar va ma'lumotlar tekshirilmoqda"
-        : "Ko'rib chiqish navbatida",
+        ? `${reviewActor} tomonidan ko'rib chiqilmoqda`
+        : "Super Admin ko'rib chiqish navbatida",
     timestamp: reviewTs || null,
     state:
       stage === 'awaiting_payment' || stage === 'completed'
@@ -214,10 +227,10 @@ export function buildClientTimeline(params: {
   if (stage === 'completed') {
     events.push({
       id: 'payment-done',
-      title: "To'lov qabul qilindi",
+      title: "To'lov tasdiqlandi",
       subtitle: paidPayment
-        ? `${formatCurrencyUz(paidPayment.amount)} · ${client.confirmed_by_name || 'Super Admin'} tasdiqladi`
-        : `${client.confirmed_by_name || 'Super Admin'} tomonidan tasdiqlandi`,
+        ? `${formatCurrencyUz(paidPayment.amount)} · ${completedActor} tasdiqladi`
+        : `${completedActor} tomonidan tasdiqlandi`,
       timestamp: client.cashier_confirmed_at || paidPayment?.payment_date || client.updated_at || null,
       state: 'done',
       category: 'payment',
@@ -228,9 +241,9 @@ export function buildClientTimeline(params: {
       title: "To'lov kutilmoqda",
       subtitle:
         stage === 'awaiting_payment'
-          ? "Super Admin to'lov tasdig'i kutilmoqda"
+          ? `${awaitingPaymentActor} tekshirdi · To'lov tasdig'i kutilmoqda`
           : "Tekshiruv yakunlangach to'lovga o'tadi",
-      timestamp: null,
+      timestamp: stage === 'awaiting_payment' ? awaitingPaymentTs : null,
       state: stage === 'awaiting_payment' ? 'active' : 'upcoming',
       category: 'payment',
     })
@@ -240,8 +253,10 @@ export function buildClientTimeline(params: {
     events.push({
       id: 'completed',
       title: 'Yakunlandi',
-      subtitle: "Ariza to'liq yakuniga yetkazildi",
-      timestamp: client.cashier_confirmed_at || client.updated_at || null,
+      subtitle: client.payment_reference
+        ? `${completedActor} yakunladi · Ref: ${client.payment_reference}`
+        : `${completedActor} tomonidan yakunlandi`,
+      timestamp: client.completed_at || client.cashier_confirmed_at || client.updated_at || null,
       state: 'done',
       category: 'lifecycle',
     })
@@ -249,7 +264,7 @@ export function buildClientTimeline(params: {
     events.push({
       id: 'completed-upcoming',
       title: 'Yakunlandi',
-      subtitle: "To'lov tasdiqlangach yakunlanadi",
+      subtitle: "Super Admin to'lovni tasdiqlagach yakunlanadi",
       timestamp: null,
       state: 'upcoming',
       category: 'lifecycle',
@@ -293,13 +308,42 @@ export function buildClientTimeline(params: {
   })
 
   activityLogs.forEach((log) => {
+    const actorLabel = log.actor_name || (log.metadata as any)?.actor_name || ''
+    const roleLabel = log.actor_role || (log.metadata as any)?.actor_role || ''
+    const title =
+      log.action === 'application_created'
+        ? 'Ariza yaratildi'
+        : log.action === 'stage_update'
+        ? log.new_status === 'review' || (log.metadata as any)?.new_status === 'review'
+          ? "Holat: Ko'rib chiqilmoqda"
+          : "Holat: To'lov kutilmoqda"
+        : log.action === 'payment_confirmed'
+        ? "To'lov tasdiqlandi · Yakunlandi"
+        : log.action === 'sms'
+        ? 'Mijozga xabar yuborildi'
+        : log.action === 'update'
+        ? "Ariza ma'lumoti yangilandi"
+        : 'Tizim harakati'
+
+    const actorSuffix =
+      actorLabel && !(log.description || '').includes(actorLabel)
+        ? ` · ${actorLabel}${roleLabel ? ` (${roleLabel})` : ''}`
+        : ''
+
     detailedEvents.push({
       id: `log-${log.id}`,
-      title: log.action === 'sms' ? 'Mijozga xabar yuborildi' : log.action === 'update' ? "Ariza ma'lumoti yangilandi" : 'Tizim harakati',
-      subtitle: log.description || log.action,
+      title,
+      subtitle: `${log.description || log.action}${actorSuffix}`,
       timestamp: log.created_at,
       state: 'done',
-      category: log.action === 'sms' ? 'message' : 'edit',
+      category:
+        log.action === 'payment_confirmed'
+          ? 'payment'
+          : log.action === 'stage_update' || log.action === 'application_created'
+          ? 'lifecycle'
+          : log.action === 'sms'
+          ? 'message'
+          : 'edit',
     })
   })
 

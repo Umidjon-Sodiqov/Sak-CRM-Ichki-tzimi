@@ -1,6 +1,4 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react'
-import { collection, getDocs } from 'firebase/firestore'
-import { db } from '../lib/firebase'
 
 interface ClientUser {
   id: string
@@ -31,7 +29,6 @@ export function ClientAuthProvider({ children }: { children: React.ReactNode }) 
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    // Load session from localStorage
     const storedToken = localStorage.getItem(CLIENT_TOKEN_KEY)
     const storedUser = localStorage.getItem(CLIENT_USER_KEY)
 
@@ -53,55 +50,9 @@ export function ClientAuthProvider({ children }: { children: React.ReactNode }) 
     setLoading(false)
   }, [])
 
-  const login = async (identifier: string, _password: string) => {
-    try {
-      // Find client in Firestore or local
-      let foundClient: any = null
-      try {
-        const snap = await getDocs(collection(db, 'clients'))
-        for (const docSnap of snap.docs) {
-          const c = docSnap.data()
-          if (c.phone === identifier || c.passport_number === identifier || c.pinfl === identifier) {
-            foundClient = { id: docSnap.id, ...c }
-            break
-          }
-        }
-      } catch (e) {}
-
-      if (!foundClient) {
-        const local = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
-        foundClient = local.find((c: any) => c.phone === identifier || c.passport_number === identifier || c.pinfl === identifier)
-      }
-
-      if (!foundClient) {
-        return { error: "Mijoz ma'lumotlari topilmadi" }
-      }
-
-      const clientName = `${foundClient.first_name} ${foundClient.last_name || ''}`.trim()
-      const dummyToken = 'portal_token_' + Date.now()
-      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
-
-      const userObj: ClientUser = {
-        id: foundClient.id,
-        client_id: foundClient.id,
-        client_name: clientName,
-        phone: foundClient.phone || identifier,
-        temporary_password: false,
-        expires_at: expiresAt,
-      }
-
-      localStorage.setItem(CLIENT_TOKEN_KEY, dummyToken)
-      localStorage.setItem(CLIENT_USER_KEY, JSON.stringify(userObj))
-
-      setToken(dummyToken)
-      setClientUser(userObj)
-
-      return {
-        error: null,
-        requiresPasswordChange: false,
-      }
-    } catch (error: any) {
-      return { error: error.message || "Tarmoq xatosi. Qaytadan urinib ko'ring." }
+  const login = async (_identifier: string, _password: string) => {
+    return {
+      error: "Xavfsizlik siyosati: Mijoz portali uchun alohida autentifikatsiya talab qilinadi. Menejer bilan bog'laning.",
     }
   }
 
@@ -113,18 +64,7 @@ export function ClientAuthProvider({ children }: { children: React.ReactNode }) 
   }, [])
 
   const changePassword = async (_newPassword: string): Promise<{ error: string | null }> => {
-    if (!clientUser) {
-      return { error: 'Sessiya topilmadi' }
-    }
-
-    try {
-      const updatedUser = { ...clientUser, temporary_password: false }
-      localStorage.setItem(CLIENT_USER_KEY, JSON.stringify(updatedUser))
-      setClientUser(updatedUser)
-      return { error: null }
-    } catch (error) {
-      return { error: 'Xatolik yuz berdi' }
-    }
+    return { error: "Ruxsat rad etildi" }
   }
 
   return (

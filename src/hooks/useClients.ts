@@ -15,6 +15,9 @@ import { db } from '../lib/firebase'
 import type { Client, ClientNote, ClientAttachment } from '../types'
 import { determineClientPartitionBlock, PartitionBlockName, DatabasePartitionManager } from '../lib/partitionManager'
 import { toSafeTimeMs } from '../lib/dateUtils'
+import { useAuth } from '../contexts/AuthContext'
+import { isSuperAdminOrAdmin, isSuperAdminUser } from '../lib/authAccessControl'
+import { buildStatusHistoryPayload, formatApplicationNumber } from '../lib/applicationWorkflow'
 import toast from 'react-hot-toast'
 
 export function useClients(filters?: {
@@ -26,22 +29,37 @@ export function useClients(filters?: {
   onlyToday?: boolean
   partitionBlock?: PartitionBlockName
 }) {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['clients', filters],
+    queryKey: ['clients', filters, staffId, isPrivileged],
+    enabled: Boolean(user && profile),
     queryFn: async () => {
       try {
-        // Query active clients block (clients)
         const clientsRef = collection(db, 'clients')
-        let q = query(clientsRef)
+        let list: Client[] = []
 
-        const snapshot = await getDocs(q)
-        let list: Client[] = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data()
-          return {
+        if (isPrivileged) {
+          const snapshot = await getDocs(query(clientsRef))
+          list = snapshot.docs.map((docSnap) => ({
             id: docSnap.id,
-            ...data,
-          } as Client
-        })
+            ...docSnap.data(),
+          } as Client))
+        } else {
+          const [assignedSnap, createdSnap] = await Promise.all([
+            getDocs(query(clientsRef, where('assigned_to', '==', staffId))),
+            getDocs(query(clientsRef, where('created_by', '==', staffId))),
+          ])
+          const seen = new Set<string>()
+          ;[...assignedSnap.docs, ...createdSnap.docs].forEach((docSnap) => {
+            if (!seen.has(docSnap.id)) {
+              seen.add(docSnap.id)
+              list.push({ id: docSnap.id, ...docSnap.data() } as Client)
+            }
+          })
+        }
 
         // Filter out deleted
         list = list.filter((c) => !c.deleted_at)
@@ -49,10 +67,28 @@ export function useClients(filters?: {
         // If includeArchived is requested, optionally merge from archived_clients block
         if (filters?.includeArchived || filters?.partitionBlock === 'archived_clients') {
           try {
-            const archSnap = await getDocs(collection(db, 'archived_clients'))
-            const archList = archSnap.docs
-              .map((d) => ({ id: d.id, ...d.data() } as Client))
-              .filter((c) => !c.deleted_at)
+            let archList: Client[] = []
+            if (isPrivileged) {
+              const archSnap = await getDocs(collection(db, 'archived_clients'))
+              archList = archSnap.docs
+                .map((d) => ({ id: d.id, ...d.data() } as Client))
+                .filter((c) => !c.deleted_at)
+            } else {
+              const archRef = collection(db, 'archived_clients')
+              const [archAssigned, archCreated] = await Promise.all([
+                getDocs(query(archRef, where('assigned_to', '==', staffId))),
+                getDocs(query(archRef, where('created_by', '==', staffId))),
+              ])
+              const archSeen = new Set<string>()
+              ;[...archAssigned.docs, ...archCreated.docs].forEach((d) => {
+                if (!archSeen.has(d.id)) {
+                  archSeen.add(d.id)
+                  const item = { id: d.id, ...d.data() } as Client
+                  if (!item.deleted_at) archList.push(item)
+                }
+              })
+            }
+
             if (filters?.partitionBlock === 'archived_clients') {
               list = archList
             } else {
@@ -194,22 +230,61 @@ export function useArchivedClients(filters?: {
   search?: string
   status?: string
 }) {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['archived_clients', filters],
+    queryKey: ['archived_clients', filters, staffId, isPrivileged],
+    enabled: Boolean(user && profile),
     queryFn: async () => {
       try {
-        const archSnap = await getDocs(collection(db, 'archived_clients'))
-        let list: Client[] = archSnap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Client))
-          .filter((c) => !c.deleted_at)
+        let list: Client[] = []
+        if (isPrivileged) {
+          const archSnap = await getDocs(collection(db, 'archived_clients'))
+          list = archSnap.docs
+            .map((d) => ({ id: d.id, ...d.data() } as Client))
+            .filter((c) => !c.deleted_at)
+        } else {
+          const archRef = collection(db, 'archived_clients')
+          const [archAssigned, archCreated] = await Promise.all([
+            getDocs(query(archRef, where('assigned_to', '==', staffId))),
+            getDocs(query(archRef, where('created_by', '==', staffId))),
+          ])
+          const seen = new Set<string>()
+          ;[...archAssigned.docs, ...archCreated.docs].forEach((d) => {
+            if (!seen.has(d.id)) {
+              seen.add(d.id)
+              const item = { id: d.id, ...d.data() } as Client
+              if (!item.deleted_at) list.push(item)
+            }
+          })
+        }
 
         // In case any legacy archived record still exists in clients collection, merge safely
         try {
-          const activeSnap = await getDocs(collection(db, 'clients'))
-          const legacyArchived = activeSnap.docs
-            .map((d) => ({ id: d.id, ...d.data() } as Client))
-            .filter((c) => c.is_archived === true && !c.deleted_at)
-          
+          let legacyArchived: Client[] = []
+          if (isPrivileged) {
+            const activeSnap = await getDocs(collection(db, 'clients'))
+            legacyArchived = activeSnap.docs
+              .map((d) => ({ id: d.id, ...d.data() } as Client))
+              .filter((c) => c.is_archived === true && !c.deleted_at)
+          } else {
+            const activeRef = collection(db, 'clients')
+            const [aSnap, cSnap] = await Promise.all([
+              getDocs(query(activeRef, where('assigned_to', '==', staffId))),
+              getDocs(query(activeRef, where('created_by', '==', staffId))),
+            ])
+            const seenActive = new Set<string>()
+            ;[...aSnap.docs, ...cSnap.docs].forEach((d) => {
+              if (!seenActive.has(d.id)) {
+                seenActive.add(d.id)
+                const item = { id: d.id, ...d.data() } as Client
+                if (item.is_archived === true && !item.deleted_at) legacyArchived.push(item)
+              }
+            })
+          }
+
           const existingIds = new Set(list.map((c) => c.id))
           legacyArchived.forEach((c) => {
             if (!existingIds.has(c.id)) {
@@ -324,15 +399,30 @@ export function useClient(id: string) {
             if (local) {
               const serverTime = toSafeTimeMs(data.updated_at || data.created_at)
               const localTime = toSafeTimeMs(local.updated_at || local.created_at)
-              if (localTime >= serverTime || (Number(local.service_cost) > 0 && Number(data.service_cost) === 0)) {
+              if (localTime > serverTime || (Number(local.service_cost) > 0 && Number(data.service_cost) === 0)) {
                 data = {
-                  ...data,
                   ...local,
+                  ...data,
                   service_price: local.service_price !== undefined ? Number(local.service_price) : data.service_price,
                   service_cost: local.service_cost !== undefined ? Number(local.service_cost) : data.service_cost,
                   amount: local.amount !== undefined ? Number(local.amount) : data.amount,
                   net_profit: local.net_profit !== undefined ? Number(local.net_profit) : data.net_profit,
                   manager_commission_amount: local.manager_commission_amount !== undefined ? Number(local.manager_commission_amount) : data.manager_commission_amount,
+                  // Always trust Firestore for authoritative workflow stage, status & payment confirmation fields
+                  status: data.status,
+                  workflow_stage: data.workflow_stage,
+                  payment_status: data.payment_status,
+                  review_started_at: data.review_started_at ?? null,
+                  review_started_by: data.review_started_by ?? null,
+                  review_started_by_name: data.review_started_by_name ?? null,
+                  reviewed_at: data.reviewed_at ?? null,
+                  reviewed_by: data.reviewed_by ?? null,
+                  reviewed_by_name: data.reviewed_by_name ?? null,
+                  confirmed_by: data.confirmed_by ?? null,
+                  confirmed_by_name: data.confirmed_by_name ?? null,
+                  cashier_confirmed_at: data.cashier_confirmed_at ?? null,
+                  completed_at: data.completed_at ?? null,
+                  payment_reference: data.payment_reference ?? null,
                 }
               }
             }
@@ -381,10 +471,20 @@ export function sanitizeForFirestore<T>(data: T): T {
 
 export function useCreateClient() {
   const qc = useQueryClient()
+  const { user, profile } = useAuth()
+  const currentStaffId = profile?.id || (user as any)?.uid || ''
+
   return useMutation({
     mutationFn: async (data: Partial<Client>) => {
       const now = new Date().toISOString()
-      const requestedStatus = data.status === 'completed' ? 'pending' : (data.status || 'pending')
+      const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+      const requestedStatus = !isSuperAdmin
+        ? 'pending'
+        : data.status === 'completed'
+        ? 'pending'
+        : data.status || 'pending'
+      const resolvedCreator = data.created_by || currentStaffId
+      const resolvedAssignee = data.assigned_to || resolvedCreator || null
       const newClientData = sanitizeForFirestore({
         first_name: data.first_name || '',
         last_name: data.last_name || '',
@@ -392,10 +492,13 @@ export function useCreateClient() {
         phone: data.phone || '',
         email: data.email || null,
         status: requestedStatus,
-        workflow_stage: data.workflow_stage || 'created',
-        reviewed_at: data.reviewed_at || null,
-        reviewed_by: data.reviewed_by || null,
-        reviewed_by_name: data.reviewed_by_name || null,
+        workflow_stage: 'created',
+        review_started_at: null,
+        review_started_by: null,
+        review_started_by_name: null,
+        reviewed_at: null,
+        reviewed_by: null,
+        reviewed_by_name: null,
         service_type: data.service_type || null,
         service_cost: Number(data.service_cost) || 0,
         service_price: Number(data.service_price) || 0,
@@ -406,13 +509,15 @@ export function useCreateClient() {
           : Math.round(Math.max(0, (Number(data.service_price) || 0) - (Number(data.service_cost) || 0)) * 0.40),
         manager_commission_status: data.manager_commission_status || 'earned',
         payment_status: 'pending',
+        payment_reference: null,
         cashier_id: null,
         confirmed_by: null,
         confirmed_by_name: null,
         cashier_confirmed_at: null,
+        completed_at: null,
         end_time: data.end_time || null,
-        assigned_to: data.assigned_to || null,
-        created_by: data.created_by || '',
+        assigned_to: resolvedAssignee,
+        created_by: resolvedCreator,
         manager_name: data.manager_name || null,
         manager_phone: data.manager_phone || null,
         creator_name: data.creator_name || null,
@@ -435,6 +540,23 @@ export function useCreateClient() {
           id: docRef.id,
           ...newClientData,
         } as Client
+
+        // Record Stage 1 ('Yaratildi') status history entry with deterministic ID
+        try {
+          const actorName = profile?.full_name || data.creator_name || 'Menejer'
+          const history = buildStatusHistoryPayload({
+            clientId: docRef.id,
+            previousStatus: null,
+            newStatus: 'created',
+            actorId: resolvedCreator,
+            actorRole: profile?.role || 'manager',
+            actorName,
+            managerId: resolvedAssignee || resolvedCreator || null,
+            createdAt: now,
+            description: `Yangi ariza ${formatApplicationNumber(docRef.id)} yaratildi (${actorName})`,
+          })
+          await setDoc(doc(db, 'activity_logs', history.docId), history.payload)
+        } catch {}
 
         // If SIM order, mirror to dedicated sim_orders block
         if (newClientData.partition_block === 'sim_orders') {
@@ -661,26 +783,65 @@ export function useDeleteClient() {
 }
 
 export function useClientNotes(clientId: string) {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isAdmin = isSuperAdminOrAdmin(profile, user?.email)
+
   return useQuery({
-    queryKey: ['client-notes', clientId],
+    queryKey: ['client-notes', clientId, staffId, isAdmin],
     queryFn: async () => {
+      try {
+        const notesRef = collection(db, 'client_notes')
+        let list: ClientNote[] = []
+        if (isAdmin) {
+          const snap = await getDocs(query(notesRef, where('client_id', '==', clientId)))
+          list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as ClientNote))
+        } else if (staffId) {
+          const [mgrSnap, authorSnap] = await Promise.all([
+            getDocs(query(notesRef, where('client_id', '==', clientId), where('manager_id', '==', staffId))),
+            getDocs(query(notesRef, where('client_id', '==', clientId), where('author_id', '==', staffId))),
+          ])
+          const seen = new Set<string>()
+          ;[...mgrSnap.docs, ...authorSnap.docs].forEach((d) => {
+            if (!seen.has(d.id)) {
+              seen.add(d.id)
+              list.push({ id: d.id, ...d.data() } as ClientNote)
+            }
+          })
+        }
+        list = list
+          .filter((n) => !n.deleted_at)
+          .sort((a, b) => toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at))
+        if (list.length > 0) {
+          return list
+        }
+      } catch (e) {
+        // Fallback to localStorage below
+      }
       const localNotes = JSON.parse(localStorage.getItem(`crm_notes_${clientId}`) || '[]')
       return localNotes as ClientNote[]
     },
-    enabled: !!clientId,
+    enabled: !!clientId && Boolean(user && profile),
   })
 }
 
 export function useCreateClientNote() {
   const qc = useQueryClient()
+  const { user, profile } = useAuth()
+  const currentStaffId = profile?.id || (user as any)?.uid || ''
+
   return useMutation({
-    mutationFn: async (data: Partial<ClientNote> | { clientId: string; content: string }) => {
+    mutationFn: async (data: Partial<ClientNote> | { clientId: string; content: string; manager_id?: string | null }) => {
       const clientId = ('clientId' in data ? data.clientId : data.client_id) || ''
       const content = data.content || ''
+      const resolvedAuthorId = ('author_id' in data && data.author_id ? data.author_id : currentStaffId) || ''
+      const resolvedManagerId =
+        ('manager_id' in data && data.manager_id ? data.manager_id : resolvedAuthorId) || currentStaffId
       const newNote: ClientNote = {
         id: `note_${Date.now()}`,
         client_id: clientId,
-        author_id: ('author_id' in data ? data.author_id : '') || '',
+        author_id: resolvedAuthorId,
+        manager_id: resolvedManagerId,
         content: content,
         note_type: ('note_type' in data ? data.note_type : 'general') || 'general',
         deleted_at: null,
@@ -705,18 +866,39 @@ export function useCreateClientNote() {
 export const useAddClientNote = useCreateClientNote
 
 export function useClientAttachments(clientId: string) {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['client-attachments', clientId],
+    queryKey: ['client-attachments', clientId, staffId, isPrivileged],
     queryFn: async () => {
       try {
-        const snap = await getDocs(query(collection(db, 'client_attachments'), where('client_id', '==', clientId)))
-        return snap.docs.map((d) => ({ id: d.id, ...d.data() } as ClientAttachment))
+        const attachRef = collection(db, 'client_attachments')
+        if (isPrivileged) {
+          const snap = await getDocs(query(attachRef, where('client_id', '==', clientId)))
+          return snap.docs.map((d) => ({ id: d.id, ...d.data() } as ClientAttachment))
+        }
+        if (!staffId) return []
+        const [mgrSnap, upSnap] = await Promise.all([
+          getDocs(query(attachRef, where('client_id', '==', clientId), where('manager_id', '==', staffId))),
+          getDocs(query(attachRef, where('client_id', '==', clientId), where('uploaded_by', '==', staffId))),
+        ])
+        const seen = new Set<string>()
+        const list: ClientAttachment[] = []
+        ;[...mgrSnap.docs, ...upSnap.docs].forEach((d) => {
+          if (!seen.has(d.id)) {
+            seen.add(d.id)
+            list.push({ id: d.id, ...d.data() } as ClientAttachment)
+          }
+        })
+        return list
       } catch (e) {
         const localAttachments = JSON.parse(localStorage.getItem(`crm_attachments_${clientId}`) || '[]')
         return localAttachments as ClientAttachment[]
       }
     },
-    enabled: !!clientId,
+    enabled: !!clientId && Boolean(user && profile),
   })
 }
 
@@ -884,9 +1066,14 @@ export function useArchiveDayClients() {
 
 // Hook to get real-time stats of all partition blocks
 export function usePartitionStats() {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['partition_stats'],
-    queryFn: async () => DatabasePartitionManager.getPartitionStats(),
+    queryKey: ['partition_stats', staffId, isPrivileged],
+    enabled: Boolean(user && profile),
+    queryFn: async () => DatabasePartitionManager.getPartitionStats({ staffId, isPrivileged }),
     staleTime: 30_000,
   })
 }
@@ -894,8 +1081,12 @@ export function usePartitionStats() {
 // Hook to trigger smart partition sweep
 export function useRunPartitionSweep() {
   const qc = useQueryClient()
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useMutation({
-    mutationFn: async () => DatabasePartitionManager.runPartitionSweep(),
+    mutationFn: async () => DatabasePartitionManager.runPartitionSweep({ staffId, isPrivileged }),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['clients'] })
       qc.invalidateQueries({ queryKey: ['archived_clients'] })
@@ -909,8 +1100,13 @@ export function useRunPartitionSweep() {
 // Reset and clear all clients from Firestore database and local storage (0 ga tenglashtirish)
 export function useClearAllClients() {
   const qc = useQueryClient()
+  const { user, profile } = useAuth()
+
   return useMutation({
     mutationFn: async () => {
+      if (!isSuperAdminUser(profile, user?.email)) {
+        throw new Error("Faqat Super Admin barcha mijozlar bazasini tozalashi mumkin.")
+      }
       try {
         // 1. Delete all documents in 'clients' collection in Firestore
         const clientsSnap = await getDocs(collection(db, 'clients'))

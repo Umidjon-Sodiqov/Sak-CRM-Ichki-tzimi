@@ -2,7 +2,9 @@ import {
   collection,
   doc,
   getDocs,
+  query,
   setDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore'
 import { db } from './firebase'
@@ -144,7 +146,10 @@ export class DatabasePartitionManager {
    * Migrates completed / past-day records from `clients` to `archived_clients` block,
    * synchronizes SIM orders into dedicated `sim_orders` block.
    */
-  public static async runPartitionSweep(): Promise<{
+  public static async runPartitionSweep(options?: {
+    staffId?: string
+    isPrivileged?: boolean
+  }): Promise<{
     migrated: number
     simSynced: number
     activeRemaining: number
@@ -156,10 +161,29 @@ export class DatabasePartitionManager {
     this.isRunning = true
 
     try {
+      const staffId = options?.staffId || ''
+      const isPrivileged = options?.isPrivileged ?? false
       const activeRef = collection(db, 'clients')
       const archiveRef = collection(db, 'archived_clients')
 
-      const snapshot = await getDocs(activeRef)
+      let docsToSweep: Array<{ id: string; ref: any; data: Client }> = []
+      if (isPrivileged || !staffId) {
+        const snapshot = await getDocs(activeRef)
+        docsToSweep = snapshot.docs.map((d) => ({ id: d.id, ref: d.ref, data: d.data() as Client }))
+      } else {
+        const [assignedSnap, createdSnap] = await Promise.all([
+          getDocs(query(activeRef, where('assigned_to', '==', staffId))),
+          getDocs(query(activeRef, where('created_by', '==', staffId))),
+        ])
+        const seen = new Set<string>()
+        ;[...assignedSnap.docs, ...createdSnap.docs].forEach((d) => {
+          if (!seen.has(d.id)) {
+            seen.add(d.id)
+            docsToSweep.push({ id: d.id, ref: d.ref, data: d.data() as Client })
+          }
+        })
+      }
+
       let migratedCount = 0
       let simSyncedCount = 0
 
@@ -167,8 +191,8 @@ export class DatabasePartitionManager {
       let batch = writeBatch(db)
       let batchCount = 0
 
-      for (const docSnap of snapshot.docs) {
-        const data = docSnap.data() as Client
+      for (const docSnap of docsToSweep) {
+        const data = docSnap.data
         const id = docSnap.id
 
         const isExplicitlyArchived = data.is_archived === true
@@ -229,30 +253,31 @@ export class DatabasePartitionManager {
         await batch.commit()
       }
 
-      // Record partition run timestamp in localStorage and system_metadata
+      // Record partition run timestamp in localStorage and system_metadata (admins only)
       const nowStr = new Date().toISOString()
       try {
         localStorage.setItem('crm_last_partition_run', nowStr)
-        await setDoc(
-          doc(db, 'system_metadata', 'partition_stats'),
-          {
-            last_sweep: nowStr,
-            migrated_last_sweep: migratedCount,
-            sim_synced_last_sweep: simSyncedCount,
-          },
-          { merge: true }
-        )
+        if (isPrivileged) {
+          await setDoc(
+            doc(db, 'system_metadata', 'partition_stats'),
+            {
+              last_sweep: nowStr,
+              migrated_last_sweep: migratedCount,
+              sim_synced_last_sweep: simSyncedCount,
+            },
+            { merge: true }
+          )
+        }
       } catch (e) {}
 
       // Get updated counts
-      const updatedActiveSnap = await getDocs(activeRef)
-      const updatedArchiveSnap = await getDocs(archiveRef)
+      const stats = await this.getPartitionStats({ staffId, isPrivileged })
 
       return {
         migrated: migratedCount,
         simSynced: simSyncedCount,
-        activeRemaining: updatedActiveSnap.size,
-        totalArchived: updatedArchiveSnap.size,
+        activeRemaining: stats.activeCount,
+        totalArchived: stats.archivedCount,
       }
     } catch (error) {
       console.warn('Partition sweep warning:', error)
@@ -265,33 +290,114 @@ export class DatabasePartitionManager {
   /**
    * Get stats for all database partition blocks
    */
-  public static async getPartitionStats(): Promise<PartitionStats> {
+  public static async getPartitionStats(options?: {
+    staffId?: string
+    isPrivileged?: boolean
+  }): Promise<PartitionStats> {
     try {
-      const [
-        activeSnap,
-        archiveSnap,
-        flightsSnap,
-        simSnap,
-        settleSnap,
-        paySnap,
-        logsSnap,
-      ] = await Promise.all([
-        getDocs(collection(db, 'clients')),
-        getDocs(collection(db, 'archived_clients')),
-        getDocs(collection(db, 'flight_tickets')),
-        getDocs(collection(db, 'sim_orders')).catch(() => ({ size: 0 })),
-        getDocs(collection(db, 'daily_settlements')),
-        getDocs(collection(db, 'payments')),
-        getDocs(collection(db, 'activity_logs')).catch(() => ({ size: 0 })),
-      ])
+      const staffId = options?.staffId || ''
+      const isPrivileged = options?.isPrivileged ?? false
 
-      const activeCount = activeSnap.size
-      const archivedCount = archiveSnap.size
-      const flightsCount = flightsSnap.size
-      const simCount = simSnap.size
-      const settlementsCount = settleSnap.size
-      const paymentsCount = paySnap.size
-      const logsCount = logsSnap.size
+      if (!isPrivileged && !staffId) {
+        return {
+          activeCount: 0,
+          archivedCount: 0,
+          flightsCount: 0,
+          simCount: 0,
+          settlementsCount: 0,
+          paymentsCount: 0,
+          logsCount: 0,
+          lastPartitionRun: null,
+          healthStatus: 'optimal',
+          totalRecordsAcrossBlocks: 0,
+        }
+      }
+
+      if (isPrivileged) {
+        const [
+          activeSnap,
+          archiveSnap,
+          flightsSnap,
+          simSnap,
+          settleSnap,
+          paySnap,
+          logsSnap,
+        ] = await Promise.all([
+          getDocs(collection(db, 'clients')),
+          getDocs(collection(db, 'archived_clients')),
+          getDocs(collection(db, 'flight_tickets')),
+          getDocs(collection(db, 'sim_orders')).catch(() => ({ size: 0 })),
+          getDocs(collection(db, 'daily_settlements')),
+          getDocs(collection(db, 'payments')),
+          getDocs(collection(db, 'activity_logs')).catch(() => ({ size: 0 })),
+        ])
+
+        const activeCount = activeSnap.size
+        const archivedCount = archiveSnap.size
+        const flightsCount = flightsSnap.size
+        const simCount = simSnap.size
+        const settlementsCount = settleSnap.size
+        const paymentsCount = paySnap.size
+        const logsCount = logsSnap.size
+
+        const totalRecordsAcrossBlocks =
+          activeCount +
+          archivedCount +
+          flightsCount +
+          simCount +
+          settlementsCount +
+          paymentsCount +
+          logsCount
+
+        let healthStatus: 'optimal' | 'good' | 'needs_sweep' = 'optimal'
+        if (activeCount > 100) healthStatus = 'needs_sweep'
+        else if (activeCount > 50) healthStatus = 'good'
+
+        return {
+          activeCount,
+          archivedCount,
+          flightsCount,
+          simCount,
+          settlementsCount,
+          paymentsCount,
+          logsCount,
+          lastPartitionRun: localStorage.getItem('crm_last_partition_run') || null,
+          healthStatus,
+          totalRecordsAcrossBlocks,
+        }
+      }
+
+      // Scoped queries for Manager role
+      const countMerged = async (colName: string, fields: string[]) => {
+        try {
+          const snaps = await Promise.all(
+            fields.map((f) => getDocs(query(collection(db, colName), where(f, '==', staffId))))
+          )
+          const ids = new Set<string>()
+          snaps.forEach((s) => s.docs.forEach((d) => ids.add(d.id)))
+          return ids.size
+        } catch {
+          return 0
+        }
+      }
+
+      const [
+        activeCount,
+        archivedCount,
+        flightsCount,
+        simCount,
+        settlementsCount,
+        paymentsCount,
+        logsCount,
+      ] = await Promise.all([
+        countMerged('clients', ['assigned_to', 'created_by']),
+        countMerged('archived_clients', ['assigned_to', 'created_by']),
+        countMerged('flight_tickets', ['manager_id']),
+        countMerged('sim_orders', ['assigned_to', 'created_by']),
+        countMerged('daily_settlements', ['manager_id']),
+        countMerged('payments', ['created_by', 'manager_id']),
+        countMerged('activity_logs', ['user_id']),
+      ])
 
       const totalRecordsAcrossBlocks =
         activeCount +

@@ -6,17 +6,23 @@ import {
   getLocalDailySettlements,
   DailySettlement
 } from '../lib/commission'
-import { collection, onSnapshot } from 'firebase/firestore'
+import { collection, onSnapshot, query, where } from 'firebase/firestore'
 import { db } from '../lib/firebase'
+import { useAuth } from '../contexts/AuthContext'
+import { isSuperAdminOrAdmin } from '../lib/authAccessControl'
 import toast from 'react-hot-toast'
 import { soundNotifier } from '../lib/sound'
 
 let activeListenersCount = 0
 let sharedUnsubscribe: (() => void) | null = null
+let activeListenerKey = ''
 
 export function useDailySettlements() {
+  const { user, profile } = useAuth()
   const queryClient = useQueryClient()
   const [localSettlements, setLocalSettlements] = useState<Record<string, DailySettlement>>(getLocalDailySettlements)
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
 
   // Listen to Firestore real-time updates and custom window events
   useEffect(() => {
@@ -27,11 +33,28 @@ export function useDailySettlements() {
 
     window.addEventListener('crm_settlements_changed', handleLocalChange)
 
+    if (!user || !profile) {
+      return () => {
+        window.removeEventListener('crm_settlements_changed', handleLocalChange)
+      }
+    }
+
+    const listenerKey = `${isPrivileged ? 'priv' : staffId}`
+    if (sharedUnsubscribe && activeListenerKey !== listenerKey) {
+      sharedUnsubscribe()
+      sharedUnsubscribe = null
+      activeListenersCount = 0
+    }
+
     activeListenersCount++
     if (activeListenersCount === 1) {
+      activeListenerKey = listenerKey
       try {
+        const q = isPrivileged
+          ? collection(db, 'daily_settlements')
+          : query(collection(db, 'daily_settlements'), where('manager_id', '==', staffId))
         sharedUnsubscribe = onSnapshot(
-          collection(db, 'daily_settlements'),
+          q,
           (snapshot) => {
             const map: Record<string, DailySettlement> = { ...getLocalDailySettlements() }
             snapshot.docs.forEach((docSnap) => {
@@ -41,7 +64,7 @@ export function useDailySettlements() {
               localStorage.setItem('crm_daily_settlements', JSON.stringify(map))
             } catch {}
             setLocalSettlements(map)
-            queryClient.setQueryData(['daily_settlements'], map)
+            queryClient.setQueryData(['daily_settlements', staffId, isPrivileged], map)
           },
           (error) => {
             console.warn('Real-time daily_settlements error (using local cache):', error)
@@ -57,17 +80,19 @@ export function useDailySettlements() {
       activeListenersCount--
       if (activeListenersCount <= 0) {
         activeListenersCount = 0
+        activeListenerKey = ''
         if (sharedUnsubscribe) {
           sharedUnsubscribe()
           sharedUnsubscribe = null
         }
       }
     }
-  }, [queryClient])
+  }, [queryClient, user, profile, staffId, isPrivileged])
 
   const { data: settlements = localSettlements, isLoading, refetch } = useQuery({
-    queryKey: ['daily_settlements'],
-    queryFn: fetchDailySettlements,
+    queryKey: ['daily_settlements', staffId, isPrivileged],
+    enabled: Boolean(user && profile),
+    queryFn: () => fetchDailySettlements({ staffId, isPrivileged }),
     initialData: localSettlements,
     staleTime: 60_000,
     refetchOnWindowFocus: false,

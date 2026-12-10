@@ -167,9 +167,13 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
         net_profit: computedNetProfit,
         manager_commission_amount: computedManagerCommission,
         manager_commission_rate: 40,
-        status: safeStatus,
-        payment_status: alreadyCompleted ? 'completed' : safePaymentStatus,
-        assigned_to: isSuperAdmin ? (assignedTo || null) : (client.assigned_to || null),
+        ...(isSuperAdmin
+          ? {
+              status: safeStatus,
+              payment_status: alreadyCompleted ? 'completed' : safePaymentStatus,
+              assigned_to: assignedTo || null,
+            }
+          : {}),
         notes: notes.trim() || null,
       }
 
@@ -182,6 +186,7 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
       try {
         await addDoc(collection(db, 'activity_logs'), {
           user_id: profile?.id || (user as any)?.uid || '',
+          manager_id: (isSuperAdmin ? assignedTo : client.assigned_to) || client.created_by || null,
           action: 'update',
           entity_type: 'client',
           entity_id: client.id,
@@ -502,8 +507,8 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
           <div>
             <label className="label text-[11px] font-semibold text-neutral-700">Ariza Holati</label>
             <select
-              className="input text-xs"
-              disabled={client.status === 'completed' || client.payment_status === 'completed'}
+              className="input text-xs disabled:bg-neutral-100 disabled:text-neutral-600 disabled:cursor-not-allowed"
+              disabled={!isSuperAdmin || client.status === 'completed' || client.payment_status === 'completed'}
               value={status}
               onChange={(e) => setStatus(e.target.value as ClientStatus)}
             >
@@ -514,13 +519,19 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
               )}
               <option value="inactive">Nofaol</option>
             </select>
+            {!isSuperAdmin && (
+              <p className="text-[10px] text-amber-700 mt-1 flex items-center gap-1">
+                <Lock size={10} />
+                <span>Ariza holatini faqat Super Admin o&apos;zgartira oladi</span>
+              </p>
+            )}
           </div>
 
           <div>
             <label className="label text-[11px] font-semibold text-neutral-700">To&apos;lov Holati</label>
             <select
-              className="input text-xs"
-              disabled={client.status !== 'completed' && client.payment_status !== 'completed'}
+              className="input text-xs disabled:bg-neutral-100 disabled:text-neutral-600 disabled:cursor-not-allowed"
+              disabled={!isSuperAdmin || (client.status !== 'completed' && client.payment_status !== 'completed')}
               value={paymentStatus}
               onChange={(e) => setPaymentStatus(e.target.value as PaymentStatus)}
             >

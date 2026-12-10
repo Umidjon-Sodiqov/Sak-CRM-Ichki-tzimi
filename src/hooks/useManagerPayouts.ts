@@ -6,11 +6,15 @@ import {
   deleteDoc,
   query,
   orderBy,
+  where,
   onSnapshot,
   runTransaction,
 } from 'firebase/firestore'
 import { useEffect, useState } from 'react'
 import { db } from '../lib/firebase'
+import { useAuth } from '../contexts/AuthContext'
+import { isSuperAdminOrAdmin, isSuperAdminUser } from '../lib/authAccessControl'
+import { toSafeTimeMs } from '../lib/dateUtils'
 import type { ManagerPayout } from '../types'
 import toast from 'react-hot-toast'
 import { soundNotifier } from '../lib/sound'
@@ -33,23 +37,37 @@ export function saveLocalPayouts(list: ManagerPayout[]) {
 }
 
 export function useManagerPayouts() {
+  const { user, profile } = useAuth()
   const queryClient = useQueryClient()
   const [localList, setLocalList] = useState<ManagerPayout[]>(getLocalPayouts)
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
 
   useEffect(() => {
     const handleLocal = () => setLocalList(getLocalPayouts())
     window.addEventListener('crm_payouts_changed', handleLocal)
 
+    if (!user || !profile) {
+      return () => {
+        window.removeEventListener('crm_payouts_changed', handleLocal)
+      }
+    }
+
     let unsubscribe: (() => void) | null = null
     try {
-      const q = query(collection(db, 'manager_payouts'), orderBy('created_at', 'desc'))
+      const q = isPrivileged
+        ? query(collection(db, 'manager_payouts'), orderBy('created_at', 'desc'))
+        : query(collection(db, 'manager_payouts'), where('manager_id', '==', staffId))
       unsubscribe = onSnapshot(
         q,
         (snap) => {
-          const items: ManagerPayout[] = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }))
+          const items: ManagerPayout[] = snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as any) }))
+            .sort((a, b) => toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at))
           saveLocalPayouts(items)
           setLocalList(items)
-          queryClient.setQueryData(['manager_payouts'], items)
+          queryClient.setQueryData(['manager_payouts', staffId, isPrivileged], items)
         },
         (err) => console.warn('Manager payouts onSnapshot error:', err)
       )
@@ -61,15 +79,20 @@ export function useManagerPayouts() {
       window.removeEventListener('crm_payouts_changed', handleLocal)
       if (unsubscribe) unsubscribe()
     }
-  }, [queryClient])
+  }, [queryClient, user, profile, staffId, isPrivileged])
 
   const { data: payouts = localList, isLoading, refetch } = useQuery({
-    queryKey: ['manager_payouts'],
+    queryKey: ['manager_payouts', staffId, isPrivileged],
+    enabled: Boolean(user && profile),
     queryFn: async () => {
       try {
-        const q = query(collection(db, 'manager_payouts'), orderBy('created_at', 'desc'))
+        const q = isPrivileged
+          ? query(collection(db, 'manager_payouts'), orderBy('created_at', 'desc'))
+          : query(collection(db, 'manager_payouts'), where('manager_id', '==', staffId))
         const snap = await getDocs(q)
-        const items: ManagerPayout[] = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }))
+        const items: ManagerPayout[] = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as any) }))
+          .sort((a, b) => toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at))
         saveLocalPayouts(items)
         return items
       } catch (err) {
@@ -85,6 +108,9 @@ export function useManagerPayouts() {
   // Create Payout Mutation (To'lov chiqarish / Avans)
   const createPayoutMutation = useMutation({
     mutationFn: async (data: Omit<ManagerPayout, 'id' | 'created_at' | 'receipt_number'> & { receipt_number?: string }) => {
+      if (!isPrivileged) {
+        throw new Error("Ulush to'lovini faqat Super Admin, Admin yoki Kassir yarata oladi")
+      }
       const cleanAmount = Math.round(Number(data.amount))
       if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
         throw new Error("To'lov summasi musbat son bo'lishi shart")
@@ -159,6 +185,9 @@ export function useManagerPayouts() {
   // Delete Payout Mutation
   const deletePayoutMutation = useMutation({
     mutationFn: async (id: string) => {
+      if (!isSuperAdmin) {
+        throw new Error("To'lov aktini faqat Super Admin bekor qila oladi")
+      }
       const updated = getLocalPayouts().filter((p) => p.id !== id)
       saveLocalPayouts(updated)
       try {

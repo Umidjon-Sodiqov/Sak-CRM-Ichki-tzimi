@@ -465,13 +465,15 @@ export default function ClientsPage() {
     setPendingFiles((prev) => prev.filter((_, i) => i !== idx))
   }
 
-  const uploadFiles = async (clientId: string) => {
+  const uploadFiles = async (clientId: string, managerId?: string) => {
     if (!pendingFiles.length || !user) return
     for (const pf of pendingFiles) {
       try {
         const path = buildStoragePath(`clients/${clientId}`, pf.file)
         await addDoc(collection(db, 'client_attachments'), {
           client_id: clientId,
+          uploaded_by: userId,
+          manager_id: managerId || userId || null,
           file_name: pf.file.name,
           file_url: path,
           storage_path: path,
@@ -607,17 +609,19 @@ export default function ClientsPage() {
         }
       }
 
-      await uploadFiles(result.id)
+      await uploadFiles(result.id, assignedManagerId)
 
-      const commissionResult = await persistManagerCommission(assignedManagerId, {
-        clientId: result.id,
-        clientName: `${data.first_name} ${data.last_name || ''}`.trim(),
-        serviceType: data.service_type,
-        revenue: price,
-        cost,
-        netProfit,
-        commission: managerCommission,
-      })
+      const commissionResult = isSuperAdmin
+        ? await persistManagerCommission(assignedManagerId, {
+            clientId: result.id,
+            clientName: `${data.first_name} ${data.last_name || ''}`.trim(),
+            serviceType: data.service_type,
+            revenue: price,
+            cost,
+            netProfit,
+            commission: managerCommission,
+          })
+        : null
 
       showManagerCommissionToast({
         clientName: `${data.first_name} ${data.last_name || ''}`.trim(),
@@ -636,6 +640,7 @@ export default function ClientsPage() {
       try {
         await addDoc(collection(db, 'activity_logs'), {
           user_id: userId,
+          manager_id: assignedManagerId || userId || null,
           action: 'create',
           entity_type: 'client',
           entity_id: result.id,

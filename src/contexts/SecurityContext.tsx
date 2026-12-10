@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
-import { doc, setDoc } from 'firebase/firestore'
-import { db } from '../lib/firebase'
+import { doc, getDoc, setDoc } from 'firebase/firestore'
+import { auth, db } from '../lib/firebase'
 import { useAuth } from './AuthContext'
 
 export type DeviceStatus = 'checking' | 'approved' | 'pending' | 'blocked' | 'revoked' | null
@@ -93,7 +93,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const checkDevice = useCallback(async () => {
-    if (!user) return
+    if (!user || !auth.currentUser) return
     setDeviceStatus('checking')
 
     const ua = navigator.userAgent
@@ -103,18 +103,39 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
     const fingerprint = buildFingerprint(devId)
 
     try {
-      // Record device into Firestore
-      await setDoc(doc(db, 'approved_devices', devId), {
-        fingerprint,
-        device_name: `${os} · ${browser}`,
-        browser,
-        os,
-        user_id: user.uid || (user as any).id,
-        user_email: user.email,
-        status: 'approved',
-        last_login_at: new Date().toISOString(),
-      }, { merge: true })
-      setDeviceStatus('approved')
+      const devRef = doc(db, 'approved_devices', devId)
+      const existing = await getDoc(devRef)
+      if (existing.exists()) {
+        const existingStatus = existing.data()?.status as DeviceStatus
+        if (existingStatus === 'blocked' || existingStatus === 'revoked') {
+          setDeviceStatus(existingStatus)
+          setDeviceId(devId)
+          return
+        }
+        await setDoc(devRef, {
+          fingerprint,
+          device_name: `${os} · ${browser}`,
+          browser,
+          os,
+          user_id: auth.currentUser.uid,
+          user_email: user.email || auth.currentUser.email || null,
+          status: existingStatus || 'approved',
+          last_login_at: new Date().toISOString(),
+        }, { merge: true })
+        setDeviceStatus(existingStatus || 'approved')
+      } else {
+        await setDoc(devRef, {
+          fingerprint,
+          device_name: `${os} · ${browser}`,
+          browser,
+          os,
+          user_id: auth.currentUser.uid,
+          user_email: user.email || auth.currentUser.email || null,
+          status: 'approved',
+          last_login_at: new Date().toISOString(),
+        })
+        setDeviceStatus('approved')
+      }
       setDeviceId(devId)
     } catch {
       setDeviceStatus('approved')

@@ -347,10 +347,10 @@ export default function ClientOverviewSection({
               <div>
                 <label className="label">Status</label>
                 <select
-                  className="input"
+                  className="input disabled:opacity-70 disabled:cursor-not-allowed"
                   value={formData.status ?? 'pending'}
                   onChange={(e) => setFormData((f) => ({ ...f, status: e.target.value }))}
-                  disabled={isAlreadyCompleted}
+                  disabled={!isSuperAdmin || isAlreadyCompleted}
                 >
                   <option value="pending">Kutilmoqda</option>
                   <option value="active">Faol</option>
@@ -359,11 +359,16 @@ export default function ClientOverviewSection({
                   <option value="expired">Muddati o&apos;tgan</option>
                   <option value="blocked">Bloklangan</option>
                 </select>
-                {!isAlreadyCompleted && (
+                {!isSuperAdmin ? (
+                  <p className="text-[11px] text-[#78819B] mt-1 flex items-center gap-1">
+                    <Lock size={10} />
+                    <span>Ariza holatini faqat Super Admin o&apos;zgartira oladi</span>
+                  </p>
+                ) : !isAlreadyCompleted ? (
                   <p className="text-[11px] text-[#78819B] mt-1">
                     Yakunlash faqat Super Admin to&apos;lov tasdig&apos;i orqali bajariladi
                   </p>
-                )}
+                ) : null}
               </div>
               <div>
                 <label className="label">Tugash vaqti</label>
@@ -660,9 +665,11 @@ export default function ClientOverviewSection({
               ) : stage === 'created' ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-[#616A85] dark:text-slate-400">
-                    Ariza yaratildi. Tekshiruvga o&apos;tkazish tayyor.
+                    {isSuperAdmin
+                      ? "Ariza yaratildi. Ko'rib chiqishga qabul qilish tayyor."
+                      : "Ariza yaratildi — Super Admin ko'rib chiqishi kutilmoqda"}
                   </span>
-                  {canManage && onAdvanceStage && (
+                  {isSuperAdmin && onAdvanceStage ? (
                     <button
                       type="button"
                       disabled={advancingStage}
@@ -670,8 +677,13 @@ export default function ClientOverviewSection({
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#635BFF] hover:bg-[#5249F5] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-all cursor-pointer disabled:opacity-60"
                     >
                       {advancingStage ? <Loader2 size={13} className="animate-spin" /> : <ArrowRight size={13} />}
-                      <span>Ko&apos;rib chiqishni boshlash</span>
+                      <span>Ko&apos;rib chiqishga qabul qilish</span>
                     </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-[#5B647D] dark:text-slate-300">
+                      <Lock size={11} />
+                      <span>Faqat o&apos;qish rejimi</span>
+                    </span>
                   )}
                 </div>
               ) : stage === 'review' ? (
@@ -679,7 +691,7 @@ export default function ClientOverviewSection({
                   <span className="text-xs text-[#635BFF] dark:text-indigo-300 font-medium">
                     Hujjatlar va ma&apos;lumotlar ko&apos;rib chiqilmoqda
                   </span>
-                  {canManage && onAdvanceStage && (
+                  {isSuperAdmin && onAdvanceStage ? (
                     <button
                       type="button"
                       disabled={advancingStage}
@@ -687,8 +699,13 @@ export default function ClientOverviewSection({
                       className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-all cursor-pointer disabled:opacity-60"
                     >
                       {advancingStage ? <Loader2 size={13} className="animate-spin" /> : <ArrowRight size={13} />}
-                      <span>Tekshiruvni yakunlash</span>
+                      <span>To&apos;lov kutilmoqda ga o&apos;tkazish</span>
                     </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-[#635BFF] dark:text-indigo-300">
+                      <Lock size={11} />
+                      <span>Super Admin tekshirmoqda</span>
+                    </span>
                   )}
                 </div>
               ) : (

@@ -1,4 +1,4 @@
-import { doc, getDocs, setDoc, collection, runTransaction } from 'firebase/firestore'
+import { doc, getDocs, setDoc, collection, runTransaction, query, where } from 'firebase/firestore'
 import { db } from './firebase'
 import { format } from 'date-fns'
 import { toSafeDate, toSafeTimeMs, isSafeToday, safeFormatDate } from './dateUtils'
@@ -95,10 +95,21 @@ export function saveLocalDailySettlements(data: Record<string, DailySettlement>)
   } catch {}
 }
 
-export async function fetchDailySettlements(): Promise<Record<string, DailySettlement>> {
+export async function fetchDailySettlements(options?: {
+  staffId?: string
+  isPrivileged?: boolean
+}): Promise<Record<string, DailySettlement>> {
   const local = getLocalDailySettlements()
   try {
-    const snap = await getDocs(collection(db, 'daily_settlements'))
+    const isPrivileged = options?.isPrivileged ?? false
+    const staffId = options?.staffId || ''
+    if (!isPrivileged && !staffId) {
+      return local
+    }
+    const q = isPrivileged
+      ? collection(db, 'daily_settlements')
+      : query(collection(db, 'daily_settlements'), where('manager_id', '==', staffId))
+    const snap = await getDocs(q)
     const result: Record<string, DailySettlement> = { ...local }
     snap.docs.forEach((d) => {
       const data = d.data() as DailySettlement
@@ -617,62 +628,9 @@ export async function persistManagerCommission(
     } catch {}
 
     // Fallback calculation if Firestore transaction could not run (offline)
-    let fallbackTotals = resultTotals
-    if (!fallbackTotals) {
-      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      const currentProfile: Profile | null =
-        localStaff.find((s: any) => s.id === managerId) ||
-        localUsers.find((u: any) => u.id === managerId) ||
-        null
-
-      const prevTotalCommission = Number(currentProfile?.total_commission || 0)
-      const prevDailyCommission = currentProfile?.last_commission_date === todayStr
-        ? Number(currentProfile?.daily_commission || 0)
-        : 0
-      fallbackTotals = {
-        updatedDailyCommission: prevDailyCommission + commissionAmount,
-        updatedTotalCommission: prevTotalCommission + commissionAmount,
-      }
-    }
-
-    // Update local profile & staff cache
-    const localProfileStr = localStorage.getItem('crm_local_profile')
-    if (localProfileStr) {
-      try {
-        const lp = JSON.parse(localProfileStr)
-        if (lp.id === managerId) {
-          localStorage.setItem(
-            'crm_local_profile',
-            JSON.stringify({
-              ...lp,
-              total_commission: fallbackTotals.updatedTotalCommission,
-              daily_commission: fallbackTotals.updatedDailyCommission,
-              last_commission_date: todayStr,
-              updated_at: nowIso,
-            })
-          )
-        }
-      } catch (e) {}
-    }
-
-    const localStaffStr = localStorage.getItem('crm_local_staff')
-    if (localStaffStr) {
-      try {
-        const staff = JSON.parse(localStaffStr)
-        const updated = staff.map((s: any) =>
-          s.id === managerId
-            ? {
-                ...s,
-                total_commission: fallbackTotals!.updatedTotalCommission,
-                daily_commission: fallbackTotals!.updatedDailyCommission,
-                last_commission_date: todayStr,
-                updated_at: nowIso,
-              }
-            : s
-        )
-        localStorage.setItem('crm_local_staff', JSON.stringify(updated))
-      } catch (e) {}
+    const fallbackTotals = resultTotals || {
+      updatedDailyCommission: commissionAmount,
+      updatedTotalCommission: commissionAmount,
     }
 
     return fallbackTotals

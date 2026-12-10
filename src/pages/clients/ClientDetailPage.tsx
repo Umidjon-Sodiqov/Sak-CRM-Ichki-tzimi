@@ -48,7 +48,7 @@ import {
 import ClientMessageModal from '../../components/clients/ClientMessageModal'
 import { buildClientTimeline } from '../../components/clients/clientDetailUtils'
 import toast from 'react-hot-toast'
-import { collection, getDocs, addDoc, query, where } from 'firebase/firestore'
+import { collection, doc, getDocs, addDoc, onSnapshot, query, where, limit } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { buildStoragePath } from '../../lib/storage'
 import { useAuth } from '../../contexts/AuthContext'
@@ -63,13 +63,30 @@ import type { ActivityLog, Client, ClientStatus, PaymentStatus, PaymentType } fr
 
 type DetailTabId = 'info' | 'applications' | 'payments' | 'documents' | 'notes' | 'files' | 'history'
 
-function ClientPortalActivation({ clientId }: { clientId: string }) {
+function ClientPortalActivation({
+  clientId,
+  managerId,
+  isAdmin,
+  staffId,
+}: {
+  clientId: string
+  managerId: string
+  isAdmin: boolean
+  staffId: string
+}) {
   const [loading, setLoading] = useState(false)
   const [hasPortalAccount, setHasPortalAccount] = useState(false)
   const [tempPassword, setTempPassword] = useState<string | null>(null)
 
   useEffect(() => {
-    const q = query(collection(db, 'client_users'), where('client_id', '==', clientId))
+    if (!clientId || (!isAdmin && !staffId)) return
+    const q = isAdmin
+      ? query(collection(db, 'client_users'), where('client_id', '==', clientId))
+      : query(
+          collection(db, 'client_users'),
+          where('client_id', '==', clientId),
+          where('manager_id', '==', staffId)
+        )
     getDocs(q)
       .then((snap) => {
         const found = !snap.empty && snap.docs[0].data().active !== false
@@ -79,7 +96,7 @@ function ClientPortalActivation({ clientId }: { clientId: string }) {
         const local = JSON.parse(localStorage.getItem('crm_client_users') || '[]')
         setHasPortalAccount(local.some((u: any) => u.client_id === clientId && u.active !== false))
       })
-  }, [clientId])
+  }, [clientId, isAdmin, staffId])
 
   const handleActivate = async () => {
     setLoading(true)
@@ -87,6 +104,7 @@ function ClientPortalActivation({ clientId }: { clientId: string }) {
     try {
       await addDoc(collection(db, 'client_users'), {
         client_id: clientId,
+        manager_id: managerId || staffId || null,
         active: true,
         temporary_password: generatedPass,
         created_at: new Date().toISOString(),
@@ -95,7 +113,7 @@ function ClientPortalActivation({ clientId }: { clientId: string }) {
       // Fallback to localStorage below
     } finally {
       const local = JSON.parse(localStorage.getItem('crm_client_users') || '[]')
-      local.push({ client_id: clientId, active: true, temporary_password: generatedPass })
+      local.push({ client_id: clientId, manager_id: managerId || staffId || null, active: true, temporary_password: generatedPass })
       localStorage.setItem('crm_client_users', JSON.stringify(local))
       setTempPassword(generatedPass)
       setHasPortalAccount(true)
@@ -152,6 +170,7 @@ export default function ClientDetailPage() {
   const navigate = useNavigate()
   const { t } = useI18n()
   const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
   const isAdmin = profile?.role === 'admin' || profile?.role === 'super_admin'
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
   const isCashier = profile?.role === 'cashier'
@@ -167,12 +186,45 @@ export default function ClientDetailPage() {
   const { data: servicesList = SERVICES_LIST } = useServices()
 
   const { data: activityLogs = [] } = useQuery({
-    queryKey: ['client-activity-logs', id],
-    enabled: !!id,
+    queryKey: ['client-activity-logs', id, staffId, isAdmin],
+    enabled: !!id && Boolean(user && profile),
     queryFn: async () => {
       try {
-        const snap = await getDocs(query(collection(db, 'activity_logs'), where('entity_id', '==', id)))
-        return snap.docs.map((d) => ({ id: d.id, ...d.data() } as ActivityLog))
+        const logsRef = collection(db, 'activity_logs')
+        if (isAdmin) {
+          const snap = await getDocs(
+            query(logsRef, where('entity_type', '==', 'client'), where('entity_id', '==', id))
+          )
+          return snap.docs.map((d) => ({ id: d.id, ...d.data() } as ActivityLog))
+        }
+        if (!staffId) return []
+        const [mgrSnap, ownSnap] = await Promise.all([
+          getDocs(
+            query(
+              logsRef,
+              where('entity_type', '==', 'client'),
+              where('entity_id', '==', id),
+              where('manager_id', '==', staffId)
+            )
+          ),
+          getDocs(
+            query(
+              logsRef,
+              where('entity_type', '==', 'client'),
+              where('entity_id', '==', id),
+              where('user_id', '==', staffId)
+            )
+          ),
+        ])
+        const seen = new Set<string>()
+        const list: ActivityLog[] = []
+        ;[...mgrSnap.docs, ...ownSnap.docs].forEach((d) => {
+          if (!seen.has(d.id)) {
+            seen.add(d.id)
+            list.push({ id: d.id, ...d.data() } as ActivityLog)
+          }
+        })
+        return list
       } catch {
         return []
       }
@@ -227,6 +279,59 @@ export default function ClientDetailPage() {
     }
     return () => bc.close()
   }, [id, qc])
+
+  // Real-time Firestore sync for application status timeline and status history
+  useEffect(() => {
+    if (!id || !user || (!isAdmin && !staffId)) return
+
+    const unsubClient = onSnapshot(
+      doc(db, 'clients', id),
+      (snap) => {
+        if (!snap.exists()) return
+        const liveClient = { id: snap.id, ...snap.data() } as Client
+        qc.setQueryData<Client>(['clients', id], liveClient)
+      },
+      (err) => {
+        console.warn('Realtime client status listener error:', err)
+      }
+    )
+
+    const logsQuery = isAdmin
+      ? query(
+          collection(db, 'activity_logs'),
+          where('entity_type', '==', 'client'),
+          where('entity_id', '==', id),
+          limit(100)
+        )
+      : query(
+          collection(db, 'activity_logs'),
+          where('entity_type', '==', 'client'),
+          where('entity_id', '==', id),
+          where('manager_id', '==', staffId),
+          limit(100)
+        )
+
+    const unsubLogs = onSnapshot(
+      logsQuery,
+      (snap) => {
+        const liveLogs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as ActivityLog))
+        qc.setQueryData<ActivityLog[]>(['client-activity-logs', id, staffId, isAdmin], (prev = []) => {
+          const map = new Map<string, ActivityLog>()
+          prev.forEach((item) => map.set(item.id, item))
+          liveLogs.forEach((item) => map.set(item.id, item))
+          return Array.from(map.values())
+        })
+      },
+      (err) => {
+        console.warn('Realtime client history listener error:', err)
+      }
+    )
+
+    return () => {
+      unsubClient()
+      unsubLogs()
+    }
+  }, [id, user, staffId, isAdmin, qc])
 
   const managerName = useMemo(() => {
     if (!client) return '—'
@@ -343,27 +448,31 @@ export default function ClientDetailPage() {
       const safeStatus =
         !isAlreadyCompleted && requestedStatus === 'completed' ? client.status : requestedStatus
 
+      const { status: _ignoredStatus, ...restFormData } = formData
+      const updatePayload: Partial<Client> = {
+        ...restFormData,
+        email: formData.email || null,
+        company: formData.company || null,
+        end_time: formData.end_time || null,
+        notes: formData.notes || null,
+        assigned_to: isSuperAdmin ? (formData.assigned_to || null) : (client.assigned_to || null),
+        service_type: formData.service_type || client.service_type || null,
+        service_price: kirimNum,
+        amount: kirimNum,
+        service_cost: isSuperAdmin ? chiqimNum : Number(client.service_cost || 0),
+        net_profit: netProfit,
+        manager_commission_amount: commission,
+        ...(isSuperAdmin ? { status: safeStatus } : {}),
+      }
+
       await updateClient.mutateAsync({
         id: client.id,
-        data: {
-          ...formData,
-          email: formData.email || null,
-          company: formData.company || null,
-          end_time: formData.end_time || null,
-          notes: formData.notes || null,
-          assigned_to: formData.assigned_to || null,
-          service_type: formData.service_type || client.service_type || null,
-          service_price: kirimNum,
-          amount: kirimNum,
-          service_cost: chiqimNum,
-          net_profit: netProfit,
-          manager_commission_amount: commission,
-          status: safeStatus,
-        },
+        data: updatePayload,
       })
       try {
         await addDoc(collection(db, 'activity_logs'), {
           user_id: profile?.id || (user as any)?.uid || (user as any)?.id || '',
+          manager_id: (isSuperAdmin ? formData.assigned_to : client.assigned_to) || client.created_by || staffId || null,
           action: 'update',
           entity_type: 'client',
           entity_id: client.id,
@@ -398,7 +507,12 @@ export default function ClientDetailPage() {
   const onAddNote = async () => {
     if (!noteText.trim() || !id) return
     try {
-      await addNote.mutateAsync({ clientId: id, content: noteText.trim() })
+      await addNote.mutateAsync({
+        clientId: id,
+        content: noteText.trim(),
+        author_id: profile?.id || (user as any)?.uid || '',
+        manager_id: client?.assigned_to || client?.created_by || staffId || null,
+      } as any)
       setNoteText('')
       qc.invalidateQueries({ queryKey: ['client-activity-logs', id] })
     } catch (err: any) {
@@ -415,10 +529,14 @@ export default function ClientDetailPage() {
     }
     setUploadingFile(true)
     try {
+      const uploaderId = profile?.id || (user as any)?.uid || ''
+      const ownerManagerId = client?.assigned_to || client?.created_by || uploaderId || null
       for (const file of files) {
         const path = buildStoragePath(`clients/${id}`, file)
         await addDoc(collection(db, 'client_attachments'), {
           client_id: id,
+          uploaded_by: uploaderId,
+          manager_id: ownerManagerId,
           file_name: file.name,
           file_url: path,
           storage_path: path,
@@ -446,6 +564,7 @@ export default function ClientDetailPage() {
     try {
       await createPayment.mutateAsync({
         client_id: id,
+        manager_id: client?.assigned_to || client?.created_by || staffId || null,
         amount: rawAmount,
         payment_type: paymentForm.payment_type,
         payment_status: requestedStatus,
@@ -492,6 +611,10 @@ export default function ClientDetailPage() {
 
   const handleAdvanceStage = async (targetStage: 'review' | 'awaiting_payment') => {
     if (!client || advancingStage) return
+    if (!isSuperAdmin) {
+      toast.error("Ariza holatini faqat vakolatli Super Admin o'zgartira oladi.")
+      return
+    }
     setAdvancingStage(true)
     setPaymentConfirmError(null)
     try {
@@ -499,10 +622,11 @@ export default function ClientDetailPage() {
       syncClientCache(updated)
       qc.invalidateQueries({ queryKey: ['clients', client.id] })
       qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
       toast.success(
         targetStage === 'review'
-          ? "Ariza ko'rib chiqish jarayoniga o'tkazildi"
-          : "Ariza to'lov kutish bosqichiga o'tkazildi"
+          ? "Ariza ko'rib chiqishga qabul qilindi va menejerga bildirishnoma yuborildi"
+          : "Ariza to'lov kutilmoqda bosqichiga o'tkazildi va menejerga bildirishnoma yuborildi"
       )
     } catch (err: any) {
       toast.error(err?.message || "Bosqichni yangilashda xatolik yuz berdi.")
@@ -687,7 +811,14 @@ export default function ClientDetailPage() {
             setPaymentConfirmError(null)
             setConfirmModalOpen(true)
           }}
-          portalNode={<ClientPortalActivation clientId={client.id} />}
+          portalNode={
+            <ClientPortalActivation
+              clientId={client.id}
+              managerId={client.assigned_to || client.created_by || ''}
+              isAdmin={isAdmin}
+              staffId={staffId}
+            />
+          }
           onNewApplication={() => navigate('/clients?action=new')}
           onAddPayment={() => setPaymentOpen(true)}
           onUploadDocument={() => fileInputRef.current?.click()}

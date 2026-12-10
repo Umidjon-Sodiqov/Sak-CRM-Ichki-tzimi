@@ -1,9 +1,907 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // =========================================================
+    // 0. GLOBAL DEFAULT DENY CATCH-ALL (FIRST LINE OF DEFENSE)
+    // =========================================================
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // 1. BASE AUTHENTICATION & AUTHORITATIVE ROLE RESOLUTION
+    // =========================================================
+
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Secondary verified-owner recovery gate (requires email_verified == true to prevent spoofing)
+    function isPrimarySuperAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email == 'umidjonsodiqov550@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function hasRoleDoc() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/user_roles/$(request.auth.uid));
+    }
+
+    function roleDoc() {
+      return get(/databases/$(database)/documents/user_roles/$(request.auth.uid)).data;
+    }
+
+    function hasUidProfile() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid));
+    }
+
+    function uidProfile() {
+      return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data;
+    }
+
+    // Legacy profile ID associated with the authenticated user (matches assigned_to, created_by, manager_id)
+    function currentStaffId() {
+      return hasRoleDoc() && roleDoc().profile_id is string && roleDoc().profile_id.size() > 0
+        ? roleDoc().profile_id
+        : request.auth.uid;
+    }
+
+    function isSelfProfile(profileId) {
+      return isAuthenticated() && (profileId == request.auth.uid || profileId == currentStaffId());
+    }
+
+    // Legacy-compatible active check: profiles missing optional is_active default to active unless explicitly false/deleted
+    function isLinkedProfileActive(pid) {
+      return !exists(/databases/$(database)/documents/profiles/$(pid))
+        || (
+          (!('is_active' in get(/databases/$(database)/documents/profiles/$(pid)).data)
+              || get(/databases/$(database)/documents/profiles/$(pid)).data.is_active != false)
+          && (!('is_deleted' in get(/databases/$(database)/documents/profiles/$(pid)).data)
+              || get(/databases/$(database)/documents/profiles/$(pid)).data.is_deleted != true)
+        );
+    }
+
+    // Primary UID-based role verification via trusted user_roles/{uid} — works for superadmin@crm.local
+    // and any Email/Password account without depending on email_verified
+    function isRoleActiveFromRoleDoc() {
+      return hasRoleDoc()
+        && roleDoc().role is string
+        && roleDoc().is_active == true
+        && (!('is_deleted' in roleDoc()) || roleDoc().is_deleted == false)
+        && isLinkedProfileActive(roleDoc().profile_id);
+    }
+
+    function isRoleActiveFromUidProfile() {
+      return hasUidProfile()
+        && (!('is_active' in uidProfile()) || uidProfile().is_active != false)
+        && (!('is_deleted' in uidProfile()) || uidProfile().is_deleted != true);
+    }
+
+    function isActiveStaff() {
+      return isRoleActiveFromRoleDoc()
+        || isRoleActiveFromUidProfile()
+        || isPrimarySuperAdmin();
+    }
+
+    function userRole() {
+      return isRoleActiveFromRoleDoc()
+        ? roleDoc().role
+        : (isRoleActiveFromUidProfile()
+            ? uidProfile().role
+            : (isPrimarySuperAdmin() ? 'super_admin' : 'none'));
+    }
+
+    function isSuperAdmin() {
+      return (isRoleActiveFromRoleDoc() && roleDoc().role == 'super_admin')
+        || (isRoleActiveFromUidProfile() && uidProfile().role == 'super_admin')
+        || isPrimarySuperAdmin();
+    }
+
+    function isAdmin() {
+      return isActiveStaff() && userRole() == 'admin';
+    }
+
+    function isCashier() {
+      return isActiveStaff() && userRole() == 'cashier';
+    }
+
+    // Read-oversight roles for finance dashboards (write confirmations remain Super Admin ONLY)
+    function isPrivilegedFinanceRead() {
+      return isSuperAdmin() || isAdmin() || isCashier();
+    }
+
+    // =========================================================
+    // 2. DATA VALIDATION & PRIMITIVE HELPERS
+    // =========================================================
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_.-]+$');
+    }
+
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function validOptStr(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function validOptNum(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function validOptBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isIsoDateStr(val) {
+      return val is string && val.size() >= 10 && val.size() <= 40;
+    }
+
+    function createdAtImmutable() {
+      return !('created_at' in resource.data)
+        || !('created_at' in request.resource.data)
+        || request.resource.data.created_at == resource.data.created_at;
+    }
+
+    // Single-document ownership helper (used ONLY on get/create — NEVER inside allow list)
+    function isClientOwner(clientId) {
+      return clientId is string && (
+        (exists(/databases/$(database)/documents/clients/$(clientId)) && (
+          get(/databases/$(database)/documents/clients/$(clientId)).data.assigned_to == currentStaffId()
+          || get(/databases/$(database)/documents/clients/$(clientId)).data.created_by == currentStaffId()
+        ))
+        || (exists(/databases/$(database)/documents/archived_clients/$(clientId)) && (
+          get(/databases/$(database)/documents/archived_clients/$(clientId)).data.assigned_to == currentStaffId()
+          || get(/databases/$(database)/documents/archived_clients/$(clientId)).data.created_by == currentStaffId()
+        ))
+      );
+    }
+
+    // =========================================================
+    // 3. ENTITY VALIDATORS (STRICT CREATE + LEGACY-SAFE UPDATE)
+    // =========================================================
+
+    function isValidUserRole(data, targetUid) {
+      return data.keys().hasAll(['uid', 'profile_id', 'role', 'is_active'])
+        && data.keys().hasOnly(['uid', 'profile_id', 'email', 'role', 'is_active', 'is_deleted', 'updated_at'])
+        && data.uid == targetUid
+        && validStr(data.profile_id, 1, 128)
+        && data.role in ['super_admin', 'admin', 'manager', 'cashier', 'employee']
+        && data.is_active is bool
+        && validOptBool(data, 'is_deleted')
+        && validOptStr(data, 'email', 200)
+        && validOptStr(data, 'updated_at', 40);
+    }
+
+    // Strict validation for NEW profile documents
+    function isValidProfileCreate(data) {
+      return validStr(data.full_name, 1, 120)
+        && data.role in ['super_admin', 'admin', 'manager', 'cashier', 'employee']
+        && data.is_active is bool
+        && validOptStr(data, 'phone', 40)
+        && validOptStr(data, 'email', 200)
+        && validOptStr(data, 'language', 20)
+        && validOptStr(data, 'avatar_url', 2000)
+        && validOptNum(data, 'commission_rate', 0, 100)
+        && validOptNum(data, 'daily_commission', 0, 10000000000)
+        && validOptNum(data, 'total_commission', 0, 100000000000)
+        && validOptBool(data, 'is_deleted');
+    }
+
+    // Legacy-compatible validation for profile UPDATES: strictly validates every changed field
+    // without rejecting updates merely because an unrelated legacy field (e.g., is_active) was absent
+    function isValidProfileUpdate() {
+      let data = request.resource.data;
+      let changed = data.diff(resource.data).affectedKeys();
+      return (!changed.hasAny(['full_name']) || validStr(data.full_name, 1, 120))
+        && (!changed.hasAny(['role']) || data.role in ['super_admin', 'admin', 'manager', 'cashier', 'employee'])
+        && (!changed.hasAny(['is_active']) || data.is_active is bool)
+        && (!changed.hasAny(['phone']) || validOptStr(data, 'phone', 40))
+        && (!changed.hasAny(['email']) || validOptStr(data, 'email', 200))
+        && (!changed.hasAny(['language']) || validOptStr(data, 'language', 20))
+        && (!changed.hasAny(['avatar_url']) || validOptStr(data, 'avatar_url', 2000))
+        && (!changed.hasAny(['commission_rate']) || validOptNum(data, 'commission_rate', 0, 100))
+        && (!changed.hasAny(['daily_commission']) || validOptNum(data, 'daily_commission', 0, 10000000000))
+        && (!changed.hasAny(['total_commission']) || validOptNum(data, 'total_commission', 0, 100000000000))
+        && (!changed.hasAny(['daily_clients_count']) || validOptNum(data, 'daily_clients_count', 0, 1000000))
+        && (!changed.hasAny(['clients_count']) || validOptNum(data, 'clients_count', 0, 10000000))
+        && (!changed.hasAny(['last_commission_date']) || validOptStr(data, 'last_commission_date', 40))
+        && (!changed.hasAny(['is_deleted']) || validOptBool(data, 'is_deleted'))
+        && (!changed.hasAny(['updated_at']) || validOptStr(data, 'updated_at', 40));
+    }
+
+    function isValidProfileSelfUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return changed.hasOnly([
+          'full_name', 'phone', 'avatar_url', 'language', 'updated_at'
+        ])
+        && isValidProfileUpdate();
+    }
+
+    // Strict validation for NEW client documents
+    function isValidClientCreate(data) {
+      return validStr(data.first_name, 1, 120)
+        && validOptStr(data, 'last_name', 120)
+        && data.status in ['active', 'inactive', 'pending', 'completed', 'expired', 'blocked']
+        && (!('workflow_stage' in data) || data.workflow_stage == null || data.workflow_stage in ['created', 'review', 'awaiting_payment', 'completed'])
+        && (!('payment_status' in data) || data.payment_status == null || data.payment_status in ['pending', 'completed', 'paid'])
+        && validOptStr(data, 'phone', 40)
+        && validOptStr(data, 'email', 200)
+        && validOptStr(data, 'company', 200)
+        && validOptStr(data, 'service_type', 250)
+        && validOptNum(data, 'service_cost', 0, 10000000000)
+        && validOptNum(data, 'service_price', 0, 10000000000)
+        && validOptNum(data, 'amount', 0, 10000000000)
+        && validOptNum(data, 'net_profit', -10000000000, 10000000000)
+        && validOptNum(data, 'manager_commission_rate', 0, 100)
+        && validOptNum(data, 'manager_commission_amount', 0, 10000000000)
+        && validOptStr(data, 'notes', 10000)
+        && validOptStr(data, 'created_by', 128)
+        && validOptStr(data, 'assigned_to', 128)
+        && validOptStr(data, 'review_started_at', 40)
+        && validOptStr(data, 'review_started_by', 128)
+        && validOptStr(data, 'review_started_by_name', 120)
+        && validOptStr(data, 'reviewed_at', 40)
+        && validOptStr(data, 'reviewed_by', 128)
+        && validOptStr(data, 'reviewed_by_name', 120)
+        && validOptStr(data, 'completed_at', 40)
+        && validOptStr(data, 'payment_reference', 160);
+    }
+
+    // Legacy-compatible validation for client UPDATES: strictly validates every changed field
+    // without breaking updates on legacy documents missing optional fields like service_cost
+    function isValidClientUpdate() {
+      let data = request.resource.data;
+      let changed = data.diff(resource.data).affectedKeys();
+      return (!changed.hasAny(['first_name']) || validStr(data.first_name, 1, 120))
+        && (!changed.hasAny(['last_name']) || validOptStr(data, 'last_name', 120))
+        && (!changed.hasAny(['status']) || data.status in ['active', 'inactive', 'pending', 'completed', 'expired', 'blocked'])
+        && (!changed.hasAny(['workflow_stage']) || data.workflow_stage == null || data.workflow_stage in ['created', 'review', 'awaiting_payment', 'completed'])
+        && (!changed.hasAny(['payment_status']) || data.payment_status == null || data.payment_status in ['pending', 'completed', 'paid'])
+        && (!changed.hasAny(['phone']) || validOptStr(data, 'phone', 40))
+        && (!changed.hasAny(['email']) || validOptStr(data, 'email', 200))
+        && (!changed.hasAny(['company']) || validOptStr(data, 'company', 200))
+        && (!changed.hasAny(['service_type']) || validOptStr(data, 'service_type', 250))
+        && (!changed.hasAny(['service_cost']) || validOptNum(data, 'service_cost', 0, 10000000000))
+        && (!changed.hasAny(['service_price']) || validOptNum(data, 'service_price', 0, 10000000000))
+        && (!changed.hasAny(['amount']) || validOptNum(data, 'amount', 0, 10000000000))
+        && (!changed.hasAny(['net_profit']) || validOptNum(data, 'net_profit', -10000000000, 10000000000))
+        && (!changed.hasAny(['manager_commission_rate']) || validOptNum(data, 'manager_commission_rate', 0, 100))
+        && (!changed.hasAny(['manager_commission_amount']) || validOptNum(data, 'manager_commission_amount', 0, 10000000000))
+        && (!changed.hasAny(['notes']) || validOptStr(data, 'notes', 10000))
+        && (!changed.hasAny(['created_by']) || validOptStr(data, 'created_by', 128))
+        && (!changed.hasAny(['assigned_to']) || validOptStr(data, 'assigned_to', 128))
+        && (!changed.hasAny(['review_started_at']) || validOptStr(data, 'review_started_at', 40))
+        && (!changed.hasAny(['review_started_by']) || validOptStr(data, 'review_started_by', 128))
+        && (!changed.hasAny(['review_started_by_name']) || validOptStr(data, 'review_started_by_name', 120))
+        && (!changed.hasAny(['reviewed_at']) || validOptStr(data, 'reviewed_at', 40))
+        && (!changed.hasAny(['reviewed_by']) || validOptStr(data, 'reviewed_by', 128))
+        && (!changed.hasAny(['reviewed_by_name']) || validOptStr(data, 'reviewed_by_name', 120))
+        && (!changed.hasAny(['confirmed_by']) || validOptStr(data, 'confirmed_by', 128))
+        && (!changed.hasAny(['confirmed_by_name']) || validOptStr(data, 'confirmed_by_name', 120))
+        && (!changed.hasAny(['cashier_confirmed_at']) || validOptStr(data, 'cashier_confirmed_at', 40))
+        && (!changed.hasAny(['cashier_id']) || validOptStr(data, 'cashier_id', 128))
+        && (!changed.hasAny(['completed_at']) || validOptStr(data, 'completed_at', 40))
+        && (!changed.hasAny(['payment_reference']) || validOptStr(data, 'payment_reference', 160))
+        && (!changed.hasAny(['updated_at']) || validOptStr(data, 'updated_at', 40));
+    }
+
+    function isManagerClientCreateAllowed(data) {
+      return isActiveStaff()
+        && isValidClientCreate(data)
+        && data.created_by == currentStaffId()
+        && data.status == 'pending'
+        && (!('assigned_to' in data) || data.assigned_to == null || data.assigned_to == currentStaffId())
+        && (!('payment_status' in data) || data.payment_status == null || data.payment_status == 'pending')
+        && (!('workflow_stage' in data) || data.workflow_stage == null || data.workflow_stage == 'created')
+        && (!('review_started_at' in data) || data.review_started_at == null)
+        && (!('review_started_by' in data) || data.review_started_by == null)
+        && (!('reviewed_at' in data) || data.reviewed_at == null)
+        && (!('reviewed_by' in data) || data.reviewed_by == null)
+        && (!('completed_at' in data) || data.completed_at == null)
+        && (!('payment_reference' in data) || data.payment_reference == null)
+        && (!('confirmed_by' in data) || data.confirmed_by == null)
+        && (!('cashier_confirmed_at' in data) || data.cashier_confirmed_at == null)
+        && (!('cashier_id' in data) || data.cashier_id == null);
+    }
+
+    function isManagerArchiveCreateAllowed(data) {
+      return isActiveStaff()
+        && isValidClientCreate(data)
+        && (data.created_by == currentStaffId() || data.assigned_to == currentStaffId())
+        && !isClientFinanciallySettled(data);
+    }
+
+    function isClientFinanciallySettled(data) {
+      return (('payment_status' in data) && data.payment_status in ['paid', 'completed'])
+        || (('workflow_stage' in data) && data.workflow_stage == 'completed');
+    }
+
+    function isNonSuperAdminClientUpdateAllowed() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let protectedWorkflowFields = [
+        'status', 'workflow_stage', 'payment_status',
+        'review_started_at', 'review_started_by', 'review_started_by_name',
+        'reviewed_at', 'reviewed_by', 'reviewed_by_name',
+        'confirmed_by', 'confirmed_by_name', 'cashier_confirmed_at',
+        'cashier_id', 'completed_at', 'payment_reference'
+      ];
+      return (isAdmin() || isCashier())
+        && createdAtImmutable()
+        && isValidClientUpdate()
+        && !changed.hasAny(protectedWorkflowFields);
+    }
+
+    function isManagerClientUpdateAllowed() {
+      let own = resource.data.assigned_to == currentStaffId() || resource.data.created_by == currentStaffId();
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      // Managers CANNOT mutate status, workflow_stage, payment_status, or review/confirmation audit fields
+      let allowedKeys = [
+        'first_name', 'last_name', 'company', 'phone', 'email', 'notes', 'tags',
+        'end_time', 'flight_details', 'sim_details', 'service_type',
+        'service_cost', 'service_price', 'amount', 'net_profit',
+        'partition_block', 'deleted_at', 'is_archived', 'archived_at',
+        'updated_at', 'manager_name', 'manager_phone', 'creator_name'
+      ];
+      let noFinancialMutationWhenPaid = !isClientFinanciallySettled(resource.data)
+        || !changed.hasAny(['service_cost', 'service_price', 'amount', 'net_profit']);
+      return isActiveStaff()
+        && own
+        && createdAtImmutable()
+        && isValidClientUpdate()
+        && changed.hasOnly(allowedKeys)
+        && noFinancialMutationWhenPaid;
+    }
+
+    function isValidPaymentCreate(data) {
+      return data.amount is number
+        && data.amount > 0
+        && data.amount <= 10000000000
+        && data.payment_type in ['cash', 'card', 'transfer', 'other']
+        && data.payment_status in ['pending', 'paid', 'completed']
+        && validOptStr(data, 'client_id', 128)
+        && validOptStr(data, 'created_by', 128)
+        && validOptStr(data, 'manager_id', 128)
+        && validOptStr(data, 'confirmed_by', 128)
+        && validOptStr(data, 'confirmed_by_name', 120)
+        && validOptStr(data, 'description', 1000);
+    }
+
+    function isValidPaymentUpdate() {
+      let data = request.resource.data;
+      let changed = data.diff(resource.data).affectedKeys();
+      return (!changed.hasAny(['amount']) || (data.amount is number && data.amount > 0 && data.amount <= 10000000000))
+        && (!changed.hasAny(['payment_type']) || data.payment_type in ['cash', 'card', 'transfer', 'other'])
+        && (!changed.hasAny(['payment_status']) || data.payment_status in ['pending', 'paid', 'completed'])
+        && (!changed.hasAny(['client_id']) || validOptStr(data, 'client_id', 128))
+        && (!changed.hasAny(['created_by']) || validOptStr(data, 'created_by', 128))
+        && (!changed.hasAny(['manager_id']) || validOptStr(data, 'manager_id', 128))
+        && (!changed.hasAny(['confirmed_by']) || validOptStr(data, 'confirmed_by', 128))
+        && (!changed.hasAny(['confirmed_by_name']) || validOptStr(data, 'confirmed_by_name', 120))
+        && (!changed.hasAny(['description']) || validOptStr(data, 'description', 1000));
+    }
+
+    function isValidExpenseBase(data) {
+      return validStr(data.title, 1, 200)
+        && validStr(data.category, 1, 60)
+        && data.amount is number
+        && data.amount > 0
+        && data.amount <= 10000000000
+        && validStr(data.date, 8, 40)
+        && (!('payment_method' in data) || data.payment_method in ['cash', 'card', 'transfer', 'other'])
+        && validOptBool(data, 'is_locked');
+    }
+
+    function isValidTaskBase(data) {
+      return validStr(data.title, 1, 200)
+        && data.status in ['new', 'in_progress', 'completed', 'overdue']
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && validOptStr(data, 'description', 5000)
+        && validOptStr(data, 'assigned_to', 128)
+        && validOptStr(data, 'created_by', 128);
+    }
+
+    function isValidServiceBase(data) {
+      return validStr(data.name, 1, 200)
+        && validStr(data.category, 1, 100)
+        && data.kirim is number && data.kirim >= 0 && data.kirim <= 10000000000
+        && data.chiqim is number && data.chiqim >= 0 && data.chiqim <= 10000000000;
+    }
+
+    // =========================================================
+    // 4. AUTHORIZATION & PROFILE COLLECTIONS
+    // =========================================================
+
+    match /user_roles/{uid} {
+      allow get: if isSuperAdmin() || isAdmin() || isOwner(uid);
+      allow list: if isSuperAdmin() || isAdmin();
+      // Only an already-verified Super Admin may provision or alter role mappings (no self-elevation)
+      allow create, update: if isSuperAdmin() && isValidId(uid) && isValidUserRole(request.resource.data, uid);
+      allow delete: if isSuperAdmin();
+    }
+
+    match /profiles/{profileId} {
+      allow get: if isSuperAdmin() || isAdmin() || isSelfProfile(profileId);
+      allow list: if isSuperAdmin() || isAdmin() || (isActiveStaff() && resource.id == currentStaffId());
+      allow create: if isSuperAdmin()
+        && isValidId(profileId)
+        && isValidProfileCreate(request.resource.data)
+        && !request.resource.data.keys().hasAny(['password', 'raw_password']);
+      allow update: if (
+        !request.resource.data.keys().hasAny(['password', 'raw_password'])
+        || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['password', 'raw_password'])
+      ) && (
+        (isSuperAdmin() && createdAtImmutable() && isValidProfileUpdate())
+        || (isSelfProfile(profileId) && isActiveStaff() && createdAtImmutable() && isValidProfileSelfUpdate())
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // =========================================================
+    // 5. CLIENTS & PARTITION COLLECTIONS
+    // =========================================================
+
+    match /clients/{clientId} {
+      allow get, list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && (resource.data.assigned_to == currentStaffId() || resource.data.created_by == currentStaffId()));
+      allow create: if isValidId(clientId) && (
+        (isSuperAdmin() && isValidClientCreate(request.resource.data))
+        || isManagerClientCreateAllowed(request.resource.data)
+      );
+      allow update: if (isSuperAdmin() && createdAtImmutable() && isValidClientUpdate())
+        || isNonSuperAdminClientUpdateAllowed()
+        || isManagerClientUpdateAllowed();
+      allow delete: if isSuperAdmin()
+        || isAdmin()
+        || (isActiveStaff()
+            && (resource.data.assigned_to == currentStaffId() || resource.data.created_by == currentStaffId())
+            && !isClientFinanciallySettled(resource.data));
+    }
+
+    match /archived_clients/{clientId} {
+      allow get, list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && (resource.data.assigned_to == currentStaffId() || resource.data.created_by == currentStaffId()));
+      allow create: if isValidId(clientId) && (
+        (isSuperAdmin() && isValidClientCreate(request.resource.data))
+        || isManagerArchiveCreateAllowed(request.resource.data)
+      );
+      allow update: if (isSuperAdmin() && createdAtImmutable() && isValidClientUpdate())
+        || isNonSuperAdminClientUpdateAllowed()
+        || isManagerClientUpdateAllowed();
+      allow delete: if isSuperAdmin()
+        || isAdmin()
+        || (isActiveStaff()
+            && (resource.data.assigned_to == currentStaffId() || resource.data.created_by == currentStaffId())
+            && !isClientFinanciallySettled(resource.data));
+    }
+
+    match /sim_orders/{orderId} {
+      allow get, list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && (resource.data.assigned_to == currentStaffId() || resource.data.created_by == currentStaffId()));
+      allow create: if isValidId(orderId) && (
+        (isSuperAdmin() && isValidClientCreate(request.resource.data))
+        || isManagerClientCreateAllowed(request.resource.data)
+      );
+      allow update: if (isSuperAdmin() && createdAtImmutable() && isValidClientUpdate())
+        || isNonSuperAdminClientUpdateAllowed()
+        || isManagerClientUpdateAllowed();
+      allow delete: if isSuperAdmin() || isAdmin();
+    }
+
+    // =========================================================
+    // 6. FINANCIAL LEDGER COLLECTIONS (SUPER ADMIN CONFIRMATION ONLY)
+    // =========================================================
+
+    match /payments/{paymentId} {
+      allow get, list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && (resource.data.created_by == currentStaffId() || resource.data.manager_id == currentStaffId()));
+      // Only Super Admin can create paid/confirmed payments; other active staff may only record pending payment requests
+      allow create: if isValidId(paymentId) && isValidPaymentCreate(request.resource.data) && (
+        isSuperAdmin()
+        || (isActiveStaff()
+            && request.resource.data.created_by == currentStaffId()
+            && request.resource.data.payment_status == 'pending'
+            && (!('manager_id' in request.resource.data)
+                || request.resource.data.manager_id == null
+                || request.resource.data.manager_id == currentStaffId()
+                || isAdmin()
+                || isCashier())
+            && (!('confirmed_by' in request.resource.data) || request.resource.data.confirmed_by == null)
+            && (!('confirmed_at' in request.resource.data) || request.resource.data.confirmed_at == null))
+      );
+      // Only Super Admin may confirm or modify payments (blocks Cashier/Admin/Manager direct bypass)
+      allow update: if isSuperAdmin() && createdAtImmutable() && isValidPaymentUpdate();
+      allow delete: if isSuperAdmin();
+    }
+
+    match /expenses/{expenseId} {
+      allow get, list: if isPrivilegedFinanceRead();
+      allow create: if isValidId(expenseId) && isPrivilegedFinanceRead() && isValidExpenseBase(request.resource.data)
+        && (isSuperAdmin() || !('is_locked' in request.resource.data) || request.resource.data.is_locked != true);
+      allow update: if createdAtImmutable() && isValidExpenseBase(request.resource.data) && (
+        isSuperAdmin()
+        || ((isAdmin() || isCashier())
+            && (!('is_locked' in resource.data) || resource.data.is_locked != true)
+            && (!('is_locked' in request.resource.data) || request.resource.data.is_locked != true))
+      );
+      allow delete: if isSuperAdmin()
+        || ((isAdmin() || isCashier()) && (!('is_locked' in resource.data) || resource.data.is_locked != true));
+    }
+
+    // Commission, settlement, and payout ledgers are strictly Super Admin write-protected
+    match /manager_commissions/{commissionId} {
+      allow get, list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && resource.data.manager_id == currentStaffId());
+      allow create, update: if isValidId(commissionId)
+        && isSuperAdmin()
+        && validStr(request.resource.data.client_id, 1, 128)
+        && validStr(request.resource.data.manager_id, 1, 128)
+        && request.resource.data.commission_amount is number
+        && request.resource.data.commission_amount >= 0;
+      allow delete: if isSuperAdmin();
+    }
+
+    match /daily_settlements/{settlementId} {
+      allow get, list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && resource.data.manager_id == currentStaffId());
+      allow create, update: if isValidId(settlementId)
+        && isSuperAdmin()
+        && validStr(request.resource.data.manager_id, 1, 128)
+        && validStr(request.resource.data.date, 8, 20)
+        && request.resource.data.total_commission is number
+        && request.resource.data.total_commission >= 0;
+      allow delete: if isSuperAdmin();
+    }
+
+    match /manager_payouts/{payoutId} {
+      allow get, list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && resource.data.manager_id == currentStaffId());
+      allow create: if isValidId(payoutId)
+        && isSuperAdmin()
+        && validStr(request.resource.data.manager_id, 1, 128)
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.payout_type in ['commission', 'advance', 'monthly']
+        && validStr(request.resource.data.receipt_number, 1, 100)
+        && validStr(request.resource.data.created_by, 1, 128);
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // =========================================================
+    // 7. CLIENT COLLATERAL & OPERATIONS (LIST-SAFE DENORMALIZED OWNERSHIP)
+    // =========================================================
+
+    match /client_notes/{noteId} {
+      // List queries evaluate ONLY resource.data fields (zero cross-doc get() in list)
+      allow list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && (
+          resource.data.author_id == currentStaffId()
+          || resource.data.manager_id == currentStaffId()
+        ));
+      allow get: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && (
+          resource.data.author_id == currentStaffId()
+          || resource.data.manager_id == currentStaffId()
+          || isClientOwner(resource.data.client_id)
+        ));
+      allow create: if isValidId(noteId)
+        && isActiveStaff()
+        && request.resource.data.author_id == currentStaffId()
+        && validStr(request.resource.data.client_id, 1, 128)
+        && validStr(request.resource.data.content, 1, 5000)
+        && validOptStr(request.resource.data, 'manager_id', 128)
+        && (isPrivilegedFinanceRead()
+            || (isClientOwner(request.resource.data.client_id)
+                && (!('manager_id' in request.resource.data)
+                    || request.resource.data.manager_id == null
+                    || request.resource.data.manager_id == currentStaffId())));
+      allow update: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff()
+            && resource.data.author_id == currentStaffId()
+            && request.resource.data.author_id == resource.data.author_id
+            && (!('manager_id' in resource.data) || request.resource.data.manager_id == resource.data.manager_id)
+            && createdAtImmutable());
+      allow delete: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && resource.data.author_id == currentStaffId());
+    }
+
+    match /client_attachments/{attachmentId} {
+      allow list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && (
+          resource.data.uploaded_by == currentStaffId()
+          || resource.data.manager_id == currentStaffId()
+        ));
+      allow get: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && (
+          resource.data.uploaded_by == currentStaffId()
+          || resource.data.manager_id == currentStaffId()
+          || isClientOwner(resource.data.client_id)
+        ));
+      allow create: if isValidId(attachmentId)
+        && isActiveStaff()
+        && request.resource.data.uploaded_by == currentStaffId()
+        && validStr(request.resource.data.client_id, 1, 128)
+        && validStr(request.resource.data.file_name, 1, 300)
+        && validStr(request.resource.data.file_url, 1, 2000)
+        && validOptStr(request.resource.data, 'manager_id', 128)
+        && (isPrivilegedFinanceRead()
+            || (isClientOwner(request.resource.data.client_id)
+                && (!('manager_id' in request.resource.data)
+                    || request.resource.data.manager_id == null
+                    || request.resource.data.manager_id == currentStaffId())));
+      allow update: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff()
+            && resource.data.uploaded_by == currentStaffId()
+            && request.resource.data.uploaded_by == resource.data.uploaded_by);
+      allow delete: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && resource.data.uploaded_by == currentStaffId());
+    }
+
+    match /client_users/{userId} {
+      allow list: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && resource.data.manager_id == currentStaffId());
+      allow get: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && (
+          resource.data.manager_id == currentStaffId()
+          || isClientOwner(resource.data.client_id)
+        ));
+      allow create: if isValidId(userId) && isActiveStaff()
+        && validStr(request.resource.data.client_id, 1, 128)
+        && request.resource.data.active is bool
+        && validOptStr(request.resource.data, 'manager_id', 128)
+        && (isSuperAdmin() || isAdmin()
+            || (isClientOwner(request.resource.data.client_id)
+                && request.resource.data.manager_id == currentStaffId()));
+      allow update, delete: if isSuperAdmin() || isAdmin();
+    }
+
+    match /flight_tickets/{ticketId} {
+      allow get, list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && resource.data.manager_id == currentStaffId());
+      allow create: if isValidId(ticketId) && isActiveStaff()
+        && validStr(request.resource.data.client_name, 1, 200)
+        && validStr(request.resource.data.airline, 1, 120)
+        && validStr(request.resource.data.iata_route, 1, 60)
+        && request.resource.data.price is number && request.resource.data.price >= 0
+        && request.resource.data.status in ['confirmed', 'pending', 'flown', 'cancelled']
+        && (isPrivilegedFinanceRead() || request.resource.data.manager_id == currentStaffId());
+      allow update: if createdAtImmutable() && (
+        isPrivilegedFinanceRead()
+        || (isActiveStaff()
+            && resource.data.manager_id == currentStaffId()
+            && request.resource.data.manager_id == resource.data.manager_id)
+      );
+      allow delete: if isSuperAdmin() || isAdmin();
+    }
+
+    match /services/{serviceId} {
+      allow get, list: if isActiveStaff();
+      allow create, update: if isValidId(serviceId)
+        && (isSuperAdmin() || isAdmin())
+        && isValidServiceBase(request.resource.data);
+      allow delete: if isSuperAdmin() || isAdmin();
+    }
+
+    match /documents/{documentId} {
+      allow get, list: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && (
+          resource.data.is_public == true
+          || resource.data.owner_id == currentStaffId()
+          || resource.data.owner_id == request.auth.uid
+        ));
+      allow create: if isValidId(documentId) && isActiveStaff()
+        && validStr(request.resource.data.title, 1, 250)
+        && (isSuperAdmin() || isAdmin()
+            || request.resource.data.owner_id == currentStaffId()
+            || request.resource.data.owner_id == request.auth.uid);
+      allow update: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff()
+            && (resource.data.owner_id == currentStaffId() || resource.data.owner_id == request.auth.uid)
+            && request.resource.data.owner_id == resource.data.owner_id);
+      allow delete: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff()
+            && (resource.data.owner_id == currentStaffId() || resource.data.owner_id == request.auth.uid));
+    }
+
+    match /drive_items/{driveItemId} {
+      allow get, list: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && (
+          resource.data.uploaded_by == currentStaffId()
+          || resource.data.uploaded_by == request.auth.uid
+          || (('is_shared' in resource.data) && resource.data.is_shared == true)
+        ));
+      allow create: if isValidId(driveItemId) && isActiveStaff()
+        && validStr(request.resource.data.name, 1, 250)
+        && request.resource.data.item_type in ['file', 'folder']
+        && (isSuperAdmin() || isAdmin()
+            || request.resource.data.uploaded_by == currentStaffId()
+            || request.resource.data.uploaded_by == request.auth.uid);
+      allow update: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff()
+            && (resource.data.uploaded_by == currentStaffId() || resource.data.uploaded_by == request.auth.uid)
+            && request.resource.data.uploaded_by == resource.data.uploaded_by);
+      allow delete: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff()
+            && (resource.data.uploaded_by == currentStaffId() || resource.data.uploaded_by == request.auth.uid));
+    }
+
+    match /notifications/{notificationId} {
+      allow get, list: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && (
+          resource.data.user_id == currentStaffId()
+          || resource.data.user_id == request.auth.uid
+          || (('recipient_manager_id' in resource.data) && resource.data.recipient_manager_id == currentStaffId())
+        ));
+      allow create: if isValidId(notificationId) && isActiveStaff()
+        && validStr(request.resource.data.title, 1, 200)
+        && validStr(request.resource.data.body, 1, 2000)
+        && request.resource.data.is_read is bool
+        && validOptStr(request.resource.data, 'message', 2000)
+        && validOptStr(request.resource.data, 'recipient_manager_id', 128)
+        && validOptStr(request.resource.data, 'application_id', 128)
+        && validOptStr(request.resource.data, 'application_number', 40)
+        && validOptStr(request.resource.data, 'related_status', 40)
+        && validOptStr(request.resource.data, 'event_id', 160)
+        && (
+          (request.resource.data.type in ['application_review', 'application_awaiting_payment', 'application_completed'])
+            ? isSuperAdmin()
+            : (isSuperAdmin() || isAdmin()
+                || request.resource.data.user_id == currentStaffId()
+                || request.resource.data.user_id == request.auth.uid)
+        );
+      allow update: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff()
+            && (
+              resource.data.user_id == currentStaffId()
+              || resource.data.user_id == request.auth.uid
+              || (('recipient_manager_id' in resource.data) && resource.data.recipient_manager_id == currentStaffId())
+            )
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_read', 'read_at'])
+            && request.resource.data.is_read is bool
+            && validOptStr(request.resource.data, 'read_at', 40));
+      allow delete: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && (
+          resource.data.user_id == currentStaffId()
+          || resource.data.user_id == request.auth.uid
+          || (('recipient_manager_id' in resource.data) && resource.data.recipient_manager_id == currentStaffId())
+        ));
+    }
+
+    match /tasks/{taskId} {
+      allow get, list: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && (resource.data.assigned_to == currentStaffId() || resource.data.created_by == currentStaffId()));
+      allow create: if isValidId(taskId) && isActiveStaff() && isValidTaskBase(request.resource.data)
+        && (isSuperAdmin() || isAdmin() || request.resource.data.created_by == currentStaffId());
+      allow update: if createdAtImmutable() && isValidTaskBase(request.resource.data) && (
+        isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && (resource.data.assigned_to == currentStaffId() || resource.data.created_by == currentStaffId()))
+      );
+      allow delete: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && resource.data.created_by == currentStaffId());
+    }
+
+    match /sms_logs/{smsId} {
+      allow get, list: if isPrivilegedFinanceRead()
+        || (isActiveStaff() && resource.data.sent_by == currentStaffId());
+      allow create: if isValidId(smsId) && isActiveStaff()
+        && validStr(request.resource.data.recipient_phone, 3, 40)
+        && validStr(request.resource.data.message_body, 1, 2000)
+        && request.resource.data.status in ['pending', 'sent', 'failed', 'retrying']
+        && (isPrivilegedFinanceRead() || request.resource.data.sent_by == currentStaffId());
+      allow update: if isSuperAdmin() || isAdmin();
+      allow delete: if isSuperAdmin();
+    }
+
+    match /user_preferences/{prefId} {
+      allow get, list: if isSuperAdmin()
+        || (isActiveStaff() && (resource.data.user_id == currentStaffId() || resource.data.user_id == request.auth.uid));
+      allow create, update: if isValidId(prefId) && (
+        isSuperAdmin()
+        || (isActiveStaff() && (request.resource.data.user_id == currentStaffId() || request.resource.data.user_id == request.auth.uid))
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // =========================================================
+    // 8. SECURITY, AUDIT LOGS & SYSTEM METADATA
+    // =========================================================
+
+    match /approved_devices/{deviceId} {
+      allow get, list: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && (resource.data.user_id == request.auth.uid || resource.data.user_id == currentStaffId()));
+      allow create: if isValidId(deviceId) && isActiveStaff()
+        && request.resource.data.status in ['approved', 'pending']
+        && (isSuperAdmin() || isAdmin()
+            || request.resource.data.user_id == request.auth.uid
+            || request.resource.data.user_id == currentStaffId());
+      allow update: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff()
+            && (resource.data.user_id == request.auth.uid || resource.data.user_id == currentStaffId())
+            && resource.data.status != 'blocked'
+            && resource.data.status != 'revoked'
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.user_id == resource.data.user_id);
+      allow delete: if isSuperAdmin() || isAdmin();
+    }
+
+    // Immutable Audit Trails — NEVER allow update or delete; list queries use denormalized manager_id
+    match /activity_logs/{logId} {
+      allow list: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && (
+          resource.data.user_id == currentStaffId()
+          || resource.data.user_id == request.auth.uid
+          || resource.data.manager_id == currentStaffId()
+        ));
+      allow get: if isSuperAdmin() || isAdmin()
+        || (isActiveStaff() && (
+          resource.data.user_id == currentStaffId()
+          || resource.data.user_id == request.auth.uid
+          || resource.data.manager_id == currentStaffId()
+          || (resource.data.entity_type == 'client' && isClientOwner(resource.data.entity_id))
+        ));
+      allow create: if isValidId(logId) && isActiveStaff()
+        && validStr(request.resource.data.action, 1, 120)
+        && validStr(request.resource.data.entity_type, 1, 120)
+        && isIsoDateStr(request.resource.data.created_at)
+        && validOptStr(request.resource.data, 'manager_id', 128)
+        && (
+          (request.resource.data.action in ['stage_update', 'payment_confirmed'])
+            ? isSuperAdmin()
+            : (isSuperAdmin() || isAdmin() || isCashier()
+                || ((request.resource.data.user_id == currentStaffId()
+                     || request.resource.data.user_id == request.auth.uid)
+                    && (!('manager_id' in request.resource.data)
+                        || request.resource.data.manager_id == null
+                        || request.resource.data.manager_id == currentStaffId())))
+        );
+      allow update, delete: if false;
+    }
+
+    match /security_audit_logs/{logId} {
+      allow get, list: if isSuperAdmin() || isAdmin();
+      allow create: if isValidId(logId)
+        && (isSuperAdmin() || isAdmin())
+        && validStr(request.resource.data.action, 1, 120)
+        && isIsoDateStr(request.resource.data.created_at);
+      allow update, delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow get, list: if isSuperAdmin() || isAdmin();
+      allow create: if isValidId(logId)
+        && (isSuperAdmin() || isAdmin())
+        && validStr(request.resource.data.table_name, 1, 120)
+        && validStr(request.resource.data.action, 1, 120)
+        && isIsoDateStr(request.resource.data.created_at);
+      allow update, delete: if false;
+    }
+
+    match /system_metadata/{docId} {
+      allow get: if docId == 'passwords_registry' ? false
+        : (docId == 'deleted_registry' ? isAuthenticated()
+          : (docId == 'auth_bans' || docId == 'partition_stats' ? isActiveStaff()
+            : isSuperAdmin()));
+      allow list: if isSuperAdmin() || isAdmin();
+      allow create, update: if docId == 'passwords_registry'
+        ? false
+        : (isSuperAdmin() || isAdmin());
+      allow delete: if docId == 'passwords_registry'
+        ? isSuperAdmin()
+        : (isSuperAdmin() || isAdmin());
+    }
+
+    match /system_settings/{settingId} {
+      allow get, list: if isActiveStaff();
+      allow create, update, delete: if isSuperAdmin() || isAdmin();
     }
   }
 }
-

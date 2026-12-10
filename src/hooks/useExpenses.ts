@@ -54,19 +54,28 @@ export function getCategoryInfo(cat: ExpenseCategory) {
 }
 
 import { useAuth } from '../contexts/AuthContext'
-import { isSuperAdminUser } from '../lib/authAccessControl'
+import { isSuperAdminOrAdmin, isSuperAdminUser } from '../lib/authAccessControl'
 
 export function useExpenses() {
   const { user, profile } = useAuth()
   const queryClient = useQueryClient()
   const [localList, setLocalList] = useState<Expense[]>(getLocalExpenses)
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const canAccessExpenses = Boolean(
+    user && profile && (isSuperAdminOrAdmin(profile, user?.email) || profile.role === 'cashier')
+  )
 
   useEffect(() => {
     const handleLocal = () => setLocalList(getLocalExpenses())
     window.addEventListener('crm_expenses_changed', handleLocal)
 
-    // Realtime listener
+    if (!canAccessExpenses) {
+      return () => {
+        window.removeEventListener('crm_expenses_changed', handleLocal)
+      }
+    }
+
+    // Realtime listener (privileged finance roles only)
     let unsubscribe: (() => void) | null = null
     try {
       const q = query(collection(db, 'expenses'), orderBy('date', 'desc'))
@@ -88,10 +97,11 @@ export function useExpenses() {
       window.removeEventListener('crm_expenses_changed', handleLocal)
       if (unsubscribe) unsubscribe()
     }
-  }, [queryClient])
+  }, [queryClient, canAccessExpenses])
 
-  const { data: expenses = localList, isLoading, refetch } = useQuery({
-    queryKey: ['expenses'],
+  const { data: expenses = canAccessExpenses ? localList : [], isLoading, refetch } = useQuery({
+    queryKey: ['expenses', canAccessExpenses],
+    enabled: canAccessExpenses,
     queryFn: async () => {
       try {
         const q = query(collection(db, 'expenses'), orderBy('date', 'desc'))
@@ -104,7 +114,7 @@ export function useExpenses() {
         return getLocalExpenses()
       }
     },
-    initialData: localList,
+    initialData: canAccessExpenses ? localList : [],
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   })

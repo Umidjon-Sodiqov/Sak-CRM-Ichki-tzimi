@@ -1,23 +1,28 @@
-import { collection, doc, getDocs, setDoc } from 'firebase/firestore'
-import { db, sanitizeForFirestore } from './firebase'
+import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore'
+import { auth, db, sanitizeForFirestore } from './firebase'
 import { toSafeTimeMs } from './dateUtils'
-import { getAuthBansFromCloud, isUserMatchedInBans } from './authAccessControl'
 import type { Client, Payment } from '../types'
 import { getDeletedServiceIds, normalizeServiceName, type ServiceDefinition } from './services'
 
-/**
- * Auto-synchronization service between local storage backups and Firestore
- * Ensures that any data entered locally or on client-side gets uploaded to Cloud Firestore
- * and made available across all browsers, public preview links, and devices.
- */
 class CloudSyncManager {
   private hasSynced = false
 
   public async syncAllToCloud() {
     if (this.hasSynced) return
+    if (!auth.currentUser) return
     this.hasSynced = true
 
     try {
+      // Only run global background sync for Super Admin / Admin
+      const roleSnap = await getDoc(doc(db, 'user_roles', auth.currentUser.uid)).catch(() => null)
+      const role = roleSnap?.exists() ? String(roleSnap.data()?.role || '') : ''
+      const isPrimaryAdmin =
+        auth.currentUser.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' &&
+        auth.currentUser.emailVerified
+      if (!isPrimaryAdmin && role !== 'super_admin' && role !== 'admin') {
+        return
+      }
+
       await Promise.allSettled([
         this.syncClientsToFirestore(),
         this.syncStaffToFirestore(),
@@ -66,52 +71,10 @@ class CloudSyncManager {
 
   private async syncStaffToFirestore() {
     try {
-      const bans = await getAuthBansFromCloud()
-      const rawUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      const rawStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-
-      // 1. Purge any banned or deleted users from local storage
-      const localUsers = rawUsers.filter((u: any) => !isUserMatchedInBans(u, bans).banned)
-      const localStaff = rawStaff.filter((s: any) => !isUserMatchedInBans(s, bans).banned)
-
-      if (localUsers.length !== rawUsers.length) {
-        localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
-      }
-      if (localStaff.length !== rawStaff.length) {
-        localStorage.setItem('crm_local_staff', JSON.stringify(localStaff))
-      }
-
-      // 2. Read cloud profiles
-      const snap = await getDocs(collection(db, 'profiles'))
-      const cloudMap = new Map<string, any>()
-      snap.docs.forEach((d) => cloudMap.set(d.id, d.data()))
-
-      // 3. Keep local in sync with cloud - Purge any users deleted in cloud
-      const activeCloudUsers = localUsers.filter((user: any) => {
-        if (!user.id) return false
-        const cloudProf = cloudMap.get(user.id)
-        if (!cloudProf) return false
-        if (cloudProf.is_active === false || cloudProf.deleted_at || cloudProf.is_deleted) return false
-        return true
-      })
-
-      const activeCloudStaff = localStaff.filter((staff: any) => {
-        if (!staff.id) return false
-        const cloudProf = cloudMap.get(staff.id)
-        if (!cloudProf) return false
-        if (cloudProf.is_active === false || cloudProf.deleted_at || cloudProf.is_deleted) return false
-        return true
-      })
-
-      if (activeCloudUsers.length !== localUsers.length) {
-        localStorage.setItem('crm_local_users', JSON.stringify(activeCloudUsers))
-      }
-      if (activeCloudStaff.length !== localStaff.length) {
-        localStorage.setItem('crm_local_staff', JSON.stringify(activeCloudStaff))
-      }
-    } catch (e) {
-      console.warn('Could not sync staff to firestore:', e)
-    }
+      localStorage.removeItem('crm_local_users')
+      localStorage.removeItem('crm_local_staff')
+      localStorage.removeItem('crm_passwords_registry')
+    } catch {}
   }
 
   private async syncServicesToFirestore() {

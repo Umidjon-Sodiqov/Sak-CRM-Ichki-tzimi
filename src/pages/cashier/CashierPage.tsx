@@ -8,7 +8,7 @@ import {
 import { collection, doc, getDocs, updateDoc, setDoc, onSnapshot, query, orderBy } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
-import { isSuperAdminUser } from '../../lib/authAccessControl'
+import { isSuperAdminUser, isSuperAdminOrAdmin } from '../../lib/authAccessControl'
 import { formatUzbekCurrency } from '../../lib/services'
 import { soundNotifier, SoundPreset } from '../../lib/sound'
 import { computeManagerCommissions } from '../../lib/commission'
@@ -50,6 +50,7 @@ export default function CashierPage() {
   const qc = useQueryClient()
 
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const isPrivilegedFinance = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
 
   // High-level Kassa Mode
   const [kassaMode, setKassaMode] = useState<KassaMode>('clients')
@@ -123,7 +124,8 @@ export default function CashierPage() {
 
   // Fetch clients for cashier terminal
   const { data: clients, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ['cashier-clients'],
+    queryKey: ['cashier-clients', isPrivilegedFinance],
+    enabled: Boolean(user && profile && isPrivilegedFinance),
     queryFn: async () => {
       try {
         const snap = await getDocs(collection(db, 'clients'))
@@ -146,7 +148,7 @@ export default function CashierPage() {
 
   // Realtime subscription for instant updates on clients table
   useEffect(() => {
-    if (!user) return
+    if (!user || !profile || !isPrivilegedFinance) return
     let isFirst = true
     const q = query(collection(db, 'clients'), orderBy('created_at', 'desc'))
     const unsubscribe = onSnapshot(

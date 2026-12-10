@@ -17,6 +17,7 @@ import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import Modal from '../../components/ui/Modal'
 import { soundNotifier } from '../../lib/sound'
+import { isSuperAdminOrAdmin } from '../../lib/authAccessControl'
 
 type DeviceStatus = 'pending' | 'approved' | 'blocked' | 'revoked'
 type TabId = 'overview' | 'devices' | 'policies' | 'audit' | 'backup'
@@ -90,8 +91,13 @@ export default function SecurityDashboard() {
   })
   const [isExportingBackup, setIsExportingBackup] = useState(false)
 
-  // 1. Real-time Listeners for Devices and Audit Logs
+  // 1. Real-time Listeners for Devices and Audit Logs (Admin/Super Admin only)
+  const isAdminUser = isSuperAdminOrAdmin(profile, user?.email)
   useEffect(() => {
+    if (!user || !profile || !isAdminUser) {
+      setLoading(false)
+      return
+    }
     const unsubDevices = onSnapshot(
       collection(db, 'approved_devices'),
       (snap) => {
@@ -126,7 +132,7 @@ export default function SecurityDashboard() {
       unsubDevices()
       unsubAudit()
     }
-  }, [])
+  }, [user, profile, isAdminUser])
 
   // 2. Computed Security Statistics & Score
   const stats = useMemo(() => {

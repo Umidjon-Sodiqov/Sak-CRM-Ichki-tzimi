@@ -20,6 +20,7 @@ import {
     updateDoc,
     query,
     orderBy,
+    where,
 } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
@@ -28,6 +29,8 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { EmptyState } from "../../components/ui/States";
 import { useAuth } from "../../contexts/AuthContext";
 import { useI18n } from "../../i18n";
+import { isSuperAdminOrAdmin } from "../../lib/authAccessControl";
+import { toSafeTimeMs } from "../../lib/dateUtils";
 import { buildStoragePath, downloadStoredFile, openStoredFile } from "../../lib/storage";
 import type { Document } from "../../types";
 
@@ -71,9 +74,12 @@ const RECOMMENDATIONS = [
 
 export default function DocumentsPage() {
     const { t } = useI18n();
-    const { user } = useAuth();
+    const { user, profile } = useAuth();
     const qc = useQueryClient();
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const staffId = profile?.id || (user as any)?.uid || "";
+    const authUid = (user as any)?.uid || "";
+    const isAdmin = isSuperAdminOrAdmin(profile, user?.email);
 
     const [search, setSearch] = useState("");
     const [addOpen, setAddOpen] = useState(false);
@@ -90,11 +96,35 @@ export default function DocumentsPage() {
         isLoading,
         error,
     } = useQuery({
-        queryKey: ["documents", search],
+        queryKey: ["documents", search, staffId, isAdmin],
+        enabled: Boolean(user && profile),
         queryFn: async () => {
             try {
-                const snap = await getDocs(query(collection(db, "documents"), orderBy("created_at", "desc")));
-                let data = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Document));
+                let data: Document[] = [];
+                const docsRef = collection(db, "documents");
+                if (isAdmin) {
+                    const snap = await getDocs(query(docsRef, orderBy("created_at", "desc")));
+                    data = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Document));
+                } else {
+                    const queries = [
+                        getDocs(query(docsRef, where("owner_id", "==", staffId))),
+                        getDocs(query(docsRef, where("is_public", "==", true))),
+                    ];
+                    if (authUid && authUid !== staffId) {
+                        queries.push(getDocs(query(docsRef, where("owner_id", "==", authUid))));
+                    }
+                    const snaps = await Promise.all(queries);
+                    const seen = new Set<string>();
+                    snaps.forEach((s) => {
+                        s.docs.forEach((d) => {
+                            if (!seen.has(d.id)) {
+                                seen.add(d.id);
+                                data.push({ id: d.id, ...d.data() } as Document);
+                            }
+                        });
+                    });
+                    data.sort((a, b) => toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at));
+                }
                 data = data.filter((d) => !(d as any).deleted_at);
                 if (search) {
                     data = data.filter((d) => d.title.toLowerCase().includes(search.toLowerCase()));
@@ -138,8 +168,8 @@ export default function DocumentsPage() {
 
         setUploading(true);
         try {
-            const uid = (user as any)?.uid || (user as any)?.id || 'user_anon';
-            const path = buildStoragePath(uid, file);
+            const ownerId = profile?.id || (user as any)?.uid || (user as any)?.id || "user_anon";
+            const path = buildStoragePath(ownerId, file);
             const newDoc = {
                 title: formData.title,
                 description: formData.description || null,
@@ -148,7 +178,7 @@ export default function DocumentsPage() {
                 file_type: file.type,
                 file_size: file.size,
                 is_public: formData.is_public,
-                owner_id: uid,
+                owner_id: ownerId,
                 created_at: new Date().toISOString(),
             };
 

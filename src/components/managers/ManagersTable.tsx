@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useRef } from 'react'
 import {
   Search, RefreshCw, LayoutGrid, List, MoreHorizontal, Eye, Edit2, Key,
   Copy, Check, Ban, CheckCircle2, Trash2, Shield, Phone, Calendar,
-  ChevronLeft, ChevronRight, Sparkles, SlidersHorizontal, Clock, Users
+  ChevronLeft, ChevronRight, Sparkles, SlidersHorizontal, Clock, Users, Link2
 } from 'lucide-react'
 import { subDays } from 'date-fns'
 import type { Profile, UserRole } from '../../types'
@@ -23,16 +23,16 @@ interface ManagersTableProps {
   isSuperAdmin: boolean
   currentUserId?: string
   selectedManagerId: string | null
-  showAllPasswords: boolean
   copiedKey: string | null
   onRefetch: () => void
   onSelectManager: (managerId: string) => void
   onOpenFinancialReport: (managerId: string) => void
   onEdit: (profile: Profile) => void
   onChangePassword: (profile: Profile) => void
+  onLinkAuth: (profile: Profile) => void
   onToggleBlock: (profile: Profile) => void
   onDelete: (profile: Profile) => void
-  onCopyCredentials: (email: string, pass: string, name: string, id: string) => void
+  onCopyLogin: (email: string, name: string, id: string) => void
 }
 
 export default function ManagersTable({
@@ -42,16 +42,16 @@ export default function ManagersTable({
   isSuperAdmin,
   currentUserId,
   selectedManagerId,
-  showAllPasswords,
   copiedKey,
   onRefetch,
   onSelectManager,
   onOpenFinancialReport,
   onEdit,
   onChangePassword,
+  onLinkAuth,
   onToggleBlock,
   onDelete,
-  onCopyCredentials,
+  onCopyLogin,
 }: ManagersTableProps) {
   const [statusTab, setStatusTab] = useState<StatusFilterTab>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -422,7 +422,7 @@ export default function ManagersTable({
               </thead>
               <tbody className="divide-y divide-[#F1F3F9] dark:divide-slate-800/80 text-[13px]">
                 {paginatedRows.map((row, idx) => {
-                  const { profile, stats, statusCategory, commissionRate, displayEmail, displayPassword } = row
+                  const { profile, stats, statusCategory, commissionRate, displayEmail, authLinked } = row
                   const rowNumber = (page - 1) * pageSize + idx + 1
                   const isCurrent = profile.id === currentUserId
                   const isSelected = selectedManagerId === profile.id
@@ -476,15 +476,22 @@ export default function ManagersTable({
                                   Siz
                                 </span>
                               )}
+                              {isSuperAdmin && statusCategory !== 'blocked' && (
+                                <span
+                                  className={clsx(
+                                    'px-1.5 py-0.5 rounded text-[9.5px] font-semibold',
+                                    authLinked
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-amber-50 text-amber-700'
+                                  )}
+                                >
+                                  {authLinked ? 'Auth ulangan' : 'Auth ulanmagan'}
+                                </span>
+                              )}
                             </div>
-                            {isSuperAdmin && showAllPasswords && (
-                              <div className="flex items-center gap-1.5 mt-0.5 text-[10.5px] text-[#78819B]">
-                                <span className="truncate max-w-[140px]">{displayEmail}</span>
-                                <code className="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono">
-                                  {displayPassword}
-                                </code>
-                              </div>
-                            )}
+                            <p className="text-[10.5px] text-[#78819B] truncate max-w-[180px] mt-0.5">
+                              {displayEmail || 'Email kiritilmagan'}
+                            </p>
                           </div>
                         </div>
                       </td>
@@ -618,7 +625,7 @@ export default function ManagersTable({
                   <div className="flex items-center justify-between pt-2 border-t border-[#F0F2F8] dark:border-slate-800">
                     <div className="text-[11px] text-[#78819B] flex items-center gap-1 truncate">
                       <Phone size={11} />
-                      <span className="truncate">{profile.phone || displayEmail}</span>
+                      <span className="truncate">{profile.phone || displayEmail || 'Email kiritilmagan'}</span>
                     </div>
                     {renderStatusBadge(statusCategory)}
                   </div>
@@ -748,9 +755,8 @@ export default function ManagersTable({
               <button
                 type="button"
                 onClick={() => {
-                  onCopyCredentials(
+                  onCopyLogin(
                     activeMenuRow.displayEmail,
-                    activeMenuRow.displayPassword,
                     activeMenuRow.profile.full_name,
                     activeMenuRow.profile.id
                   )
@@ -763,8 +769,22 @@ export default function ManagersTable({
                 ) : (
                   <Copy size={14} className="text-[#78819B]" />
                 )}
-                <span>Login va parolni nusxalash</span>
+                <span>Loginni nusxalash</span>
               </button>
+
+              {!activeMenuRow.authLinked && activeMenuRow.statusCategory !== 'blocked' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLinkAuth(activeMenuRow.profile)
+                    setOpenMenu(null)
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left font-semibold text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors"
+                >
+                  <Link2 size={14} />
+                  <span>Firebase Auth ga ulash</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -775,7 +795,7 @@ export default function ManagersTable({
                 className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left font-medium text-[#151A35] dark:text-slate-200 hover:bg-[#F4F6FC] dark:hover:bg-slate-800/70 transition-colors"
               >
                 <Key size={14} className="text-[#F59E0B]" />
-                <span>Parolni o'zgartirish</span>
+                <span>Parolni tiklash</span>
               </button>
 
               {activeMenuRow.profile.id !== currentUserId && (

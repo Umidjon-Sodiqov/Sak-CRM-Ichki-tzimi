@@ -4,36 +4,67 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { initializeApp, getApps, getApp } from 'firebase/app'
+import type { Server } from 'node:http'
+import { FirestoreRestClient, type FirestoreRestDoc, type FirestoreRestWriteOp } from './serverFirestoreRest.js'
 import {
-  getFirestore,
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  setDoc,
-  addDoc,
-  updateDoc,
-  runTransaction,
-} from 'firebase/firestore'
+  buildManagerStageNotification,
+  buildStatusHistoryPayload,
+  formatApplicationNumber,
+  resolveApplicationStage,
+  validateStageTransition,
+} from './src/lib/applicationWorkflow.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
 const firebaseConfig = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8')
-)
-const fbApp = !getApps().length ? initializeApp(firebaseConfig) : getApp()
-const db = getFirestore(fbApp, firebaseConfig.firestoreDatabaseId)
+) as {
+  projectId: string
+  appId: string
+  apiKey: string
+  authDomain?: string
+  firestoreDatabaseId: string
+}
+
+const restDb = new FirestoreRestClient(firebaseConfig.projectId, firebaseConfig.firestoreDatabaseId)
+const PRIMARY_SUPER_ADMIN_EMAIL = 'umidjonsodiqov550@gmail.com'
+const IS_PRODUCTION = process.env.NODE_ENV === 'production'
 
 const SESSION_COOKIE_NAME = 'sak_session'
 const SESSION_TTL_MS = 15 * 60 * 1000
-const SESSION_SECRET =
-  process.env.SESSION_SECRET ||
-  crypto
-    .createHmac('sha256', 'sak-prime-travel-session-key-v1')
-    .update(`${firebaseConfig.projectId}:${firebaseConfig.apiKey}:${firebaseConfig.appId}`)
-    .digest('hex')
+// Ephemeral per-process HMAC signing key — Firebase ID tokens remain the primary verified credential.
+const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex')
+
+const EXACT_ALLOWED_ORIGINS = new Set<string>([
+  'https://sak-crm-ichki-tzimi.vercel.app',
+  'http://localhost:3000',
+  'http://localhost:5173',
+  'http://127.0.0.1:3000',
+  'http://127.0.0.1:5173',
+])
+
+function isAllowedOrigin(origin: string): boolean {
+  const clean = origin.trim().replace(/\/+$/, '')
+  if (!clean) return false
+  if (EXACT_ALLOWED_ORIGINS.has(clean)) return true
+  if (!IS_PRODUCTION) {
+    try {
+      const parsed = new URL(clean)
+      if (
+        parsed.protocol === 'https:' &&
+        (parsed.hostname.endsWith('.run.app') ||
+          parsed.hostname.endsWith('.web.app') ||
+          parsed.hostname.endsWith('.firebaseapp.com'))
+      ) {
+        return true
+      }
+    } catch {
+      return false
+    }
+  }
+  return false
+}
 
 interface SessionPayload {
   uid: string
@@ -44,6 +75,7 @@ interface SessionPayload {
 
 interface VerifiedUser {
   id: string
+  uid: string
   email: string | null
   full_name: string
   role: 'super_admin' | 'admin' | 'manager' | 'cashier' | 'employee'
@@ -51,6 +83,7 @@ interface VerifiedUser {
 
 interface AuthedRequest extends Request {
   verifiedUser?: VerifiedUser
+  firebaseIdToken?: string
 }
 
 function base64UrlEncode(input: string | Buffer): string {
@@ -64,7 +97,7 @@ function base64UrlDecode(input: string): string {
 function signSessionToken(payload: SessionPayload): string {
   const encoded = base64UrlEncode(JSON.stringify(payload))
   const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', EPHEMERAL_SIGNING_KEY)
     .update(encoded)
     .digest('base64url')
   return `${encoded}.${sig}`
@@ -78,7 +111,7 @@ function verifySessionToken(token: string): SessionPayload | null {
   if (!encoded || !sig) return null
 
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', EPHEMERAL_SIGNING_KEY)
     .update(encoded)
     .digest('base64url')
 
@@ -111,18 +144,32 @@ function parseCookies(cookieHeader?: string): Record<string, string> {
   return result
 }
 
-function extractSessionToken(req: Request): string | null {
+function extractTokens(req: Request): { sessionToken: string | null; firebaseIdToken: string | null } {
+  const fbHeader = req.headers['x-firebase-id-token']
+  let firebaseIdToken = typeof fbHeader === 'string' && fbHeader.trim() ? fbHeader.trim() : null
+
+  let bearerToken: string | null = null
   const authHeader = req.headers.authorization
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const t = authHeader.slice(7).trim()
-    if (t) return t
+    if (t) bearerToken = t
   }
-  const headerToken = req.headers['x-session-token']
-  if (typeof headerToken === 'string' && headerToken.trim()) {
-    return headerToken.trim()
-  }
+
+  const headerSession = req.headers['x-session-token']
   const cookies = parseCookies(req.headers.cookie)
-  return cookies[SESSION_COOKIE_NAME] || null
+  const cookieSession = cookies[SESSION_COOKIE_NAME] || null
+
+  // Firebase Auth ID tokens are 3-segment JWTs; HMAC session tokens are 2-segment strings
+  if (!firebaseIdToken && bearerToken && bearerToken.split('.').length === 3) {
+    firebaseIdToken = bearerToken
+  }
+
+  const sessionToken =
+    (typeof headerSession === 'string' && headerSession.trim() ? headerSession.trim() : null) ||
+    (bearerToken && bearerToken.split('.').length === 2 ? bearerToken : null) ||
+    cookieSession
+
+  return { sessionToken, firebaseIdToken }
 }
 
 function cleanDigits(val?: string | null): string {
@@ -133,34 +180,42 @@ function normalizeStr(val?: string | null): string {
   return (val || '').trim().toLowerCase().replace(/[\s_.-]+/g, '')
 }
 
-async function isUserBannedOrDeleted(params: {
-  id?: string | null
-  email?: string | null
-  fullName?: string | null
-  phone?: string | null
-  loginOrEmail?: string | null
-}): Promise<{ blocked: boolean; reason?: string }> {
+async function isUserBannedOrDeleted(
+  params: {
+    id?: string | null
+    email?: string | null
+    fullName?: string | null
+    phone?: string | null
+    loginOrEmail?: string | null
+  },
+  idToken: string
+): Promise<{ blocked: boolean; reason?: string }> {
   const emailLower = (params.email || '').trim().toLowerCase()
   const loginLower = (params.loginOrEmail || '').trim().toLowerCase()
   const phoneDigits = cleanDigits(params.phone)
   const normName = normalizeStr(params.fullName)
 
   try {
-    const delSnap = await getDoc(doc(db, 'system_metadata', 'deleted_registry'))
-    if (delSnap.exists()) {
-      const d = delSnap.data() as Record<string, unknown>
+    const delSnap = await restDb.getDoc('system_metadata', 'deleted_registry', idToken)
+    if (delSnap.exists) {
+      const d = delSnap.data
       const ids = Array.isArray(d.ids) ? (d.ids as string[]) : []
-      const emails = Array.isArray(d.emails) ? (d.emails as string[]) : []
-      const usernames = Array.isArray(d.usernames) ? (d.usernames as string[]) : []
+      const emails = Array.isArray(d.emails) ? (d.emails as string[]).map((e) => e.toLowerCase()) : []
+      const usernames = Array.isArray(d.usernames) ? (d.usernames as string[]).map((u) => u.toLowerCase()) : []
       const phones = Array.isArray(d.phones) ? (d.phones as string[]) : []
 
-      const prefix = emailLower ? emailLower.split('@')[0] : loginLower.split('@')[0]
+      // Strict exact matching only — never block one email domain (e.g. rayxona@crm.uz)
+      // because another record with a different domain (e.g. rayxona@sak) shared the local prefix.
+      const bareLoginOnly = !emailLower && loginLower && !loginLower.includes('@')
       if (
         (params.id && ids.includes(params.id)) ||
         (emailLower && emails.includes(emailLower)) ||
-        (loginLower && emails.includes(loginLower)) ||
-        (prefix && (usernames.includes(prefix) || emails.includes(`${prefix}@crm.uz`) || emails.includes(`${prefix}@crm.local`))) ||
-        (phoneDigits.length >= 7 && phones.some((p) => p.endsWith(phoneDigits) || phoneDigits.endsWith(p)))
+        (loginLower && loginLower.includes('@') && emails.includes(loginLower)) ||
+        (bareLoginOnly && usernames.includes(loginLower)) ||
+        (phoneDigits.length >= 7 && phones.some((p) => {
+          const pd = cleanDigits(p)
+          return pd.length >= 7 && (pd === phoneDigits || pd.endsWith(phoneDigits) || phoneDigits.endsWith(pd))
+        }))
       ) {
         return {
           blocked: true,
@@ -171,9 +226,9 @@ async function isUserBannedOrDeleted(params: {
   } catch {}
 
   try {
-    const bansSnap = await getDoc(doc(db, 'system_metadata', 'auth_bans'))
-    if (bansSnap.exists()) {
-      const bans = bansSnap.data() as Record<string, Record<string, { action?: string }>>
+    const bansSnap = await restDb.getDoc('system_metadata', 'auth_bans', idToken)
+    if (bansSnap.exists) {
+      const bans = bansSnap.data as Record<string, Record<string, { id?: string; email?: string; action?: string }>>
       const blockedIds = bans.blocked_ids || {}
       const blockedEmails = bans.blocked_emails || {}
       const blockedUsernames = bans.blocked_usernames || {}
@@ -183,27 +238,24 @@ async function isUserBannedOrDeleted(params: {
       if (params.id && blockedIds[params.id]) {
         return { blocked: true, reason: "Sizning hisobingiz administrator tomonidan bloklangan." }
       }
-      if (emailLower) {
-        const prefix = emailLower.split('@')[0]
-        if (blockedEmails[emailLower] || blockedUsernames[prefix]) {
-          return { blocked: true, reason: "Sizning hisobingiz administrator tomonidan bloklangan." }
-        }
+      if (emailLower && blockedEmails[emailLower]) {
+        return { blocked: true, reason: "Sizning hisobingiz administrator tomonidan bloklangan." }
       }
-      if (loginLower) {
-        const prefix = loginLower.split('@')[0]
-        if (blockedEmails[loginLower] || blockedUsernames[prefix]) {
-          return { blocked: true, reason: "Sizning hisobingiz administrator tomonidan bloklangan." }
-        }
+      if (loginLower && loginLower.includes('@') && blockedEmails[loginLower]) {
+        return { blocked: true, reason: "Sizning hisobingiz administrator tomonidan bloklangan." }
+      }
+      if (!emailLower && loginLower && !loginLower.includes('@') && blockedUsernames[loginLower]) {
+        return { blocked: true, reason: "Sizning hisobingiz administrator tomonidan bloklangan." }
       }
       if (phoneDigits.length >= 7) {
         for (const [bp] of Object.entries(blockedPhones)) {
           const bd = cleanDigits(bp)
-          if (bd && (bd === phoneDigits || bd.endsWith(phoneDigits) || phoneDigits.endsWith(bd))) {
+          if (bd.length >= 7 && (bd === phoneDigits || bd.endsWith(phoneDigits) || phoneDigits.endsWith(bd))) {
             return { blocked: true, reason: "Sizning hisobingiz administrator tomonidan bloklangan." }
           }
         }
       }
-      if (normName && normName.length >= 3 && blockedNames[normName]) {
+      if (!emailLower && !params.id && normName && normName.length >= 3 && blockedNames[normName]) {
         return { blocked: true, reason: "Sizning hisobingiz administrator tomonidan bloklangan." }
       }
     }
@@ -212,71 +264,264 @@ async function isUserBannedOrDeleted(params: {
   return { blocked: false }
 }
 
-async function resolveLiveProfileByIdOrEmail(
-  uid: string,
-  email?: string | null
-): Promise<VerifiedUser | null> {
-  const byId = await getDoc(doc(db, 'profiles', uid))
-  if (byId.exists()) {
-    const data = byId.data() as Record<string, unknown>
-    if (data.is_active === false || data.is_deleted === true || data.deleted_at) {
-      return null
-    }
-    const banStatus = await isUserBannedOrDeleted({
-      id: byId.id,
-      email: (data.email as string) || email,
-      fullName: data.full_name as string,
-      phone: data.phone as string,
-    })
-    if (banStatus.blocked) return null
-    return {
-      id: byId.id,
-      email: ((data.email as string) || email || null) as string | null,
-      full_name: String(data.full_name || 'Xodim'),
-      role: (data.role as VerifiedUser['role']) || 'manager',
-    }
-  }
+interface ProfileResolutionOutcome {
+  user: VerifiedUser | null
+  failureCode?:
+    | 'ROLE_DOC_INACTIVE'
+    | 'PROFILE_INACTIVE_OR_DELETED'
+    | 'ACCOUNT_BANNED_OR_DELETED'
+    | 'FIRESTORE_RULES_DENIED'
+    | 'ROLE_NOT_LINKED'
+  failureMessage?: string
+}
 
-  if (email) {
-    const cleanEmail = email.trim().toLowerCase()
-    const snap = await getDocs(collection(db, 'profiles'))
-    for (const d of snap.docs) {
-      const data = d.data() as Record<string, unknown>
-      if (String(data.email || '').trim().toLowerCase() === cleanEmail) {
-        if (data.is_active === false || data.is_deleted === true || data.deleted_at) {
-          return null
-        }
-        const banStatus = await isUserBannedOrDeleted({
-          id: d.id,
-          email: cleanEmail,
-          fullName: data.full_name as string,
-          phone: data.phone as string,
-        })
-        if (banStatus.blocked) return null
+async function resolveLiveProfileDetailed(
+  uid: string,
+  email: string | null,
+  emailVerified: boolean,
+  idToken: string
+): Promise<ProfileResolutionOutcome> {
+  const cleanEmail = (email || '').trim().toLowerCase()
+  const isPrimarySuperAdmin = emailVerified && cleanEmail === PRIMARY_SUPER_ADMIN_EMAIL
+  let sawFirestore403 = false
+
+  // 1. Check authoritative UID-keyed role doc first
+  try {
+    const roleDoc = await restDb.getDoc('user_roles', uid, idToken)
+    if (roleDoc.exists) {
+      const rData = roleDoc.data
+      if (rData.is_active !== true || rData.is_deleted === true) {
         return {
-          id: d.id,
-          email: cleanEmail,
-          full_name: String(data.full_name || 'Xodim'),
-          role: (data.role as VerifiedUser['role']) || 'manager',
+          user: null,
+          failureCode: 'ROLE_DOC_INACTIVE',
+          failureMessage: "Foydalanuvchi roli faol emas yoki o'chirilgan.",
         }
       }
+      const staffId = String(rData.profile_id || uid).trim() || uid
+      const profDoc = await restDb.getDoc('profiles', staffId, idToken).catch((err) => {
+        if (err instanceof Error && err.message.includes('(403)')) sawFirestore403 = true
+        return null
+      })
+      if (profDoc && profDoc.exists) {
+        const pData = profDoc.data
+        if (pData.is_active === false || pData.is_deleted === true || pData.deleted_at) {
+          return {
+            user: null,
+            failureCode: 'PROFILE_INACTIVE_OR_DELETED',
+            failureMessage: "Xodim profili nofaol yoki o'chirilgan.",
+          }
+        }
+        const banStatus = await isUserBannedOrDeleted(
+          {
+            id: staffId,
+            email: (pData.email as string) || email,
+            fullName: pData.full_name as string,
+            phone: pData.phone as string,
+          },
+          idToken
+        )
+        if (banStatus.blocked) {
+          return {
+            user: null,
+            failureCode: 'ACCOUNT_BANNED_OR_DELETED',
+            failureMessage: banStatus.reason,
+          }
+        }
+        return {
+          user: {
+            id: staffId,
+            uid,
+            email: ((pData.email as string) || email || null) as string | null,
+            full_name: String(pData.full_name || 'Xodim'),
+            role: (rData.role as VerifiedUser['role']) || (pData.role as VerifiedUser['role']) || 'manager',
+          },
+        }
+      }
+
+      const banStatus = await isUserBannedOrDeleted({ id: staffId, email }, idToken)
+      if (banStatus.blocked) {
+        return {
+          user: null,
+          failureCode: 'ACCOUNT_BANNED_OR_DELETED',
+          failureMessage: banStatus.reason,
+        }
+      }
+      return {
+        user: {
+          id: staffId,
+          uid,
+          email,
+          full_name: isPrimarySuperAdmin ? 'Super Admin' : 'Xodim',
+          role: (rData.role as VerifiedUser['role']) || 'manager',
+        },
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('(403)')) sawFirestore403 = true
+  }
+
+  // 2. Fallback to profiles/{uid}
+  try {
+    const byId = await restDb.getDoc('profiles', uid, idToken)
+    if (byId.exists) {
+      const data = byId.data
+      if (data.is_active === false || data.is_deleted === true || data.deleted_at) {
+        return {
+          user: null,
+          failureCode: 'PROFILE_INACTIVE_OR_DELETED',
+          failureMessage: "Xodim profili nofaol yoki o'chirilgan.",
+        }
+      }
+      const banStatus = await isUserBannedOrDeleted(
+        {
+          id: byId.id,
+          email: (data.email as string) || email,
+          fullName: data.full_name as string,
+          phone: data.phone as string,
+        },
+        idToken
+      )
+      if (banStatus.blocked) {
+        return {
+          user: null,
+          failureCode: 'ACCOUNT_BANNED_OR_DELETED',
+          failureMessage: banStatus.reason,
+        }
+      }
+      return {
+        user: {
+          id: byId.id,
+          uid,
+          email: ((data.email as string) || email || null) as string | null,
+          full_name: String(data.full_name || 'Xodim'),
+          role: (data.role as VerifiedUser['role']) || 'manager',
+        },
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('(403)')) sawFirestore403 = true
+  }
+
+  // 3. Verified Primary Super Admin bootstrap lookup (permitted under rules via email_verified == true)
+  if (isPrimarySuperAdmin) {
+    try {
+      const docs = await restDb.listCollection('profiles', idToken)
+      const matched = docs.find(
+        (d) =>
+          String(d.data.email || '').trim().toLowerCase() === cleanEmail &&
+          d.data.is_active !== false &&
+          d.data.is_deleted !== true
+      )
+      if (matched) {
+        return {
+          user: {
+            id: matched.id,
+            uid,
+            email: cleanEmail,
+            full_name: String(matched.data.full_name || 'Super Admin'),
+            role: 'super_admin',
+          },
+        }
+      }
+    } catch {}
+    return {
+      user: {
+        id: uid,
+        uid,
+        email: cleanEmail,
+        full_name: 'Super Admin',
+        role: 'super_admin',
+      },
     }
   }
 
-  return null
+  return {
+    user: null,
+    failureCode: sawFirestore403 ? 'FIRESTORE_RULES_DENIED' : 'ROLE_NOT_LINKED',
+    failureMessage: sawFirestore403
+      ? "Firestore Security Rules ushbu UID uchun profil/rol o'qishni rad etdi (user_roles/{uid} biriktirilganini tekshiring)."
+      : "Ushbu Firebase Auth hisobi Firestore user_roles/{uid} bilan bog'lanmagan.",
+  }
+}
+
+async function resolveLiveProfileWithToken(
+  uid: string,
+  email: string | null,
+  emailVerified: boolean,
+  idToken: string
+): Promise<VerifiedUser | null> {
+  const outcome = await resolveLiveProfileDetailed(uid, email, emailVerified, idToken)
+  return outcome.user
 }
 
 function setSessionCookie(req: Request, res: Response, token: string): void {
   const isHttps =
     req.secure ||
     String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https'
-  res.cookie(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: isHttps ? 'none' : 'lax',
-    secure: isHttps,
-    maxAge: SESSION_TTL_MS,
-    path: '/',
-  })
+  const cookieAttrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+    'HttpOnly',
+    ...(isHttps ? ['Secure', 'SameSite=None', 'Partitioned'] : ['SameSite=Lax']),
+  ]
+  res.setHeader('Set-Cookie', cookieAttrs.join('; '))
+}
+
+async function verifyFirebaseIdTokenViaRest(
+  idToken: string
+): Promise<{ uid: string; email: string | null; emailVerified: boolean } | null> {
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseConfig.apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    )
+    if (!resp.ok) return null
+    const data = (await resp.json()) as {
+      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>
+    }
+    const u = data.users?.[0]
+    if (!u?.localId) return null
+    return {
+      uid: u.localId,
+      email: u.email || null,
+      emailVerified: Boolean(u.emailVerified),
+    }
+  } catch {
+    return null
+  }
+}
+
+async function verifyFirebaseEmailPasswordViaRest(
+  email: string,
+  password: string
+): Promise<{ uid: string; email: string; idToken: string; emailVerified: boolean } | null> {
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${firebaseConfig.apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, returnSecureToken: true }),
+      }
+    )
+    if (!resp.ok) return null
+    const data = (await resp.json()) as { localId?: string; email?: string; idToken?: string }
+    if (!data.localId || !data.idToken) return null
+    const lookup = await verifyFirebaseIdTokenViaRest(data.idToken)
+    return {
+      uid: data.localId,
+      email: data.email || email,
+      idToken: data.idToken,
+      emailVerified: Boolean(lookup?.emailVerified),
+    }
+  } catch {
+    return null
+  }
 }
 
 async function requireSession(
@@ -285,40 +530,60 @@ async function requireSession(
   next: NextFunction
 ): Promise<void> {
   try {
-    const token = extractSessionToken(req)
-    if (!token) {
+    const { sessionToken, firebaseIdToken } = extractTokens(req)
+    if (!firebaseIdToken) {
       res.status(401).json({
         ok: false,
-        code: 'UNAUTHENTICATED',
-        error: "Sessiya topilmadi yoki muddati tugagan. Iltimos, tizimga qaytadan kiring.",
+        code: 'FIREBASE_TOKEN_REQUIRED',
+        error: "Firebase autentifikatsiyasi talab qilinadi. Iltimos, tizimga qaytadan kiring.",
       })
       return
     }
 
-    const payload = verifySessionToken(token)
-    if (!payload) {
+    const fbUser = await verifyFirebaseIdTokenViaRest(firebaseIdToken)
+    if (!fbUser) {
       res.status(401).json({
         ok: false,
-        code: 'SESSION_INVALID',
-        error: "Sessiya yaroqsiz yoki muddati tugagan. Qaytadan tizimga kiring.",
+        code: 'FIREBASE_TOKEN_INVALID_OR_EXPIRED',
+        error: "Firebase ID tokeni yaroqsiz yoki muddati tugagan. Qaytadan tizimga kiring.",
       })
       return
     }
 
-    const liveUser = await resolveLiveProfileByIdOrEmail(payload.uid, payload.email)
-    if (!liveUser) {
+    const resolution = await resolveLiveProfileDetailed(
+      fbUser.uid,
+      fbUser.email,
+      fbUser.emailVerified,
+      firebaseIdToken
+    )
+    if (!resolution.user) {
       res.status(403).json({
         ok: false,
-        code: 'ACCOUNT_INACTIVE',
-        error: "Hisobingiz faol emas, bloklangan yoki tizimdan o'chirilgan.",
+        code: resolution.failureCode || 'ACCOUNT_INACTIVE',
+        error:
+          resolution.failureMessage ||
+          "Hisobingiz faol emas, bloklangan yoki tizimdan o'chirilgan.",
       })
       return
     }
 
-    req.verifiedUser = liveUser
+    if (sessionToken) {
+      const payload = verifySessionToken(sessionToken)
+      if (payload && payload.uid !== resolution.user.id && payload.uid !== fbUser.uid) {
+        res.status(401).json({
+          ok: false,
+          code: 'SESSION_USER_MISMATCH',
+          error: "Sessiya foydalanuvchisi mos kelmadi. Iltimos, qaytadan kiring.",
+        })
+        return
+      }
+    }
+
+    req.verifiedUser = resolution.user
+    req.firebaseIdToken = firebaseIdToken
     next()
   } catch (err) {
-    console.error('Auth verification error:', err)
+    console.error('Auth verification error:', err instanceof Error ? err.message : 'unknown')
     res.status(500).json({
       ok: false,
       error: "Foydalanuvchi huquqlarini tekshirishda server xatosi yuz berdi.",
@@ -339,109 +604,11 @@ function requireSuperAdmin(
     res.status(403).json({
       ok: false,
       code: 'FORBIDDEN_SUPER_ADMIN_ONLY',
-      error: "Ruxsat rad etildi: To'lovni faqat vakolatli Super Admin tasdiqlashi mumkin.",
+      error: "Ruxsat rad etildi: Ushbu amalni faqat vakolatli Super Admin bajarishi mumkin.",
     })
     return
   }
   next()
-}
-
-function matchesStaffRecord(record: Record<string, unknown>, cleanInput: string, inputDigits: string): boolean {
-  const rId = String(record.id || '').toLowerCase().trim()
-  const rEmail = String(record.email || '').toLowerCase().trim()
-  const rPhone = String(record.phone || '').replace(/\D/g, '')
-  const rName = String(record.full_name || record.fullName || '').toLowerCase().trim()
-  const rUsername = String(record.username || '').toLowerCase().trim()
-
-  if (rId && rId === cleanInput) return true
-  if (rEmail && rEmail === cleanInput) return true
-  if (rUsername && rUsername === cleanInput) return true
-  if (rEmail && rEmail.split('@')[0] === cleanInput.split('@')[0]) return true
-  if (rEmail && (rEmail === `${cleanInput}@crm.local` || rEmail === `${cleanInput}@crm.uz`)) return true
-  if (inputDigits.length >= 7 && rPhone && (rPhone.endsWith(inputDigits) || inputDigits.endsWith(rPhone))) return true
-
-  const cleanNoSpaces = cleanInput.replace(/[\s_.-]+/g, '')
-  const nameNoSpaces = rName.replace(/[\s_.-]+/g, '')
-  if (
-    nameNoSpaces &&
-    cleanNoSpaces.length >= 3 &&
-    (nameNoSpaces === cleanNoSpaces || nameNoSpaces.includes(cleanNoSpaces) || cleanNoSpaces.includes(nameNoSpaces))
-  ) {
-    return true
-  }
-  return false
-}
-
-function verifyStaffPassword(
-  record: Record<string, unknown>,
-  inputPass: string,
-  cloudReg: Record<string, string>,
-  cleanInput: string
-): boolean {
-  const candidates = [
-    record.id ? cloudReg[String(record.id)] : undefined,
-    record.email ? cloudReg[String(record.email).toLowerCase()] : undefined,
-    cloudReg[cleanInput],
-    record.full_name ? cloudReg[String(record.full_name).toLowerCase()] : undefined,
-  ].filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
-
-  for (const regVal of candidates) {
-    if (String(regVal).trim() === inputPass) return true
-  }
-
-  const storedPass = record.password ?? record.raw_password ?? record.pass ?? record.pin ?? record.rawPassword
-  if (storedPass !== undefined && storedPass !== null && String(storedPass).trim() !== '') {
-    return String(storedPass).trim() === inputPass
-  }
-
-  // Legacy accounts without stored password field
-  return inputPass === '123456' || inputPass === 'admin123' || inputPass === 'password'
-}
-
-async function verifyFirebaseIdTokenViaRest(
-  idToken: string
-): Promise<{ uid: string; email: string | null } | null> {
-  try {
-    const resp = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseConfig.apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
-      }
-    )
-    if (!resp.ok) return null
-    const data = (await resp.json()) as {
-      users?: Array<{ localId?: string; email?: string }>
-    }
-    const u = data.users?.[0]
-    if (!u?.localId) return null
-    return { uid: u.localId, email: u.email || null }
-  } catch {
-    return null
-  }
-}
-
-async function verifyFirebaseEmailPasswordViaRest(
-  email: string,
-  password: string
-): Promise<{ uid: string; email: string } | null> {
-  try {
-    const resp = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${firebaseConfig.apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, returnSecureToken: true }),
-      }
-    )
-    if (!resp.ok) return null
-    const data = (await resp.json()) as { localId?: string; email?: string }
-    if (!data.localId) return null
-    return { uid: data.localId, email: data.email || email }
-  } catch {
-    return null
-  }
 }
 
 class HttpError extends Error {
@@ -456,10 +623,82 @@ class HttpError extends Error {
 
 async function startServer() {
   const app = express()
+  app.set('trust proxy', 1)
+
+  // Secret-safe structured access logger for /api/* routes (never logs headers, tokens, or bodies)
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (!req.path.startsWith('/api')) {
+      next()
+      return
+    }
+    const startMs = Date.now()
+    res.on('finish', () => {
+      const durationMs = Date.now() - startMs
+      console.log(
+        JSON.stringify({
+          type: 'api_request',
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          durationMs,
+          timestamp: new Date().toISOString(),
+        })
+      )
+    })
+    next()
+  })
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const originHeader = req.headers.origin
+    res.setHeader('Vary', 'Origin')
+
+    if (typeof originHeader === 'string' && originHeader.trim()) {
+      const cleanOrigin = originHeader.trim()
+      if (!isAllowedOrigin(cleanOrigin)) {
+        if (
+          req.path.startsWith('/api') &&
+          (req.method === 'OPTIONS' ||
+            req.method === 'POST' ||
+            req.method === 'PUT' ||
+            req.method === 'PATCH' ||
+            req.method === 'DELETE')
+        ) {
+          res.status(403).json({ ok: false, code: 'CORS_ORIGIN_FORBIDDEN', error: 'Origin ruxsat etilmagan.' })
+          return
+        }
+        next()
+        return
+      }
+      res.setHeader('Access-Control-Allow-Origin', cleanOrigin)
+      res.setHeader('Access-Control-Allow-Credentials', 'true')
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, x-session-token, x-firebase-id-token'
+      )
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    }
+
+    if (req.method === 'OPTIONS' && req.path.startsWith('/api')) {
+      res.status(204).end()
+      return
+    }
+
+    next()
+  })
+
   app.use(express.json({ limit: '1mb' }))
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, status: 'healthy', timestamp: new Date().toISOString() })
+    res.json({
+      ok: true,
+      status: 'healthy',
+      runtime: 'node-express',
+      projectId: firebaseConfig.projectId,
+      databaseId: firebaseConfig.firestoreDatabaseId,
+      env: process.env.NODE_ENV || 'development',
+      uptimeSeconds: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+    })
   })
 
   // Issue verified server session from Firebase Auth ID token
@@ -476,7 +715,12 @@ async function startServer() {
         return
       }
 
-      const liveUser = await resolveLiveProfileByIdOrEmail(fbUser.uid, fbUser.email)
+      const liveUser = await resolveLiveProfileWithToken(
+        fbUser.uid,
+        fbUser.email,
+        fbUser.emailVerified,
+        idToken
+      )
       if (!liveUser) {
         res.status(403).json({
           ok: false,
@@ -500,127 +744,56 @@ async function startServer() {
     }
   })
 
-  // Issue verified server session from staff credentials (email/username/phone + password)
+  // Issue verified server session via Firebase Auth email/username + password
   app.post('/api/auth/login', async (req: Request, res: Response) => {
     try {
       const rawInput = typeof req.body?.identifier === 'string' ? req.body.identifier.trim() : ''
       const cleanInput = rawInput.toLowerCase()
       const cleanPassword = typeof req.body?.password === 'string' ? req.body.password.trim() : ''
-      const inputDigits = cleanDigits(cleanInput)
 
       if (!cleanInput || !cleanPassword) {
         res.status(400).json({ ok: false, error: 'Login va parol kiritilishi shart.' })
         return
       }
 
-      const banCheck = await isUserBannedOrDeleted({
-        loginOrEmail: cleanInput,
-        email: cleanInput.includes('@') ? cleanInput : undefined,
-        phone: inputDigits.length >= 7 ? inputDigits : undefined,
-      })
-      if (banCheck.blocked) {
-        res.status(403).json({ ok: false, error: banCheck.reason || 'Kirish taqiqlangan.' })
+      const candidateEmails = cleanInput.includes('@')
+        ? [cleanInput]
+        : [`${cleanInput}@crm.uz`, `${cleanInput}@crm.local`]
+
+      let fbAuthResult: { uid: string; email: string; idToken: string; emailVerified: boolean } | null = null
+      for (const candidateEmail of candidateEmails) {
+        fbAuthResult = await verifyFirebaseEmailPasswordViaRest(candidateEmail, cleanPassword)
+        if (fbAuthResult) break
+      }
+
+      if (!fbAuthResult) {
+        res.status(401).json({ ok: false, error: "Login yoki parol noto'g'ri." })
         return
       }
 
-      // Check Firebase Auth password directly if email provided
-      let fbAuthUser: { uid: string; email: string } | null = null
-      if (cleanInput.includes('@')) {
-        fbAuthUser = await verifyFirebaseEmailPasswordViaRest(cleanInput, cleanPassword)
-      }
-
-      let cloudReg: Record<string, string> = {}
-      try {
-        const regSnap = await getDoc(doc(db, 'system_metadata', 'passwords_registry'))
-        if (regSnap.exists()) {
-          cloudReg = regSnap.data() as Record<string, string>
-        }
-      } catch {}
-
-      const snap = await getDocs(collection(db, 'profiles'))
-      const matches: Array<Record<string, unknown> & { id: string }> = []
-      snap.forEach((d) => {
-        const data = { id: d.id, ...d.data() } as Record<string, unknown> & { id: string }
-        if (fbAuthUser && (d.id === fbAuthUser.uid || String(data.email || '').toLowerCase() === fbAuthUser.email.toLowerCase())) {
-          matches.push(data)
-        } else if (matchesStaffRecord(data, cleanInput, inputDigits)) {
-          matches.push(data)
-        }
-      })
-
-      if (matches.length === 0) {
-        res.status(401).json({ ok: false, error: "Bunday login bilan faol xodim topilmadi." })
-        return
-      }
-
-      const activeMatches = matches.filter(
-        (m) => m.is_active !== false && m.is_deleted !== true && !m.deleted_at
+      const liveUser = await resolveLiveProfileWithToken(
+        fbAuthResult.uid,
+        fbAuthResult.email,
+        fbAuthResult.emailVerified,
+        fbAuthResult.idToken
       )
-      if (activeMatches.length === 0) {
+      if (!liveUser) {
         res.status(403).json({
           ok: false,
-          error: "Hisobingiz bloklangan yoki tizimdan o'chirilgan.",
+          error: "Hisobingiz faol emas, bloklangan yoki tizimdan o'chirilgan.",
         })
         return
       }
 
-      const rolePriority: Record<string, number> = {
-        super_admin: 5,
-        admin: 4,
-        cashier: 3,
-        manager: 2,
-        employee: 1,
-      }
-      const scoreMatch = (m: Record<string, unknown> & { id: string }) => {
-        const mId = String(m.id || '').toLowerCase().trim()
-        const mEmail = String(m.email || '').toLowerCase().trim()
-        const mUsername = String(m.username || '').toLowerCase().trim()
-        let score = 0
-        if (fbAuthUser && (m.id === fbAuthUser.uid || mEmail === fbAuthUser.email.toLowerCase())) {
-          score += 1000
-        }
-        if (mEmail && mEmail === cleanInput) score += 500
-        if (mId && mId === cleanInput) score += 400
-        if (mUsername && mUsername === cleanInput) score += 300
-        if (fbAuthUser || verifyStaffPassword(m, cleanPassword, cloudReg, cleanInput)) score += 200
-        score += rolePriority[String(m.role || 'manager')] || 0
-        return score
-      }
-      activeMatches.sort((a, b) => scoreMatch(b) - scoreMatch(a))
-
-      const fp = activeMatches[0]
-      const deepBan = await isUserBannedOrDeleted({
-        id: fp.id,
-        email: fp.email as string,
-        fullName: fp.full_name as string,
-        phone: fp.phone as string,
-      })
-      if (deepBan.blocked) {
-        res.status(403).json({ ok: false, error: deepBan.reason || 'Kirish taqiqlangan.' })
-        return
-      }
-
-      if (!fbAuthUser && !verifyStaffPassword(fp, cleanPassword, cloudReg, cleanInput)) {
-        res.status(401).json({ ok: false, error: "Kiritilgan parol noto'g'ri." })
-        return
-      }
-
-      const verifiedUser: VerifiedUser = {
-        id: fp.id,
-        email: (fp.email as string) || null,
-        full_name: String(fp.full_name || 'Xodim'),
-        role: (fp.role as VerifiedUser['role']) || 'manager',
-      }
-
       const now = Date.now()
       const token = signSessionToken({
-        uid: verifiedUser.id,
-        email: verifiedUser.email,
+        uid: liveUser.id,
+        email: liveUser.email,
         iat: now,
         exp: now + SESSION_TTL_MS,
       })
       setSessionCookie(req, res, token)
-      res.json({ ok: true, token, user: verifiedUser })
+      res.json({ ok: true, token, user: liveUser })
     } catch (err) {
       console.error('/api/auth/login error:', err)
       res.status(500).json({ ok: false, error: 'Autentifikatsiya xatosi yuz berdi.' })
@@ -649,12 +822,22 @@ async function startServer() {
     res.json({ ok: true, user: req.verifiedUser })
   })
 
-  // Advance application review stage ('review' or 'awaiting_payment') — strictly blocks setting 'completed' directly
-  app.post('/api/applications/:id/stage', requireSession, async (req: AuthedRequest, res: Response) => {
+  // Super Admin ONLY: Advance application workflow stage ('review' or 'awaiting_payment')
+  app.post('/api/applications/:id/stage', requireSession, requireSuperAdmin, async (req: AuthedRequest, res: Response) => {
     try {
       const clientId = String(req.params.id || '').trim()
       const targetStage = String(req.body?.stage || '').trim()
       const caller = req.verifiedUser!
+      const idToken = req.firebaseIdToken!
+
+      if (caller.role !== 'super_admin') {
+        res.status(403).json({
+          ok: false,
+          code: 'FORBIDDEN_SUPER_ADMIN_ONLY',
+          error: "Ruxsat rad etildi: Ariza holatini faqat Super Admin o'zgartira oladi.",
+        })
+        return
+      }
 
       if (!clientId) {
         res.status(400).json({ ok: false, error: 'Ariza ID ko‘rsatilmagan.' })
@@ -673,102 +856,150 @@ async function startServer() {
       if (targetStage !== 'review' && targetStage !== 'awaiting_payment') {
         res.status(400).json({
           ok: false,
+          code: 'INVALID_STAGE',
           error: "Noto'g'ri bosqich ko'rsatildi. Faqat 'review' yoki 'awaiting_payment' ruxsat etiladi.",
         })
         return
       }
 
-      const activeRef = doc(db, 'clients', clientId)
-      const archRef = doc(db, 'archived_clients', clientId)
-      let targetRef = activeRef
-      let snap = await getDoc(activeRef)
-      if (!snap.exists()) {
-        snap = await getDoc(archRef)
-        targetRef = archRef
+      let targetCollection: 'clients' | 'archived_clients' = 'clients'
+      let snap = await restDb.getDoc('clients', clientId, idToken)
+      if (!snap.exists) {
+        snap = await restDb.getDoc('archived_clients', clientId, idToken)
+        targetCollection = 'archived_clients'
       }
 
-      if (!snap.exists()) {
+      if (!snap.exists) {
         res.status(404).json({ ok: false, error: 'Ariza topilmadi.' })
         return
       }
 
-      const data = snap.data() as Record<string, unknown>
+      const data = snap.data
       if (data.deleted_at) {
         res.status(404).json({ ok: false, error: "Ariza o'chirilgan." })
-        return
-      }
-
-      // Authorization: super_admin, admin, cashier, or owning/assigned manager
-      const isPrivileged =
-        caller.role === 'super_admin' || caller.role === 'admin' || caller.role === 'cashier'
-      const isOwner =
-        String(data.created_by || '') === caller.id ||
-        String(data.assigned_to || '') === caller.id
-
-      if (!isPrivileged && !isOwner) {
-        res.status(403).json({
-          ok: false,
-          error: "Sizda ushbu ariza holatini o'zgartirish huquqi yo'q.",
-        })
-        return
-      }
-
-      if (data.status === 'completed' || data.payment_status === 'completed' || data.workflow_stage === 'completed') {
-        res.status(409).json({
-          ok: false,
-          error: "Yakunlangan arizaning bosqichini orqaga qaytarish mumkin emas.",
-        })
         return
       }
 
       if (data.status === 'blocked' || data.status === 'inactive' || data.status === 'expired') {
         res.status(409).json({
           ok: false,
+          code: 'INVALID_APPLICATION_STATUS',
           error: "Nofaol yoki bloklangan arizaning bosqichini o'zgartirib bo'lmaydi.",
         })
         return
       }
 
-      const currentStage = String(data.workflow_stage || 'created')
-      if (currentStage === 'awaiting_payment' && targetStage === 'review') {
-        res.status(409).json({
+      const currentStage = resolveApplicationStage(data)
+      const validation = validateStageTransition(currentStage, targetStage)
+      if (!validation.ok) {
+        res.status(validation.status || 409).json({
           ok: false,
-          error: "Ariza allaqachon to'lov kutish bosqichiga o'tgan.",
+          code: validation.code || 'INVALID_TRANSITION',
+          error: validation.error || "Ariza bosqichini o'zgartirib bo'lmaydi.",
+        })
+        return
+      }
+
+      if (validation.idempotent) {
+        res.json({
+          ok: true,
+          alreadyInStage: true,
+          notificationCreated: false,
+          client: { id: clientId, ...data },
         })
         return
       }
 
       const nowIso = new Date().toISOString()
+      const appNumber = formatApplicationNumber(clientId)
       const updates: Record<string, unknown> = {
         workflow_stage: targetStage,
         updated_at: nowIso,
       }
-      if (targetStage === 'awaiting_payment') {
+
+      if (targetStage === 'review') {
+        updates.review_started_at = nowIso
+        updates.review_started_by = caller.id
+        updates.review_started_by_name = caller.full_name
+      } else if (targetStage === 'awaiting_payment') {
         updates.reviewed_at = nowIso
         updates.reviewed_by = caller.id
         updates.reviewed_by_name = caller.full_name
       }
 
-      await updateDoc(targetRef, updates)
+      const recipientManagerId = String(data.assigned_to || data.created_by || '').trim()
 
-      if (data.partition_block === 'sim_orders' || String(data.service_type || '').toLowerCase().includes('sim')) {
-        await updateDoc(doc(db, 'sim_orders', clientId), updates).catch(() => {})
-      }
-
-      await addDoc(collection(db, 'activity_logs'), {
-        user_id: caller.id,
-        action: 'stage_update',
-        entity_type: 'client',
-        entity_id: clientId,
+      const historyEntry = buildStatusHistoryPayload({
+        clientId,
+        previousStatus: currentStage,
+        newStatus: targetStage,
+        actorId: caller.id,
+        actorRole: caller.role,
+        actorName: caller.full_name,
+        managerId: recipientManagerId || null,
+        createdAt: nowIso,
         description:
           targetStage === 'review'
-            ? `Ariza ko'rib chiqish jarayoniga o'tkazildi (${caller.full_name})`
-            : `Ariza tekshiruvdan o'tdi va to'lov kutilmoqda bosqichiga o'tkazildi (${caller.full_name})`,
-        created_at: nowIso,
-      }).catch(() => {})
+            ? `Ariza ${appNumber} ko'rib chiqishga qabul qilindi (${caller.full_name})`
+            : `Ariza ${appNumber} ko'rib chiqildi. To'lov kutilmoqda (${caller.full_name})`,
+      })
+
+      const notifEntry = recipientManagerId
+        ? buildManagerStageNotification({
+            clientId,
+            recipientManagerId,
+            stage: targetStage,
+            createdAt: nowIso,
+          })
+        : null
+
+      const [existingHistorySnap, existingNotifSnap] = await Promise.all([
+        restDb.getDoc('activity_logs', historyEntry.docId, idToken),
+        notifEntry ? restDb.getDoc('notifications', notifEntry.docId, idToken) : Promise.resolve(null),
+      ])
+
+      const writes: FirestoreRestWriteOp[] = [
+        {
+          type: 'patch',
+          collection: targetCollection,
+          docId: clientId,
+          data: updates,
+          preconditionUpdateTime: snap.updateTime,
+        },
+      ]
+
+      if (!existingHistorySnap.exists) {
+        writes.push({
+          type: 'set',
+          collection: 'activity_logs',
+          docId: historyEntry.docId,
+          data: historyEntry.payload,
+          preconditionExists: false,
+        })
+      }
+
+      let notificationCreated = false
+      if (notifEntry && existingNotifSnap && !existingNotifSnap.exists) {
+        writes.push({
+          type: 'set',
+          collection: 'notifications',
+          docId: notifEntry.docId,
+          data: notifEntry.payload,
+          preconditionExists: false,
+        })
+        notificationCreated = true
+      }
+
+      await restDb.commitWrites(writes, idToken)
+
+      if (data.partition_block === 'sim_orders' || String(data.service_type || '').toLowerCase().includes('sim')) {
+        await restDb.patchDoc('sim_orders', clientId, updates, idToken).catch(() => {})
+      }
 
       res.json({
         ok: true,
+        alreadyInStage: false,
+        notificationCreated,
         client: { id: clientId, ...data, ...updates },
       })
     } catch (err) {
@@ -780,6 +1011,7 @@ async function startServer() {
   // Super Admin ONLY: Atomic & idempotent payment confirmation + application completion
   const handleConfirmPayment = async (req: AuthedRequest, res: Response) => {
     const caller = req.verifiedUser!
+    const idToken = req.firebaseIdToken!
     const clientId = String(req.params.id || req.body?.clientId || '').trim()
     const rawPaymentType = String(req.body?.paymentType || 'cash').trim()
     const paymentType = (['cash', 'card', 'transfer', 'other'].includes(rawPaymentType)
@@ -795,99 +1027,153 @@ async function startServer() {
       const nowIso = new Date().toISOString()
       const todayStr = nowIso.slice(0, 10)
 
-      // Determine whether the document lives in clients or archived_clients before running transaction
-      const activeClientRef = doc(db, 'clients', clientId)
-      const archClientRef = doc(db, 'archived_clients', clientId)
-      const activeProbe = await getDoc(activeClientRef)
-      const targetClientRef = activeProbe.exists() ? activeClientRef : archClientRef
+      let targetCollection: 'clients' | 'archived_clients' = 'clients'
+      let clientSnap: FirestoreRestDoc = await restDb.getDoc('clients', clientId, idToken)
+      if (!clientSnap.exists) {
+        clientSnap = await restDb.getDoc('archived_clients', clientId, idToken)
+        targetCollection = 'archived_clients'
+      }
 
-      const txResult = await runTransaction(db, async (tx) => {
-        const clientSnap = await tx.get(targetClientRef)
-        if (!clientSnap.exists()) {
-          throw new HttpError(404, 'Ariza bazadan topilmadi.', 'NOT_FOUND')
-        }
+      if (!clientSnap.exists) {
+        throw new HttpError(404, 'Ariza bazadan topilmadi.', 'NOT_FOUND')
+      }
 
-        const cData = clientSnap.data() as Record<string, unknown>
-        if (cData.deleted_at) {
-          throw new HttpError(404, "O'chirilgan ariza uchun to'lovni tasdiqlab bo'lmaydi.", 'DELETED')
-        }
+      const cData = clientSnap.data
+      if (cData.deleted_at) {
+        throw new HttpError(404, "O'chirilgan ariza uchun to'lovni tasdiqlab bo'lmaydi.", 'DELETED')
+      }
 
-        if (cData.status === 'blocked' || cData.status === 'inactive' || cData.status === 'expired') {
-          throw new HttpError(409, "Bloklangan yoki muddati o'tgan ariza uchun to'lov tasdiqlanmaydi.", 'INVALID_STATUS')
-        }
+      if (cData.status === 'blocked' || cData.status === 'inactive' || cData.status === 'expired') {
+        throw new HttpError(409, "Bloklangan yoki muddati o'tgan ariza uchun to'lov tasdiqlanmaydi.", 'INVALID_STATUS')
+      }
 
-        const paymentRef = doc(db, 'payments', `pay_${clientId}`)
-        const paymentSnap = await tx.get(paymentRef)
+      const paymentDocId = `pay_${clientId}`
+      const paymentSnap = await restDb.getDoc('payments', paymentDocId, idToken)
 
-        const mgrId = String(cData.assigned_to || cData.created_by || '').trim()
-        const commKey = mgrId ? `${mgrId}_${clientId}` : ''
-        const commRef = commKey ? doc(db, 'manager_commissions', commKey) : null
-        const profRef = mgrId ? doc(db, 'profiles', mgrId) : null
+      const alreadyCompleted =
+        cData.status === 'completed' ||
+        cData.payment_status === 'completed' ||
+        cData.workflow_stage === 'completed'
 
-        const existingCommSnap = commRef ? await tx.get(commRef) : null
-        const mgrProfSnap = profRef ? await tx.get(profRef) : null
+      if (alreadyCompleted) {
+        const existingPaymentData = paymentSnap.exists
+          ? { id: paymentSnap.id, ...paymentSnap.data }
+          : null
+        res.json({
+          ok: true,
+          alreadyConfirmed: true,
+          client: { id: clientId, ...cData },
+          payment: existingPaymentData,
+        })
+        return
+      }
 
-        const amount = Math.max(0, Math.round(Number(cData.service_price ?? cData.amount ?? 0)))
-        const cost = Math.max(0, Math.round(Number(cData.service_cost ?? 0)))
-        const netProfit = Math.max(0, amount - cost)
-        const commissionAmount = Math.round(netProfit * 0.4)
+      const mgrId = String(cData.assigned_to || cData.created_by || '').trim()
+      const commKey = mgrId ? `${mgrId}_${clientId}` : ''
+      const existingCommSnap = commKey
+        ? await restDb.getDoc('manager_commissions', commKey, idToken)
+        : null
+      const mgrProfSnap = mgrId ? await restDb.getDoc('profiles', mgrId, idToken) : null
 
-        const alreadyCompleted =
-          cData.status === 'completed' ||
-          cData.payment_status === 'completed' ||
-          cData.workflow_stage === 'completed'
+      const amount = Math.max(0, Math.round(Number(cData.service_price ?? cData.amount ?? 0)))
+      const cost = Math.max(0, Math.round(Number(cData.service_cost ?? 0)))
+      const netProfit = Math.max(0, amount - cost)
+      const commissionAmount = Math.round(netProfit * 0.4)
 
-        if (alreadyCompleted) {
-          const existingPaymentData = paymentSnap.exists()
-            ? { id: paymentSnap.id, ...paymentSnap.data() }
-            : null
-          return {
-            alreadyConfirmed: true,
-            client: { id: clientId, ...cData },
-            payment: existingPaymentData,
-            amount,
-            isSimOrder:
-              cData.partition_block === 'sim_orders' ||
-              String(cData.service_type || '').toLowerCase().includes('sim'),
-            clientUpdates: null as Record<string, unknown> | null,
-          }
-        }
+      const existingPay = paymentSnap.exists ? paymentSnap.data : null
+      if (existingPay?.client_id && String(existingPay.client_id) !== clientId) {
+        throw new HttpError(409, "To'lov yozuvi ushbu arizaga tegishli emas.", 'PAYMENT_CLIENT_MISMATCH')
+      }
 
-        const clientUpdates: Record<string, unknown> = {
-          status: 'completed',
-          payment_status: 'completed',
-          workflow_stage: 'completed',
-          cashier_id: caller.id,
-          confirmed_by: caller.id,
-          confirmed_by_name: caller.full_name,
-          cashier_confirmed_at: nowIso,
-          reviewed_at: cData.reviewed_at || nowIso,
-          reviewed_by: cData.reviewed_by || caller.id,
-          updated_at: nowIso,
-        }
+      const previousStage = resolveApplicationStage(cData)
+      const appNumber = formatApplicationNumber(clientId)
 
-        const existingPay = paymentSnap.exists() ? (paymentSnap.data() as Record<string, unknown>) : null
-        const paymentPayload: Record<string, unknown> = {
-          client_id: clientId,
-          amount,
+      const clientUpdates: Record<string, unknown> = {
+        status: 'completed',
+        payment_status: 'completed',
+        workflow_stage: 'completed',
+        payment_reference: paymentDocId,
+        cashier_id: caller.id,
+        confirmed_by: caller.id,
+        confirmed_by_name: caller.full_name,
+        cashier_confirmed_at: nowIso,
+        completed_at: nowIso,
+        reviewed_at: cData.reviewed_at || nowIso,
+        reviewed_by: cData.reviewed_by || caller.id,
+        updated_at: nowIso,
+      }
+
+      const paymentPayload: Record<string, unknown> = {
+        client_id: clientId,
+        manager_id: mgrId || null,
+        amount: Math.max(1, amount),
+        payment_type: paymentType,
+        payment_status: 'paid',
+        payment_date: nowIso,
+        description: `Kassa to'lovi: ${String(cData.service_type || 'Xizmat')} (${String(cData.first_name || '')} ${String(cData.last_name || '')})`.trim(),
+        confirmed_by: caller.id,
+        confirmed_by_name: caller.full_name,
+        confirmed_at: nowIso,
+        created_by: caller.id,
+        deleted_at: null,
+        created_at: existingPay?.created_at || nowIso,
+        updated_at: nowIso,
+      }
+
+      const historyEntry = buildStatusHistoryPayload({
+        clientId,
+        previousStatus: previousStage,
+        newStatus: 'completed',
+        actorId: caller.id,
+        actorRole: caller.role,
+        actorName: caller.full_name,
+        managerId: mgrId || null,
+        createdAt: nowIso,
+        description: `To'lov Super Admin (${caller.full_name}) tomonidan tasdiqlandi (${amount} so'm). Ariza ${appNumber} yakunlandi.`,
+        extraMetadata: {
           payment_type: paymentType,
-          payment_status: 'paid',
-          payment_date: nowIso,
-          description: `Kassa to'lovi: ${String(cData.service_type || 'Xizmat')} (${String(cData.first_name || '')} ${String(cData.last_name || '')})`.trim(),
+          payment_reference: paymentDocId,
+          amount,
           confirmed_by: caller.id,
-          confirmed_by_name: caller.full_name,
-          confirmed_at: nowIso,
-          created_by: caller.id,
-          deleted_at: null,
-          created_at: existingPay?.created_at || nowIso,
-          updated_at: nowIso,
-        }
+        },
+      })
 
-        tx.set(targetClientRef, clientUpdates, { merge: true })
-        tx.set(paymentRef, paymentPayload, { merge: true })
+      const notifEntry = mgrId
+        ? buildManagerStageNotification({
+            clientId,
+            recipientManagerId: mgrId,
+            stage: 'completed',
+            createdAt: nowIso,
+          })
+        : null
 
-        if (commRef && profRef && existingCommSnap && !existingCommSnap.exists()) {
-          tx.set(commRef, {
+      const [existingHistorySnap, existingNotifSnap] = await Promise.all([
+        restDb.getDoc('activity_logs', historyEntry.docId, idToken),
+        notifEntry ? restDb.getDoc('notifications', notifEntry.docId, idToken) : Promise.resolve(null),
+      ])
+
+      const writes: FirestoreRestWriteOp[] = [
+        {
+          type: 'patch',
+          collection: targetCollection,
+          docId: clientId,
+          data: clientUpdates,
+          preconditionUpdateTime: clientSnap.updateTime,
+        },
+        {
+          type: paymentSnap.exists ? 'patch' : 'set',
+          collection: 'payments',
+          docId: paymentDocId,
+          data: paymentPayload,
+        },
+      ]
+
+      if (commKey && existingCommSnap && !existingCommSnap.exists) {
+        writes.push({
+          type: 'set',
+          collection: 'manager_commissions',
+          docId: commKey,
+          data: {
             manager_id: mgrId,
             client_id: clientId,
             client_name: `${String(cData.first_name || '')} ${String(cData.last_name || '')}`.trim(),
@@ -899,17 +1185,25 @@ async function startServer() {
             commission_amount: commissionAmount,
             date: todayStr,
             created_at: nowIso,
-          })
+          },
+          preconditionExists: false,
+        })
 
-          if (mgrProfSnap && mgrProfSnap.exists()) {
-            const pData = mgrProfSnap.data() as Record<string, unknown>
-            if (pData.is_active !== false && !pData.is_deleted && !pData.deleted_at) {
-              const prevTotal = Number(pData.total_commission || 0)
-              const prevDaily = pData.last_commission_date === todayStr ? Number(pData.daily_commission || 0) : 0
-              const prevDailyCount = pData.last_commission_date === todayStr ? Number(pData.daily_clients_count || 0) : 0
-              const prevTotalCount = Number(pData.clients_count || 0)
+        if (mgrProfSnap && mgrProfSnap.exists) {
+          const pData = mgrProfSnap.data
+          if (pData.is_active !== false && !pData.is_deleted && !pData.deleted_at) {
+            const prevTotal = Number(pData.total_commission || 0)
+            const prevDaily =
+              pData.last_commission_date === todayStr ? Number(pData.daily_commission || 0) : 0
+            const prevDailyCount =
+              pData.last_commission_date === todayStr ? Number(pData.daily_clients_count || 0) : 0
+            const prevTotalCount = Number(pData.clients_count || 0)
 
-              tx.update(profRef, {
+            writes.push({
+              type: 'patch',
+              collection: 'profiles',
+              docId: mgrId,
+              data: {
                 total_commission: prevTotal + commissionAmount,
                 daily_commission: prevDaily + commissionAmount,
                 daily_clients_count: prevDailyCount + 1,
@@ -917,43 +1211,50 @@ async function startServer() {
                 last_commission_date: todayStr,
                 commission_rate: 40,
                 updated_at: nowIso,
-              })
-            }
+              },
+              preconditionUpdateTime: mgrProfSnap.updateTime,
+            })
           }
         }
+      }
 
-        return {
-          alreadyConfirmed: false,
-          client: { id: clientId, ...cData, ...clientUpdates },
-          payment: { id: paymentRef.id, ...paymentPayload },
-          amount,
-          isSimOrder:
-            cData.partition_block === 'sim_orders' ||
-            String(cData.service_type || '').toLowerCase().includes('sim'),
-          clientUpdates,
-        }
-      })
+      if (!existingHistorySnap.exists) {
+        writes.push({
+          type: 'set',
+          collection: 'activity_logs',
+          docId: historyEntry.docId,
+          data: historyEntry.payload,
+          preconditionExists: false,
+        })
+      }
 
-      if (!txResult.alreadyConfirmed && txResult.clientUpdates) {
-        if (txResult.isSimOrder) {
-          await updateDoc(doc(db, 'sim_orders', clientId), txResult.clientUpdates).catch(() => {})
-        }
-        await addDoc(collection(db, 'activity_logs'), {
-          user_id: caller.id,
-          action: 'payment_confirmed',
-          entity_type: 'client',
-          entity_id: clientId,
-          description: `To'lov Super Admin (${caller.full_name}) tomonidan tasdiqlandi (${txResult.amount} so'm). Ariza yakunlandi.`,
-          metadata: { payment_type: paymentType, amount: txResult.amount, confirmed_by: caller.id },
-          created_at: nowIso,
-        }).catch(() => {})
+      let notificationCreated = false
+      if (notifEntry && existingNotifSnap && !existingNotifSnap.exists) {
+        writes.push({
+          type: 'set',
+          collection: 'notifications',
+          docId: notifEntry.docId,
+          data: notifEntry.payload,
+          preconditionExists: false,
+        })
+        notificationCreated = true
+      }
+
+      await restDb.commitWrites(writes, idToken)
+
+      const isSimOrder =
+        cData.partition_block === 'sim_orders' ||
+        String(cData.service_type || '').toLowerCase().includes('sim')
+      if (isSimOrder) {
+        await restDb.patchDoc('sim_orders', clientId, clientUpdates, idToken).catch(() => {})
       }
 
       res.json({
         ok: true,
-        alreadyConfirmed: txResult.alreadyConfirmed,
-        client: txResult.client,
-        payment: txResult.payment,
+        alreadyConfirmed: false,
+        notificationCreated,
+        client: { id: clientId, ...cData, ...clientUpdates },
+        payment: { id: paymentDocId, ...paymentPayload },
       })
     } catch (err) {
       if (err instanceof HttpError) {
@@ -994,19 +1295,53 @@ async function startServer() {
     app.use(vite.middlewares)
   } else {
     const distDir = path.resolve(__dirname, 'dist')
-    app.use(express.static(distDir))
-    app.use((_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'))
-    })
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir))
+      app.use((_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'))
+      })
+    } else {
+      app.get('/', (_req, res) => {
+        res.json({ ok: true, service: 'sak-prime-travel-crm-api', health: '/api/health' })
+      })
+    }
   }
 
-  const port = Number(process.env.PORT || 3000)
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`SAK PRIME TRAVEL server running on http://0.0.0.0:${port}`)
+  const parsedPort = Number.parseInt(String(process.env.PORT || '3000').trim(), 10)
+  const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 3000
+  const server: Server = app.listen(port, '0.0.0.0', () => {
+    console.log(
+      JSON.stringify({
+        type: 'server_started',
+        host: '0.0.0.0',
+        port,
+        env: process.env.NODE_ENV || 'development',
+        projectId: firebaseConfig.projectId,
+        databaseId: firebaseConfig.firestoreDatabaseId,
+      })
+    )
   })
+
+  server.keepAliveTimeout = 65_000
+  server.headersTimeout = 66_000
+
+  let shuttingDown = false
+  const handleShutdown = (signal: string) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    server.close(() => {
+      process.exit(0)
+    })
+    setTimeout(() => {
+      process.exit(1)
+    }, 10_000).unref()
+  }
+
+  process.on('SIGTERM', () => handleShutdown('SIGTERM'))
+  process.on('SIGINT', () => handleShutdown('SIGINT'))
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start server:', err)
+  console.error('Failed to start server:', err instanceof Error ? err.message : 'unknown')
   process.exit(1)
 })

@@ -80,6 +80,7 @@ export default function ClientMessageModal({
 
       await addDoc(collection(db, 'activity_logs'), {
         user_id: senderId || '',
+        manager_id: client.assigned_to || client.created_by || senderId || null,
         action: 'sms',
         entity_type: 'client',
         entity_id: client.id,

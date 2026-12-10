@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore'
-import { db } from '../lib/firebase'
+import { onAuthStateChanged } from 'firebase/auth'
+import { auth, db } from '../lib/firebase'
 import toast from 'react-hot-toast'
 
 export interface CompanySettings {
@@ -50,50 +51,52 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    // 1. Initial fetch & Realtime subscription to Firestore
-    const companyDocRef = doc(db, 'system_settings', 'company')
-    
-    // First try to read or seed default if not exists
-    getDoc(companyDocRef)
-      .then(async (snap) => {
-        if (snap.exists()) {
-          const data = snap.data() as CompanySettings
-          const merged = { ...DEFAULT_COMPANY_SETTINGS, ...data }
-          setCompany(merged)
-          localStorage.setItem('crm_company_settings', JSON.stringify(merged))
-        } else {
-          // Initialize in Firestore
-          try {
-            await setDoc(companyDocRef, DEFAULT_COMPANY_SETTINGS, { merge: true })
-          } catch (err) {
-            console.warn('Could not init company settings in Firestore:', err)
-          }
-        }
-      })
-      .catch((err) => {
-        console.warn('getDoc company settings error:', err)
-      })
-      .finally(() => {
-        setLoading(false)
-      })
+    let unsubscribeSnapshot: (() => void) | null = null
 
-    // Subscribe to realtime updates
-    const unsubscribe = onSnapshot(
-      companyDocRef,
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data() as CompanySettings
-          const merged = { ...DEFAULT_COMPANY_SETTINGS, ...data }
-          setCompany(merged)
-          localStorage.setItem('crm_company_settings', JSON.stringify(merged))
-        }
-      },
-      (error) => {
-        console.warn('Company settings realtime subscription notice:', error)
+    const unsubscribeAuth = onAuthStateChanged(auth, (fbUser) => {
+      if (unsubscribeSnapshot) {
+        unsubscribeSnapshot()
+        unsubscribeSnapshot = null
       }
-    )
 
-    return () => unsubscribe()
+      if (!fbUser) {
+        setLoading(false)
+        return
+      }
+
+      const companyDocRef = doc(db, 'system_settings', 'company')
+      getDoc(companyDocRef)
+        .then((snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as CompanySettings
+            const merged = { ...DEFAULT_COMPANY_SETTINGS, ...data }
+            setCompany(merged)
+            localStorage.setItem('crm_company_settings', JSON.stringify(merged))
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          setLoading(false)
+        })
+
+      unsubscribeSnapshot = onSnapshot(
+        companyDocRef,
+        (docSnap) => {
+          if (docSnap.exists()) {
+            const data = docSnap.data() as CompanySettings
+            const merged = { ...DEFAULT_COMPANY_SETTINGS, ...data }
+            setCompany(merged)
+            localStorage.setItem('crm_company_settings', JSON.stringify(merged))
+          }
+        },
+        () => {}
+      )
+    })
+
+    return () => {
+      unsubscribeAuth()
+      if (unsubscribeSnapshot) unsubscribeSnapshot()
+    }
   }, [])
 
   const updateCompany = async (updates: Partial<CompanySettings>): Promise<boolean> => {

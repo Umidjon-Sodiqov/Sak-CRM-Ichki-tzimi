@@ -1,14 +1,17 @@
 import { useState, useMemo, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  Loader2, Key, Eye, EyeOff, Copy, UserPlus, Sparkles
+  Loader2, Key, Eye, EyeOff, Copy, UserPlus, Sparkles, Link2, Mail, ShieldAlert, ShieldCheck, RotateCcw
 } from 'lucide-react'
 import {
   useProfiles,
+  useUserRoleMappings,
   useUpdateProfile,
+  useLinkLegacyProfileToAuth,
   useDeleteProfile,
-  getRegisteredPassword,
-  saveRegisteredPassword
+  provisionFirebaseAuthUser,
+  syncUserRoleDoc,
+  isValidAuthEmail,
 } from '../../hooks/useProfiles'
 import { banUserInCloud, unbanUserInCloud, isSuperAdminUser } from '../../lib/authAccessControl'
 import { useI18n } from '../../i18n'
@@ -26,21 +29,24 @@ import ManagersKpiCards from '../../components/managers/ManagersKpiCards'
 import ManagersAnalytics from '../../components/managers/ManagersAnalytics'
 import ManagersTable from '../../components/managers/ManagersTable'
 import ManagerDetailDrawer from '../../components/managers/ManagerDetailDrawer'
+import StaffMigrationPanel from '../../components/managers/StaffMigrationPanel'
+import EmployeeRecoveryModal from '../../components/managers/EmployeeRecoveryModal'
 import { buildManagersDashboardData } from '../../components/managers/managerTypes'
 import type { Profile, UserRole } from '../../types'
-import clsx from 'clsx'
 
 export default function UsersPage() {
   const { t } = useI18n()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { profile: currentProfile, user: currentUser } = useAuth()
+  const { profile: currentProfile, user: currentUser, sendPasswordResetCode } = useAuth()
   const { data: profiles = [], isLoading, error, refetch } = useProfiles()
+  const { data: roleMappings = [] } = useUserRoleMappings()
   const { data: allClients = [], isLoading: clientsLoading } = useClients({
     status: 'all',
     includeArchived: true,
   })
   const { settlements } = useDailySettlements()
   const updateProfile = useUpdateProfile()
+  const linkLegacyProfile = useLinkLegacyProfileToAuth()
   const deleteProfile = useDeleteProfile()
 
   const [editTarget, setEditTarget] = useState<Profile | null>(null)
@@ -49,18 +55,24 @@ export default function UsersPage() {
   const [drawerDismissed, setDrawerDismissed] = useState(false)
   const [reportManagerId, setReportManagerId] = useState<string | null>(null)
   const [passwordModalTarget, setPasswordModalTarget] = useState<Profile | null>(null)
-  const [newPasswordValue, setNewPasswordValue] = useState('')
-  const [savingPassword, setSavingPassword] = useState(false)
+  const [sendingReset, setSendingReset] = useState(false)
+
+  const [linkTarget, setLinkTarget] = useState<Profile | null>(null)
+  const [linkEmail, setLinkEmail] = useState('')
+  const [linkPassword, setLinkPassword] = useState('')
+  const [showLinkPassword, setShowLinkPassword] = useState(false)
 
   const [createOpen, setCreateOpen] = useState(false)
+  const [migrationAuditOpen, setMigrationAuditOpen] = useState(false)
+  const [recoveryOpen, setRecoveryOpen] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
-  const [showAllPasswords, setShowAllPasswords] = useState(false)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [createdCredentials, setCreatedCredentials] = useState<{
     email: string
     pass: string
     name: string
     role: string
+    mode?: 'created' | 'linked'
   } | null>(null)
   const [previewWelcomeUser, setPreviewWelcomeUser] = useState<Partial<Profile> | null>(null)
   const [isDesktopWide, setIsDesktopWide] = useState(() =>
@@ -73,14 +85,12 @@ export default function UsersPage() {
     full_name: string
     phone: string
     email: string
-    password?: string
   }>({
     role: 'employee',
     is_active: true,
     full_name: '',
     phone: '',
     email: '',
-    password: '',
   })
 
   const [newUserData, setNewUserData] = useState({
@@ -104,8 +114,8 @@ export default function UsersPage() {
 
   // Real data calculation preserving exact 40% commission algorithm
   const { rows: managerRows, summary } = useMemo(
-    () => buildManagersDashboardData(profiles, allClients, settlements),
-    [profiles, allClients, settlements]
+    () => buildManagersDashboardData(profiles, allClients, settlements, roleMappings),
+    [profiles, allClients, settlements, roleMappings]
   )
 
   // Deep-link or auto-select first manager on wide desktop so 3-column layout matches reference image immediately
@@ -132,32 +142,30 @@ export default function UsersPage() {
     [drawerManagerId, managerRows]
   )
 
+  const generateStrongPassword = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$'
+    const length = 12
+    const randomValues = new Uint32Array(length)
+    crypto.getRandomValues(randomValues)
+    let pass = ''
+    for (let i = 0; i < length; i++) {
+      pass += chars.charAt(randomValues[i] % chars.length)
+    }
+    return pass
+  }
+
   const openEdit = (p: Profile) => {
     if (!isSuperAdmin) {
       toast.error("Faqat Super Admin xodim ma'lumotlarini o'zgartira oladi")
       return
     }
-    const isSuperAdminEmail =
-      p.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' ||
-      (p.role === 'super_admin' && !p.email)
-    const displayEmail =
-      p.email ||
-      (isSuperAdminEmail
-        ? 'umidjonsodiqov550@gmail.com'
-        : `${p.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
-    const userPass =
-      getRegisteredPassword(p.id, p.email, displayEmail, p.full_name) ||
-      p.raw_password ||
-      p.password ||
-      '123456'
     setEditTarget(p)
     setFormData({
       role: p.role,
       is_active: p.is_active !== false,
       full_name: p.full_name,
       phone: p.phone || '',
-      email: displayEmail,
-      password: userPass,
+      email: (p.email || '').trim(),
     })
   }
 
@@ -168,35 +176,26 @@ export default function UsersPage() {
       return
     }
     try {
-      const isSuperAdminEmail =
-        editTarget.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' ||
-        (editTarget.role === 'super_admin' && !editTarget.email)
-      const cleanEmail =
-        formData.email.trim().toLowerCase() ||
-        editTarget.email ||
-        (isSuperAdminEmail
-          ? 'umidjonsodiqov550@gmail.com'
-          : `${editTarget.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
+      const cleanEmail = formData.email.trim().toLowerCase()
 
-      const cleanPass = formData.password?.trim()
+      if (cleanEmail && !isValidAuthEmail(cleanEmail)) {
+        toast.error("Email formati noto'g'ri (masalan: ism@crm.uz)")
+        return
+      }
 
       const payload: Partial<Profile> = {
         full_name: formData.full_name.trim(),
         role: formData.role,
         is_active: formData.is_active,
         phone: formData.phone.trim() || null,
-        email: cleanEmail,
-      }
-      if (cleanPass) {
-        payload.password = cleanPass
-        payload.raw_password = cleanPass
-        saveRegisteredPassword(editTarget.id, cleanEmail, cleanPass, formData.full_name.trim())
+        email: cleanEmail || null,
       }
 
       await updateProfile.mutateAsync({ id: editTarget.id, data: payload })
 
       try {
         await addDoc(collection(db, 'activity_logs'), {
+          user_id: currentProfile?.id || currentUser?.uid || '',
           action: 'update',
           entity_type: 'user',
           entity_id: editTarget.id,
@@ -204,16 +203,6 @@ export default function UsersPage() {
           created_at: new Date().toISOString(),
         })
       } catch {}
-
-      if (
-        editTarget.id === currentProfile?.id ||
-        cleanEmail === (currentProfile?.email || '').toLowerCase()
-      ) {
-        try {
-          const updatedSelf = { ...currentProfile, ...payload } as Profile
-          localStorage.setItem('crm_local_profile', JSON.stringify(updatedSelf))
-        } catch {}
-      }
 
       toast.success(
         `${editTarget.full_name} ma'lumotlari va roli (${formData.role}) muvaffaqiyatli saqlandi!`,
@@ -228,67 +217,77 @@ export default function UsersPage() {
 
   const openPasswordModal = (p: Profile) => {
     setPasswordModalTarget(p)
-    const isSuperAdminEmail =
-      p.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' ||
-      (p.role === 'super_admin' && !p.email)
-    const displayEmail =
-      p.email ||
-      (isSuperAdminEmail
-        ? 'umidjonsodiqov550@gmail.com'
-        : `${p.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
-    const currentPass =
-      getRegisteredPassword(p.id, p.email, displayEmail, p.full_name) ||
-      p.raw_password ||
-      p.password ||
-      '123456'
-    setNewPasswordValue(currentPass)
   }
 
-  const saveNewPassword = async () => {
-    if (!passwordModalTarget || !newPasswordValue.trim()) {
-      toast.error('Yangi parolni kiriting')
+  const handleSendPasswordReset = async () => {
+    if (!passwordModalTarget) return
+    const targetEmail = (passwordModalTarget.email || '').trim().toLowerCase()
+    if (!isValidAuthEmail(targetEmail)) {
+      toast.error("Foydalanuvchi emaili yaroqli formatda emas.")
       return
     }
-    const cleanPass = newPasswordValue.trim()
-    setSavingPassword(true)
+    setSendingReset(true)
     try {
-      const isSuperAdminEmail =
-        passwordModalTarget.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' ||
-        (passwordModalTarget.role === 'super_admin' && !passwordModalTarget.email)
-      const targetEmail =
-        passwordModalTarget.email ||
-        (isSuperAdminEmail
-          ? 'umidjonsodiqov550@gmail.com'
-          : `${passwordModalTarget.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
+      const { error: resetErr } = await sendPasswordResetCode(targetEmail)
+      if (resetErr) {
+        toast.error(resetErr.message)
+      } else {
+        toast.success(`${targetEmail} manziliga parolni tiklash havolasi yuborildi!`, {
+          duration: 5000,
+        })
+        setPasswordModalTarget(null)
+      }
+    } finally {
+      setSendingReset(false)
+    }
+  }
 
-      saveRegisteredPassword(
-        passwordModalTarget.id,
-        targetEmail,
-        cleanPass,
-        passwordModalTarget.full_name
-      )
+  const openLinkAuthModal = (p: Profile) => {
+    if (!isSuperAdmin) {
+      toast.error("Faqat Super Admin xodimni Firebase Auth ga ulay oladi")
+      return
+    }
+    const rawEmail = (p.email || '').trim().toLowerCase()
+    // Never fabricate an email address; require Super Admin to enter a real verified email if missing/invalid
+    const prefillEmail = isValidAuthEmail(rawEmail) ? rawEmail : ''
+    setLinkTarget(p)
+    setLinkEmail(prefillEmail)
+    setLinkPassword(generateStrongPassword())
+    setShowLinkPassword(false)
+  }
 
-      await updateProfile.mutateAsync({
-        id: passwordModalTarget.id,
-        data: {
-          password: cleanPass,
-          raw_password: cleanPass,
-          email: targetEmail,
-          full_name: passwordModalTarget.full_name,
-          role: passwordModalTarget.role,
-          is_active: passwordModalTarget.is_active !== false,
-          phone: passwordModalTarget.phone || null,
-        },
+  const handleLinkLegacyAuth = async () => {
+    if (!linkTarget) return
+    const cleanEmail = linkEmail.trim().toLowerCase()
+    const cleanPass = linkPassword.trim()
+    if (!isValidAuthEmail(cleanEmail)) {
+      toast.error("Email formati noto'g'ri (masalan: abduali@crm.uz ko'rinishida kiriting)")
+      return
+    }
+    if (cleanPass.length < 6) {
+      toast.error("Vaqtinchalik parol kamida 6 ta belgidan iborat bo'lishi kerak")
+      return
+    }
+    try {
+      await linkLegacyProfile.mutateAsync({
+        targetProfile: linkTarget,
+        email: cleanEmail,
+        tempPassword: cleanPass,
       })
-      toast.success(`${passwordModalTarget.full_name} yangi paroli muvaffaqiyatli saqlandi!`, {
-        duration: 4000,
+      setCreatedCredentials({
+        email: cleanEmail,
+        pass: cleanPass,
+        name: linkTarget.full_name,
+        role: linkTarget.role,
+        mode: 'linked',
       })
-      setPasswordModalTarget(null)
+      toast.success(`${linkTarget.full_name} Firebase Authentication bilan muvaffaqiyatli bog'landi!`, {
+        duration: 5000,
+      })
+      setLinkTarget(null)
       refetch()
     } catch (err: any) {
-      toast.error(err.message || 'Parolni yangilashda xatolik')
-    } finally {
-      setSavingPassword(false)
+      toast.error(err?.message || "Profilni Firebase Auth ga ulashda xatolik")
     }
   }
 
@@ -328,6 +327,7 @@ export default function UsersPage() {
 
       try {
         await addDoc(collection(db, 'activity_logs'), {
+          user_id: currentProfile?.id || currentUser?.uid || '',
           action: nextState ? 'unblock' : 'block',
           entity_type: 'user',
           entity_id: p.id,
@@ -367,18 +367,11 @@ export default function UsersPage() {
 
     setDeleting(true)
     try {
-      await banUserInCloud({
-        id: deleteTarget.id,
-        email: deleteTarget.email,
-        fullName: deleteTarget.full_name,
-        phone: deleteTarget.phone,
-        action: 'deleted',
-      })
-
       await deleteProfile.mutateAsync(deleteTarget.id)
 
       try {
         await addDoc(collection(db, 'activity_logs'), {
+          user_id: currentProfile?.id || currentUser?.uid || '',
           action: 'delete',
           entity_type: 'user',
           entity_id: deleteTarget.id,
@@ -399,21 +392,7 @@ export default function UsersPage() {
   }
 
   const generateRandomPassword = () => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$'
-    let pass = ''
-    for (let i = 0; i < 10; i++) {
-      pass += chars.charAt(Math.floor(Math.random() * chars.length))
-    }
-    setNewUserData((d) => ({ ...d, password: pass }))
-  }
-
-  const generateModalPassword = () => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$'
-    let pass = ''
-    for (let i = 0; i < 10; i++) {
-      pass += chars.charAt(Math.floor(Math.random() * chars.length))
-    }
-    setNewPasswordValue(pass)
+    setNewUserData((d) => ({ ...d, password: generateStrongPassword() }))
   }
 
   const createUser = async () => {
@@ -421,80 +400,70 @@ export default function UsersPage() {
       toast.error("Barcha majburiy maydonlarni to'ldiring")
       return
     }
-    setCreating(true)
+    const cleanPassword = newUserData.password.trim()
+    if (cleanPassword.length < 6) {
+      toast.error("Parol kamida 6 ta belgidan iborat bo'lishi kerak")
+      return
+    }
 
     const normalizedEmail = newUserData.email.includes('@')
       ? newUserData.email.trim().toLowerCase()
-      : `${newUserData.email.trim().toLowerCase()}@crm.local`
-    const newUserId = crypto.randomUUID()
+      : `${newUserData.email.trim().toLowerCase()}@crm.uz`
 
+    if (!isValidAuthEmail(normalizedEmail)) {
+      toast.error("Email formati noto'g'ri (masalan: sardor@crm.uz ko'rinishida kiriting)")
+      return
+    }
+
+    setCreating(true)
     try {
-      saveRegisteredPassword(newUserId, normalizedEmail, newUserData.password.trim())
       const nowIso = new Date().toISOString()
       const welcomeUntilIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
-      const authUserId = newUserId
-      try {
-        await setDoc(doc(db, 'profiles', authUserId), {
-          full_name: newUserData.full_name.trim(),
-          role: newUserData.role,
-          phone: newUserData.phone?.trim() || null,
-          email: normalizedEmail,
-          password: newUserData.password,
-          raw_password: newUserData.password,
-          is_active: true,
-          language: 'uz',
-          welcome_until: welcomeUntilIso,
-          created_at: nowIso,
-          updated_at: nowIso,
-        })
-      } catch (pErr) {
-        console.warn('Profile table insert fallback:', pErr)
+
+      const provisioned = await provisionFirebaseAuthUser(normalizedEmail, cleanPassword)
+      if (!provisioned.uid) {
+        throw new Error(provisioned.error || "Firebase Auth foydalanuvchisi yaratilmadi")
       }
+      const authUserId = provisioned.uid
 
-      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      localUsers.push({
-        id: authUserId,
-        email: normalizedEmail,
-        password: newUserData.password,
-        fullName: newUserData.full_name.trim(),
-        role: newUserData.role,
-        phone: newUserData.phone?.trim(),
-        is_active: true,
-      })
-      localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
-
-      const localProfiles = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      localProfiles.push({
-        id: authUserId,
+      await setDoc(doc(db, 'profiles', authUserId), {
         full_name: newUserData.full_name.trim(),
         role: newUserData.role,
         phone: newUserData.phone?.trim() || null,
         email: normalizedEmail,
-        password: newUserData.password,
-        raw_password: newUserData.password,
         is_active: true,
         language: 'uz',
         welcome_until: welcomeUntilIso,
         created_at: nowIso,
         updated_at: nowIso,
       })
-      localStorage.setItem('crm_local_staff', JSON.stringify(localProfiles))
+
+      await syncUserRoleDoc({
+        uid: authUserId,
+        profileId: authUserId,
+        email: normalizedEmail,
+        role: newUserData.role,
+        isActive: true,
+        isDeleted: false,
+      })
 
       try {
         await addDoc(collection(db, 'activity_logs'), {
+          user_id: currentProfile?.id || currentUser?.uid || '',
           action: 'create',
           entity_type: 'user',
           entity_id: authUserId,
           description: `Super Admin yangi xodim qo'shdi: ${newUserData.full_name} (${newUserData.role})`,
-          created_at: new Date().toISOString(),
+          created_at: nowIso,
         })
       } catch {}
 
       setCreatedCredentials({
         email: normalizedEmail,
-        pass: newUserData.password,
-        name: newUserData.full_name,
+        pass: cleanPassword,
+        name: newUserData.full_name.trim(),
         role: newUserData.role,
+        mode: 'created',
       })
 
       toast.success(`Xodim muvaffaqiyatli qo'shildi (${newUserData.role})`)
@@ -508,12 +477,10 @@ export default function UsersPage() {
     }
   }
 
-  const copyCredentials = (email: string, pass: string, name: string, id: string) => {
-    navigator.clipboard.writeText(
-      `CRM Tizimi\nXodim: ${name}\nLogin: ${email}\nParol: ${pass}`
-    )
+  const copyLogin = (email: string, name: string, id: string) => {
+    navigator.clipboard.writeText(`CRM Tizimi\nXodim: ${name}\nLogin: ${email}`)
     setCopiedKey(id)
-    toast.success(`${name} login va paroli nusxalandi!`)
+    toast.success(`${name} logini nusxalandi`)
     setTimeout(() => setCopiedKey(null), 2500)
   }
 
@@ -531,22 +498,20 @@ export default function UsersPage() {
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={() => setShowAllPasswords((v) => !v)}
-              className={clsx(
-                'h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-all',
-                showAllPasswords
-                  ? 'bg-amber-50 dark:bg-amber-500/15 border-amber-300 text-amber-800 dark:text-amber-300'
-                  : 'bg-white dark:bg-[#0D1527] border-[#E7EAF3] dark:border-slate-800 text-[#151A35] dark:text-slate-200 hover:border-[#635BFF]/40'
-              )}
+              onClick={() => setRecoveryOpen(true)}
+              className="h-9 px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-500/40 hover:bg-emerald-50 dark:hover:bg-slate-700 text-[#151A35] dark:text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
             >
-              {showAllPasswords ? (
-                <EyeOff size={13} className="text-amber-600" />
-              ) : (
-                <Eye size={13} className="text-[#78819B]" />
-              )}
-              <span>{showAllPasswords ? 'Parollarni yashirish' : "Parollarni ko'rsatish"}</span>
+              <RotateCcw size={14} className="text-emerald-600 dark:text-emerald-400" />
+              <span>Xodimni tiklash</span>
             </button>
-
+            <button
+              type="button"
+              onClick={() => setMigrationAuditOpen(true)}
+              className="h-9 px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-500/40 hover:bg-indigo-50 dark:hover:bg-slate-700 text-[#151A35] dark:text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
+            >
+              <ShieldCheck size={14} className="text-indigo-600 dark:text-indigo-400" />
+              <span>Barcha xodimlarni Firebase&apos;ga qo&apos;shish</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -567,17 +532,24 @@ export default function UsersPage() {
           <div>
             <div className="flex items-center gap-2">
               <Sparkles size={16} className="text-[#10B981]" />
-              <p className="font-bold text-sm">Yangi xodim hisobi muvaffaqiyatli yaratildi!</p>
+              <p className="font-bold text-sm">
+                {createdCredentials.mode === 'linked'
+                  ? 'Mavjud profil Firebase Authentication bilan muvaffaqiyatli bog‘landi!'
+                  : 'Yangi xodim hisobi muvaffaqiyatli yaratildi!'}
+              </p>
             </div>
             <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-1">
               Xodim: <strong>{createdCredentials.name}</strong> ({createdCredentials.role}) · Login:{' '}
               <code className="bg-white dark:bg-slate-900 px-2 py-0.5 rounded font-mono font-bold text-[#151A35] dark:text-white border border-emerald-200">
                 {createdCredentials.email}
               </code>{' '}
-              · Parol:{' '}
+              · Vaqtinchalik parol:{' '}
               <code className="bg-white dark:bg-slate-900 px-2 py-0.5 rounded font-mono font-bold text-[#151A35] dark:text-white border border-emerald-200">
                 {createdCredentials.pass}
               </code>
+            </p>
+            <p className="text-[11px] text-emerald-700 dark:text-emerald-300/90 mt-1">
+              Diqqat: Parol bazada shifrlangan holda saqlanadi va xavfsizlik sababli faqat hozir bir marta ko‘rsatilmoqda.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -602,7 +574,7 @@ export default function UsersPage() {
                 navigator.clipboard.writeText(
                   `CRM Tizimi\nXodim: ${createdCredentials.name}\nLogin: ${createdCredentials.email}\nParol: ${createdCredentials.pass}`
                 )
-                toast.success('Login va parol nusxalandi')
+                toast.success('Login va vaqtinchalik parol nusxalandi')
               }}
               className="px-3 py-1.5 rounded-xl bg-[#10B981] hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
             >
@@ -640,7 +612,6 @@ export default function UsersPage() {
             isSuperAdmin={isSuperAdmin}
             currentUserId={currentUserId}
             selectedManagerId={drawerManagerId}
-            showAllPasswords={showAllPasswords}
             copiedKey={copiedKey}
             onRefetch={() => refetch()}
             onSelectManager={(id) => {
@@ -650,9 +621,10 @@ export default function UsersPage() {
             onOpenFinancialReport={(id) => setReportManagerId(id)}
             onEdit={openEdit}
             onChangePassword={openPasswordModal}
+            onLinkAuth={openLinkAuthModal}
             onToggleBlock={toggleBlockUser}
             onDelete={(p) => setDeleteTarget(p)}
-            onCopyCredentials={copyCredentials}
+            onCopyLogin={copyLogin}
           />
         </div>
 
@@ -670,9 +642,10 @@ export default function UsersPage() {
             onOpenFinancialReport={(id) => setReportManagerId(id)}
             onEdit={openEdit}
             onChangePassword={openPasswordModal}
+            onLinkAuth={openLinkAuthModal}
             onToggleBlock={toggleBlockUser}
             onDelete={(p) => setDeleteTarget(p)}
-            onCopyCredentials={copyCredentials}
+            onCopyLogin={copyLogin}
           />
         )}
       </div>
@@ -691,58 +664,149 @@ export default function UsersPage() {
           onOpenFinancialReport={(id) => setReportManagerId(id)}
           onEdit={openEdit}
           onChangePassword={openPasswordModal}
+          onLinkAuth={openLinkAuthModal}
           onToggleBlock={toggleBlockUser}
           onDelete={(p) => setDeleteTarget(p)}
-          onCopyCredentials={copyCredentials}
+          onCopyLogin={copyLogin}
         />
       )}
 
-      {/* Change Password Modal */}
+      {/* Password Reset Guidance Modal (Firebase Auth compliant) */}
       <Modal
         open={!!passwordModalTarget}
         onClose={() => setPasswordModalTarget(null)}
-        title={`Parolni o'zgartirish: ${passwordModalTarget?.full_name}`}
+        title={`Parolni tiklash: ${passwordModalTarget?.full_name}`}
         size="sm"
         footer={
           <>
             <button className="btn-secondary" onClick={() => setPasswordModalTarget(null)}>
+              Yopish
+            </button>
+            {passwordModalTarget?.email &&
+              !passwordModalTarget.email.toLowerCase().endsWith('.local') &&
+              !passwordModalTarget.email.toLowerCase().endsWith('@crm.uz') && (
+                <button
+                  className="btn-primary flex items-center gap-1.5"
+                  onClick={handleSendPasswordReset}
+                  disabled={sendingReset}
+                >
+                  {sendingReset ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}
+                  <span>Tiklash xatini yuborish</span>
+                </button>
+              )}
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="p-3 bg-indigo-50 rounded-xl border border-indigo-200 text-indigo-950 space-y-1">
+            <p className="font-bold">Xodim: {passwordModalTarget?.full_name}</p>
+            <p>
+              Login: <code className="font-mono font-bold">{passwordModalTarget?.email || '—'}</code>
+            </p>
+          </div>
+
+          {passwordModalTarget?.email &&
+          !passwordModalTarget.email.toLowerCase().endsWith('.local') &&
+          !passwordModalTarget.email.toLowerCase().endsWith('@crm.uz') ? (
+            <p className="text-neutral-600 leading-relaxed">
+              Parollar Firebase Authentication tomonidan shifrlanadi. Ushbu haqiqiy email manziliga
+              parolni tiklash havolasini yuborishingiz mumkin.
+            </p>
+          ) : (
+            <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 space-y-1.5 leading-relaxed">
+              <div className="flex items-center gap-1.5 font-bold">
+                <ShieldAlert size={14} />
+                <span>Ichki CRM login (@crm.uz / @crm.local)</span>
+              </div>
+              <p>
+                Parollar endi ochiq ko‘rinishda saqlanmaydi. Xodim o‘z parolini tizimga kirgach{' '}
+                <strong>Sozlamalar → Xavfsizlik</strong> bo‘limida o‘zgartirishi mumkin.
+              </p>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Link Legacy Profile 1-by-1 to Firebase Auth Modal */}
+      <Modal
+        open={!!linkTarget}
+        onClose={() => setLinkTarget(null)}
+        title={`Firebase Auth ga ulash: ${linkTarget?.full_name}`}
+        size="md"
+        footer={
+          <>
+            <button className="btn-secondary" onClick={() => setLinkTarget(null)}>
               {t('cancel')}
             </button>
             <button
               className="btn-primary flex items-center gap-1.5"
-              onClick={saveNewPassword}
-              disabled={savingPassword}
+              onClick={handleLinkLegacyAuth}
+              disabled={linkLegacyProfile.isPending}
             >
-              {savingPassword ? <Loader2 size={14} className="animate-spin" /> : <Key size={14} />}
-              <span>Yangi parolni saqlash</span>
+              {linkLegacyProfile.isPending ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Link2 size={14} />
+              )}
+              <span>Firebase Auth ga ulash</span>
             </button>
           </>
         }
       >
         <div className="space-y-4">
-          <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900">
-            Xodim: <strong>{passwordModalTarget?.full_name}</strong> (
-            {passwordModalTarget?.email || 'xodim'}) uchun yangi parol belgilang.
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 leading-relaxed">
+            Mavjud profil ID (<strong>{linkTarget?.id.slice(0, 12)}...</strong>) va barcha eski mijozlar,
+            arizalar hamda 40% ulushlar to‘liq saqlanib qoladi.
+          </div>
+
+          {linkTarget?.email && !isValidAuthEmail(linkTarget.email) && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              Diqqat: Eski profildagi email (<code>{linkTarget.email}</code>) yaroqli domen formatida emas.
+              Masalan <code>@crm.uz</code> ko‘rinishida to‘g‘ri email kiriting.
+            </div>
+          )}
+
+          <div>
+            <label className="label font-bold text-neutral-800">Kirish Emaili *</label>
+            <input
+              className="input font-mono"
+              value={linkEmail}
+              onChange={(e) => setLinkEmail(e.target.value)}
+              placeholder="masalan: abduali@crm.uz"
+            />
           </div>
 
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="label font-bold text-neutral-800 mb-0">Yangi parol *</label>
+              <label className="label font-bold text-neutral-800 mb-0">Vaqtinchalik parol (min 6 belgi) *</label>
               <button
                 type="button"
-                onClick={generateModalPassword}
+                onClick={() => setLinkPassword(generateStrongPassword())}
                 className="text-xs font-semibold text-primary-600 hover:text-primary-700 flex items-center gap-1"
               >
                 <Key size={12} />
                 Tasodifiy generatsiya
               </button>
             </div>
-            <input
-              className="input font-mono font-bold"
-              value={newPasswordValue}
-              onChange={(e) => setNewPasswordValue(e.target.value)}
-              placeholder="Yangi parol kiriting"
-            />
+            <div className="relative">
+              <input
+                className="input pr-10 font-mono font-bold"
+                type={showLinkPassword ? 'text' : 'password'}
+                value={linkPassword}
+                onChange={(e) => setLinkPassword(e.target.value)}
+                placeholder="Vaqtinchalik parol kiriting"
+              />
+              <button
+                type="button"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600"
+                onClick={() => setShowLinkPassword((v) => !v)}
+              >
+                {showLinkPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+            <p className="text-[11px] text-neutral-500 mt-1">
+              Ushbu parol faqat Firebase Auth hisobini yaratish uchun ishlatiladi va bazada ochiq holda saqlanmaydi.
+            </p>
           </div>
         </div>
       </Modal>
@@ -751,7 +815,7 @@ export default function UsersPage() {
       <Modal
         open={!!editTarget}
         onClose={() => setEditTarget(null)}
-        title="Xodim ma'lumotlari, Parol & Rolini tahrirlash"
+        title="Xodim ma'lumotlari & Rolini tahrirlash"
         size="md"
         footer={
           <>
@@ -796,18 +860,6 @@ export default function UsersPage() {
                 onChange={(e) => setFormData((f) => ({ ...f, phone: e.target.value }))}
               />
             </div>
-          </div>
-
-          <div>
-            <label className="label font-bold text-neutral-800">
-              Parol (ko'rish va o'zgartirish)
-            </label>
-            <input
-              className="input font-mono font-bold"
-              value={formData.password || ''}
-              onChange={(e) => setFormData((f) => ({ ...f, password: e.target.value }))}
-              placeholder="Yangi parol kiriting"
-            />
           </div>
 
           <div>
@@ -941,7 +993,7 @@ export default function UsersPage() {
           </div>
 
           <div className="p-3 bg-blue-50 rounded-xl border border-blue-200 text-xs text-blue-800">
-            Yaratilgan login va parol darhol bazada saqlanadi va xodim ushbu ma'lumotlar bilan tizimga to'g'ridan-to'g'ri kira oladi.
+            Xodim hisobi Firebase Authentication tizimida shifrlangan parol bilan yaratiladi va ushbu login-parol orqali darhol tizimga kira oladi.
           </div>
         </div>
       </Modal>
@@ -971,6 +1023,33 @@ export default function UsersPage() {
         previewProfile={previewWelcomeUser}
         onClose={() => setPreviewWelcomeUser(null)}
       />
+
+      {/* Super Admin Client-Side Firebase Auth Migration Modal */}
+      {isSuperAdmin && (
+        <StaffMigrationPanel
+          open={migrationAuditOpen}
+          onClose={() => setMigrationAuditOpen(false)}
+          profiles={profiles}
+          clients={allClients}
+          actorProfileId={currentUserId || ''}
+          onEditProfile={(profile) => openEdit(profile)}
+          onMigrationSuccess={() => {
+            void refetch()
+          }}
+        />
+      )}
+
+      {/* Super Admin Safe In-Place Employee Recovery Modal (e.g. Rayxona) */}
+      {isSuperAdmin && (
+        <EmployeeRecoveryModal
+          open={recoveryOpen}
+          onClose={() => setRecoveryOpen(false)}
+          actorProfileId={currentUserId || ''}
+          onRestored={() => {
+            void refetch()
+          }}
+        />
+      )}
     </div>
   )
 }

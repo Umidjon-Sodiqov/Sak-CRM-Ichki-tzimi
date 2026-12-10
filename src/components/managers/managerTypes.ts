@@ -1,12 +1,11 @@
 import { format, subDays, isToday, isYesterday } from 'date-fns'
-import type { Client, Profile } from '../../types'
+import type { Client, Profile, UserRoleMapping } from '../../types'
 import {
   calculateClientFinancials,
   computeManagerCommissions,
   type DailySettlement,
   type ManagerCommissionStats,
 } from '../../lib/commission'
-import { getRegisteredPassword } from '../../hooks/useProfiles'
 
 export function toSafeDate(val: unknown): Date | null {
   if (!val) return null
@@ -39,8 +38,10 @@ export interface ManagerRowData {
   statusCategory: ManagerStatusCategory
   commissionRate: number
   displayEmail: string
-  displayPassword: string
+  hasMissingEmail: boolean
   isSuperAdminEmail: boolean
+  authLinked: boolean
+  authUid: string | null
 }
 
 export interface ManagersSummaryMetrics {
@@ -70,30 +71,35 @@ export function resolveProfileStatus(p: Profile): ManagerStatusCategory {
 }
 
 export function resolveProfileCredentials(p: Profile) {
+  const rawEmail = (p.email || '').trim()
   const isSuperAdminEmail =
-    p.email?.toLowerCase() === 'umidjonsodiqov550@gmail.com' ||
-    (p.role === 'super_admin' && !p.email)
-  const displayEmail =
-    p.email ||
-    (isSuperAdminEmail
-      ? 'umidjonsodiqov550@gmail.com'
-      : `${p.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`)
-  const displayPassword =
-    getRegisteredPassword(p.id, p.email, displayEmail, p.full_name) ||
-    p.raw_password ||
-    p.password ||
-    '123456'
+    rawEmail.toLowerCase() === 'umidjonsodiqov550@gmail.com' ||
+    rawEmail.toLowerCase() === 'superadmin@crm.local'
+  const hasMissingEmail = rawEmail.length === 0
+  const displayEmail = rawEmail
 
-  return { isSuperAdminEmail, displayEmail, displayPassword }
+  return { isSuperAdminEmail, displayEmail, hasMissingEmail }
 }
 
 export function buildManagersDashboardData(
   profiles: Profile[],
   allClients: Client[],
-  settlements?: Record<string, DailySettlement>
+  settlements?: Record<string, DailySettlement>,
+  roleMappings: UserRoleMapping[] = []
 ): { rows: ManagerRowData[]; summary: ManagersSummaryMetrics } {
   const activeClients = allClients.filter((c) => !c.deleted_at)
   const currentMonthKey = format(new Date(), 'yyyy-MM')
+
+  const roleByProfileId = new Map<string, UserRoleMapping>()
+  roleMappings.forEach((rm) => {
+    if (rm.is_deleted) return
+    if (rm.profile_id) {
+      roleByProfileId.set(rm.profile_id, rm)
+    }
+    if (rm.uid) {
+      roleByProfileId.set(rm.uid, rm)
+    }
+  })
 
   const rows: ManagerRowData[] = profiles.map((profile) => {
     const stats = computeManagerCommissions(
@@ -103,7 +109,8 @@ export function buildManagersDashboardData(
       settlements
     )
     const statusCategory = resolveProfileStatus(profile)
-    const { isSuperAdminEmail, displayEmail, displayPassword } = resolveProfileCredentials(profile)
+    const { isSuperAdminEmail, displayEmail, hasMissingEmail } = resolveProfileCredentials(profile)
+    const matchedRole = roleByProfileId.get(profile.id)
 
     return {
       profile,
@@ -111,8 +118,10 @@ export function buildManagersDashboardData(
       statusCategory,
       commissionRate: profile.commission_rate || 40,
       displayEmail,
-      displayPassword,
+      hasMissingEmail,
       isSuperAdminEmail,
+      authLinked: Boolean(matchedRole && matchedRole.is_active && !matchedRole.is_deleted),
+      authUid: matchedRole?.uid || null,
     }
   })
 

@@ -54,7 +54,7 @@ export default function PaymentConfirmationDialog({
             className="px-5 py-2 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs font-bold transition-all shadow-md flex items-center gap-1.5 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
             {processing ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
-            <span>{processing ? 'Serverda tasdiqlanmoqda...' : errorMessage ? "Qayta tasdiqlash" : "To'lovni tasdiqlash"}</span>
+            <span>{processing ? 'Tasdiqlanmoqda...' : errorMessage ? "Qayta tasdiqlash" : "To'lovni tasdiqlash"}</span>
           </button>
         </div>
       }

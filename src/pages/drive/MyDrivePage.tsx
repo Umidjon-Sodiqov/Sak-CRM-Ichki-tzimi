@@ -20,6 +20,7 @@ import {
     updateDoc,
     query,
     orderBy,
+    where,
 } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
@@ -28,6 +29,7 @@ import { TableSkeleton } from "../../components/ui/Skeleton";
 import { EmptyState, ErrorState } from "../../components/ui/States";
 import { useAuth } from "../../contexts/AuthContext";
 import { useI18n } from "../../i18n";
+import { isSuperAdminOrAdmin } from "../../lib/authAccessControl";
 import { buildStoragePath, downloadStoredFile } from "../../lib/storage";
 import type { DriveItem } from "../../types";
 
@@ -49,9 +51,12 @@ function getFileIcon(mimeType: string | null) {
 
 export default function MyDrivePage() {
     const { t } = useI18n();
-    const { user } = useAuth();
+    const { user, profile } = useAuth();
     const qc = useQueryClient();
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const staffId = profile?.id || (user as any)?.uid || "";
+    const authUid = (user as any)?.uid || "";
+    const isAdmin = isSuperAdminOrAdmin(profile, user?.email);
 
     const [parentId, setParentId] = useState<string | null>(null);
     const [breadcrumbs, setBreadcrumbs] = useState<
@@ -71,11 +76,35 @@ export default function MyDrivePage() {
         error,
         refetch,
     } = useQuery({
-        queryKey: ["drive-items", parentId, search],
+        queryKey: ["drive-items", parentId, search, staffId, isAdmin],
+        enabled: Boolean(user && profile),
         queryFn: async () => {
             try {
-                const snap = await getDocs(query(collection(db, "drive_items"), orderBy("name")));
-                let data = snap.docs.map((d) => ({ id: d.id, ...d.data() } as DriveItem));
+                let data: DriveItem[] = [];
+                const driveRef = collection(db, "drive_items");
+                if (isAdmin) {
+                    const snap = await getDocs(query(driveRef, orderBy("name")));
+                    data = snap.docs.map((d) => ({ id: d.id, ...d.data() } as DriveItem));
+                } else {
+                    const queries = [
+                        getDocs(query(driveRef, where("uploaded_by", "==", staffId))),
+                        getDocs(query(driveRef, where("is_shared", "==", true))),
+                    ];
+                    if (authUid && authUid !== staffId) {
+                        queries.push(getDocs(query(driveRef, where("uploaded_by", "==", authUid))));
+                    }
+                    const snaps = await Promise.all(queries);
+                    const seen = new Set<string>();
+                    snaps.forEach((s) => {
+                        s.docs.forEach((d) => {
+                            if (!seen.has(d.id)) {
+                                seen.add(d.id);
+                                data.push({ id: d.id, ...d.data() } as DriveItem);
+                            }
+                        });
+                    });
+                    data.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+                }
                 data = data.filter((d) => !(d as any).deleted_at);
 
                 if (search) {
@@ -105,6 +134,7 @@ export default function MyDrivePage() {
                 name,
                 item_type: "folder",
                 parent_id: parentId,
+                uploaded_by: staffId,
                 created_at: new Date().toISOString(),
             };
             try {
@@ -162,8 +192,8 @@ export default function MyDrivePage() {
 
         setUploading(true);
         try {
-            const uid = (user as any)?.uid || (user as any)?.id || "user_anon";
-            const path = buildStoragePath(uid, file);
+            const uploaderId = profile?.id || (user as any)?.uid || (user as any)?.id || "user_anon";
+            const path = buildStoragePath(uploaderId, file);
             const newItem = {
                 name: file.name,
                 item_type: "file",
@@ -172,7 +202,7 @@ export default function MyDrivePage() {
                 file_size: file.size,
                 mime_type: file.type,
                 storage_path: path,
-                uploaded_by: uid,
+                uploaded_by: uploaderId,
                 created_at: new Date().toISOString(),
             };
 

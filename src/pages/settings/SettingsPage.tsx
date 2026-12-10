@@ -7,7 +7,7 @@ import {
   Ban, UserCheck, CheckCircle2, Play, Music,
   Lock, Zap, Activity, Cpu, HardDrive, ShieldCheck
 } from 'lucide-react'
-import { collection, doc, getDocs, setDoc } from 'firebase/firestore'
+import { collection, doc, getDocs, setDoc, query as fsQuery, where as fsWhere, updateDoc as fsUpdateDoc } from 'firebase/firestore'
 import { updatePassword } from 'firebase/auth'
 import { db, auth } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
@@ -18,7 +18,12 @@ import { useServices, useCreateService, useDeleteService } from '../../hooks/use
 import { soundNotifier, SoundPreset } from '../../lib/sound'
 import { useClearAllClients, useClients } from '../../hooks/useClients'
 import { computeManagerCommissions, formatUzDateTime } from '../../lib/commission'
-import { getRegisteredPassword, saveRegisteredPassword } from '../../hooks/useProfiles'
+import {
+  useUserRoleMappings,
+  provisionFirebaseAuthUser,
+  syncUserRoleDoc,
+  isValidAuthEmail,
+} from '../../hooks/useProfiles'
 import { banUserInCloud, unbanUserInCloud, canUserManageSystemData, getAuthBansFromCloud, isUserMatchedInBans, isSuperAdminUser, isSuperAdminOrAdmin } from '../../lib/authAccessControl'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import EditServiceModal from '../../components/modals/EditServiceModal'
@@ -52,49 +57,45 @@ export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<Tab>('general')
   const [selectedManagerId, setSelectedManagerId] = useState<string | null>(null)
   const { data: allClients = [] } = useClients({ status: 'all' })
+  const { data: roleMappings = [] } = useUserRoleMappings()
 
-  // Staff members
+  // Staff members (Super Admin only)
   const { data: staffList, refetch: refetchStaff } = useQuery({
     queryKey: ['settings-staff-list'],
+    enabled: isSuperAdminUser(profile, user?.email),
     queryFn: async () => {
       try {
         const bans = await getAuthBansFromCloud()
         const snap = await getDocs(collection(db, 'profiles'))
         const list = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Profile))
-          .filter((p) => !p.deleted_at && !(p as any).is_deleted && !(isUserMatchedInBans({ id: p.id, email: p.email, fullName: p.full_name, phone: p.phone }, bans).banned && isUserMatchedInBans({ id: p.id, email: p.email, fullName: p.full_name, phone: p.phone }, bans).record?.action === 'deleted'))
-        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-        
-        const merged = list.map((p) => {
-          const matchedUser = localUsers.find((u: any) => u.id === p.id || (p.email && u.email?.toLowerCase() === p.email.toLowerCase()))
-          const regPass = getRegisteredPassword(p.id, p.email, undefined, p.full_name)
-          const resolvedPass = p.password || p.raw_password || regPass || matchedUser?.password || '123456'
-          return {
+          .map((d) => {
+            const raw = d.data() as Record<string, any>
+            const { password: _p, raw_password: _rp, ...safe } = raw
+            return { id: d.id, ...safe } as Profile
+          })
+          .filter(
+            (p) =>
+              !p.deleted_at &&
+              !(p as any).is_deleted &&
+              !(
+                isUserMatchedInBans(
+                  { id: p.id, email: p.email, fullName: p.full_name, phone: p.phone },
+                  bans
+                ).banned &&
+                isUserMatchedInBans(
+                  { id: p.id, email: p.email, fullName: p.full_name, phone: p.phone },
+                  bans
+                ).record?.action === 'deleted'
+              )
+          )
+          .map((p) => ({
             ...p,
-            email: p.email || matchedUser?.email || null,
-            password: resolvedPass,
-            raw_password: resolvedPass,
             is_active: p.is_active !== false,
-          }
-        })
+          }))
 
-        return merged
-      } catch (e) {
-        const local = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-        const bans = await getAuthBansFromCloud()
-        return local
-          .filter((ls: any) => !ls.deleted_at && !ls.is_deleted && !isUserMatchedInBans(ls, bans).banned)
-          .map((ls: any) => {
-            const matchedUser = localUsers.find((u: any) => u.id === ls.id)
-            return {
-              ...ls,
-              email: ls.email || matchedUser?.email || null,
-              password: ls.password || matchedUser?.password || null,
-              raw_password: ls.raw_password || ls.password || matchedUser?.password || null,
-              is_active: ls.is_active !== false,
-            }
-          }) as Profile[]
+        return list
+      } catch {
+        return []
       }
     },
     staleTime: 60_000,
@@ -105,8 +106,6 @@ export default function SettingsPage() {
   const [addStaffOpen, setAddStaffOpen] = useState(false)
   const [editStaffTarget, setEditStaffTarget] = useState<Profile | null>(null)
   const [deleteStaffTarget, setDeleteStaffTarget] = useState<Profile | null>(null)
-  const [visibleStaffPasswords, setVisibleStaffPasswords] = useState<Record<string, boolean>>({})
-  const [showAllStaffPasswords, setShowAllStaffPasswords] = useState(false)
   const [staffForm, setStaffForm] = useState({
     full_name: '',
     email: '',
@@ -268,67 +267,60 @@ export default function SettingsPage() {
 
   const handleCreateStaff = async () => {
     if (!staffForm.full_name || !staffForm.email || !staffForm.password) {
-      toast.error('Barcha maydonlarni to\'ldiring')
+      toast.error("Barcha maydonlarni to'ldiring")
       return
     }
+    const cleanPass = staffForm.password.trim()
+    if (cleanPass.length < 6) {
+      toast.error("Parol kamida 6 ta belgidan iborat bo'lishi kerak")
+      return
+    }
+
+    const normalizedEmail = staffForm.email.includes('@')
+      ? staffForm.email.trim().toLowerCase()
+      : `${staffForm.email.trim().toLowerCase()}@crm.uz`
+
+    if (!isValidAuthEmail(normalizedEmail)) {
+      toast.error("Email formati noto'g'ri (masalan: jamshid@crm.uz)")
+      return
+    }
+
     setSavingStaff(true)
-
-    const normalizedEmail = staffForm.email.includes('@') ? staffForm.email : `${staffForm.email}@crm.local`
-    const newId = crypto.randomUUID()
-
     try {
       const nowIso = new Date().toISOString()
       const welcomeUntilIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
-      // 1. Profile record in Firestore
-      let authUserId = newId
-      try {
-        await setDoc(doc(db, 'profiles', authUserId), {
-          full_name: staffForm.full_name,
-          email: normalizedEmail,
-          password: staffForm.password,
-          raw_password: staffForm.password,
-          role: staffForm.role,
-          phone: staffForm.phone || null,
-          is_active: true,
-          language: 'uz',
-          welcome_until: welcomeUntilIso,
-          created_at: nowIso,
-          updated_at: nowIso,
-        })
-      } catch (e) {}
 
-      // 2. Local storage sync
-      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      localUsers.push({
-        id: authUserId,
+      const provisioned = await provisionFirebaseAuthUser(normalizedEmail, cleanPass)
+      if (!provisioned.uid) {
+        throw new Error(provisioned.error || 'Firebase Auth foydalanuvchisi yaratilmadi')
+      }
+      const authUserId = provisioned.uid
+
+      await setDoc(doc(db, 'profiles', authUserId), {
+        full_name: staffForm.full_name.trim(),
         email: normalizedEmail,
-        password: staffForm.password,
-        full_name: staffForm.full_name,
         role: staffForm.role,
-        phone: staffForm.phone,
-      })
-      localStorage.setItem('crm_local_users', JSON.stringify(localUsers))
-
-      const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      localStaff.unshift({
-        id: authUserId,
-        full_name: staffForm.full_name,
-        role: staffForm.role,
-        phone: staffForm.phone || null,
+        phone: staffForm.phone?.trim() || null,
         is_active: true,
         language: 'uz',
         welcome_until: welcomeUntilIso,
         created_at: nowIso,
         updated_at: nowIso,
       })
-      localStorage.setItem('crm_local_staff', JSON.stringify(localStaff))
 
-      saveRegisteredPassword(authUserId, normalizedEmail, staffForm.password, staffForm.full_name)
+      await syncUserRoleDoc({
+        uid: authUserId,
+        profileId: authUserId,
+        email: normalizedEmail,
+        role: staffForm.role,
+        isActive: true,
+        isDeleted: false,
+      })
 
       setCreatedStaffCreds({
         email: normalizedEmail,
-        pass: staffForm.password,
-        name: staffForm.full_name,
+        pass: cleanPass,
+        name: staffForm.full_name.trim(),
         role: staffForm.role,
       })
 
@@ -337,6 +329,7 @@ export default function SettingsPage() {
       setStaffForm({ full_name: '', email: '', phone: '', password: '', role: 'manager' })
       refetchStaff()
       qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['user_roles'] })
     } catch (err: any) {
       toast.error(err.message || 'Xatolik yuz berdi')
     } finally {
@@ -347,78 +340,61 @@ export default function SettingsPage() {
   const handleUpdateStaff = async () => {
     if (!editStaffTarget) return
     try {
-      const payload: any = {
-        full_name: editStaffTarget.full_name,
+      const cleanEmail = editStaffTarget.email?.trim().toLowerCase()
+      if (cleanEmail && !isValidAuthEmail(cleanEmail)) {
+        toast.error("Email formati noto'g'ri")
+        return
+      }
+      const nowIso = new Date().toISOString()
+      const payload: Record<string, any> = {
+        full_name: editStaffTarget.full_name.trim(),
         role: editStaffTarget.role,
         phone: editStaffTarget.phone || null,
-        is_active: editStaffTarget.is_active,
-        updated_at: new Date().toISOString(),
+        is_active: editStaffTarget.is_active !== false,
+        updated_at: nowIso,
       }
-      if (editStaffTarget.email) {
-        payload.email = editStaffTarget.email
-      }
-      if (editStaffTarget.password || editStaffTarget.raw_password) {
-        const pass = String(editStaffTarget.password || editStaffTarget.raw_password).trim()
-        payload.password = pass
-        payload.raw_password = pass
-        saveRegisteredPassword(editStaffTarget.id, editStaffTarget.email, pass, editStaffTarget.full_name)
+      if (cleanEmail) {
+        payload.email = cleanEmail
       }
 
       await setDoc(doc(db, 'profiles', editStaffTarget.id), payload, { merge: true })
 
-      // Sync local staff
-      const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      const updated = localStaff.map((s: any) => (s.id === editStaffTarget.id ? { ...s, ...editStaffTarget } : s))
-      localStorage.setItem('crm_local_staff', JSON.stringify(updated))
-
-      // Sync local users
-      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      const updatedUsers = localUsers.map((u: any) =>
-        u.id === editStaffTarget.id
-          ? {
-              ...u,
-              fullName: editStaffTarget.full_name,
-              role: editStaffTarget.role,
-              phone: editStaffTarget.phone,
-              is_active: editStaffTarget.is_active,
-              email: editStaffTarget.email || u.email,
-              password: editStaffTarget.password || u.password,
-            }
-          : u
-      )
-      localStorage.setItem('crm_local_users', JSON.stringify(updatedUsers))
-
-      // If the edited user is currently logged in, sync crm_local_profile
+      // Keep user_roles/{uid} in sync if this staff member has a linked Firebase Auth role record
       try {
-        const localProfStr = localStorage.getItem('crm_local_profile')
-        if (localProfStr) {
-          const localProf = JSON.parse(localProfStr)
-          if (localProf.id === editStaffTarget.id || (editStaffTarget.email && localProf.email?.toLowerCase() === editStaffTarget.email.toLowerCase())) {
-            const updatedActive = { ...localProf, ...payload }
-            localStorage.setItem('crm_local_profile', JSON.stringify(updatedActive))
-          }
+        const rolesSnap = await getDocs(
+          fsQuery(collection(db, 'user_roles'), fsWhere('profile_id', '==', editStaffTarget.id))
+        )
+        for (const rDoc of rolesSnap.docs) {
+          await fsUpdateDoc(doc(db, 'user_roles', rDoc.id), {
+            role: editStaffTarget.role,
+            is_active: editStaffTarget.is_active !== false,
+            ...(cleanEmail ? { email: cleanEmail } : {}),
+            updated_at: nowIso,
+          })
         }
-      } catch (e) {}
+      } catch {}
 
       toast.success(`Xodim ma'lumotlari va roli (${editStaffTarget.role}) yangilandi`)
       setEditStaffTarget(null)
       refetchStaff()
       qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['user_roles'] })
       qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
       qc.invalidateQueries({ queryKey: ['staff'] })
       qc.invalidateQueries({ queryKey: ['clients'] })
     } catch (err: any) {
-      toast.error(err.message || 'Yangilab bo\'lmadi')
+      toast.error(err.message || "Yangilab bo'lmadi")
     }
   }
 
   const toggleBlockStaff = async (s: Profile) => {
     if (s.id === profile?.id) {
-      toast.error('O\'zingizning profilingizni bloklay olmaysiz')
+      toast.error("O'zingizning profilingizni bloklay olmaysiz")
       return
     }
 
     const nextActive = !s.is_active
+    const nowIso = new Date().toISOString()
     try {
       if (!nextActive) {
         await banUserInCloud({
@@ -439,19 +415,21 @@ export default function SettingsPage() {
 
       await setDoc(
         doc(db, 'profiles', s.id),
-        { is_active: nextActive, updated_at: new Date().toISOString() },
+        { is_active: nextActive, updated_at: nowIso },
         { merge: true }
       )
 
-      // Sync local staff
-      const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      const updated = localStaff.map((item: any) => (item.id === s.id ? { ...item, is_active: nextActive } : item))
-      localStorage.setItem('crm_local_staff', JSON.stringify(updated))
-
-      // Sync local users
-      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      const updatedUsers = localUsers.map((item: any) => (item.id === s.id ? { ...item, is_active: nextActive } : item))
-      localStorage.setItem('crm_local_users', JSON.stringify(updatedUsers))
+      try {
+        const rolesSnap = await getDocs(
+          fsQuery(collection(db, 'user_roles'), fsWhere('profile_id', '==', s.id))
+        )
+        for (const rDoc of rolesSnap.docs) {
+          await fsUpdateDoc(doc(db, 'user_roles', rDoc.id), {
+            is_active: nextActive,
+            updated_at: nowIso,
+          })
+        }
+      } catch {}
 
       if (nextActive) {
         toast.success(`${s.full_name} hisobi faollashtirildi`, { icon: '✅' })
@@ -460,6 +438,7 @@ export default function SettingsPage() {
       }
       refetchStaff()
       qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['user_roles'] })
     } catch (err: any) {
       toast.error(err.message || 'Bloklashda xatolik yuz berdi')
     }
@@ -468,7 +447,7 @@ export default function SettingsPage() {
   const handleDeleteStaff = async () => {
     if (!deleteStaffTarget) return
     if (deleteStaffTarget.id === profile?.id) {
-      toast.error('O\'zingizning profilingizni o\'chira olmaysiz')
+      toast.error("O'zingizning profilingizni o'chira olmaysiz")
       setDeleteStaffTarget(null)
       return
     }
@@ -482,14 +461,6 @@ export default function SettingsPage() {
         action: 'deleted',
       })
 
-      const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      const filteredStaff = localStaff.filter((s: any) => s.id !== deleteStaffTarget.id && (!deleteStaffTarget.email || s.email?.toLowerCase() !== deleteStaffTarget.email.toLowerCase()))
-      localStorage.setItem('crm_local_staff', JSON.stringify(filteredStaff))
-
-      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      const filteredUsers = localUsers.filter((u: any) => u.id !== deleteStaffTarget.id && (!deleteStaffTarget.email || u.email?.toLowerCase() !== deleteStaffTarget.email.toLowerCase()))
-      localStorage.setItem('crm_local_users', JSON.stringify(filteredUsers))
-
       const delIds = JSON.parse(localStorage.getItem('crm_deleted_user_ids') || '[]')
       if (!delIds.includes(deleteStaffTarget.id)) {
         delIds.push(deleteStaffTarget.id)
@@ -500,29 +471,43 @@ export default function SettingsPage() {
       setDeleteStaffTarget(null)
       refetchStaff()
       qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['user_roles'] })
     } catch (err: any) {
-      toast.error(err.message || 'O\'chirishda xatolik yuz berdi')
+      toast.error(err.message || "O'chirishda xatolik yuz berdi")
     }
   }
 
   const handleSaveSecurity = async () => {
-    if (!securityForm.new_password) {
+    const cleanNewPass = securityForm.new_password.trim()
+    if (!cleanNewPass) {
       toast.error('Yangi parolni kiriting')
       return
     }
-    if (securityForm.new_password !== securityForm.confirm_password) {
+    if (cleanNewPass.length < 6) {
+      toast.error("Yangi parol kamida 6 ta belgidan iborat bo'lishi kerak")
+      return
+    }
+    if (cleanNewPass !== securityForm.confirm_password.trim()) {
       toast.error('Parollar bir-biriga mos kelmadi')
+      return
+    }
+    if (!auth.currentUser) {
+      toast.error("Tizimga qayta kirganingizdan so'ng parolni yangilang")
       return
     }
     setSavingSecurity(true)
     try {
-      if (auth.currentUser) {
-        await updatePassword(auth.currentUser, securityForm.new_password)
-      }
+      await updatePassword(auth.currentUser, cleanNewPass)
       toast.success('Parol muvaffaqiyatli yangilandi')
       setSecurityForm({ current_password: '', new_password: '', confirm_password: '' })
     } catch (err: any) {
-      toast.error(err.message || 'Parolni o\'zgartirishda xatolik')
+      if (err?.code === 'auth/requires-recent-login') {
+        toast.error("Xavfsizlik uchun tizimdan chiqib qaytadan kiring va qayta urinib ko'ring", {
+          duration: 5000,
+        })
+      } else {
+        toast.error(err?.message || "Parolni o'zgartirishda xatolik")
+      }
     } finally {
       setSavingSecurity(false)
     }
@@ -804,22 +789,9 @@ export default function SettingsPage() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h2 className="text-base font-bold text-neutral-900">Xodimlar, Menejerlar & Kassirlar</h2>
-                  <p className="text-xs text-neutral-400 mt-0.5">Super Admin tomonidan xodimlarga login-parol berish, bloklash va parollarni boshqarish</p>
+                  <p className="text-xs text-neutral-400 mt-0.5">Super Admin tomonidan xodimlarga login yaratish, rollarni boshqarish va hisoblarni nazorat qilish</p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    onClick={() => setShowAllStaffPasswords(!showAllStaffPasswords)}
-                    className={clsx(
-                      "px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all shadow-sm",
-                      showAllStaffPasswords
-                        ? "bg-amber-50 border-amber-300 text-amber-900"
-                        : "bg-white border-neutral-200 text-neutral-700 hover:bg-neutral-50"
-                    )}
-                  >
-                    {showAllStaffPasswords ? <EyeOff size={13} className="text-amber-600" /> : <Eye size={13} className="text-neutral-500" />}
-                    <span>{showAllStaffPasswords ? "Parollarni yashirish" : "Parollarni ko'rsatish"}</span>
-                  </button>
-
                   {isAdmin && (
                     <button
                       className="btn-primary flex items-center gap-1.5 shadow-sm"
@@ -836,19 +808,22 @@ export default function SettingsPage() {
               </div>
 
               {createdStaffCreds && (
-                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between">
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <p className="text-xs font-bold text-emerald-800">Yangi hisob yaratildi:</p>
                     <p className="text-xs mt-0.5">
-                      Xodim: <strong>{createdStaffCreds.name}</strong> · Login: <span className="font-mono font-bold">{createdStaffCreds.email}</span> · Parol: <span className="font-mono font-bold">{createdStaffCreds.pass}</span>
+                      Xodim: <strong>{createdStaffCreds.name}</strong> · Login: <span className="font-mono font-bold">{createdStaffCreds.email}</span> · Vaqtinchalik parol: <span className="font-mono font-bold">{createdStaffCreds.pass}</span>
+                    </p>
+                    <p className="text-[11px] text-emerald-700 mt-0.5">
+                      Diqqat: Parol bazada shifrlangan holda saqlanadi va faqat hozir bir marta ko‘rsatilmoqda.
                     </p>
                   </div>
                   <button
                     onClick={() => {
                       navigator.clipboard.writeText(`Xodim: ${createdStaffCreds.name}\nLogin: ${createdStaffCreds.email}\nParol: ${createdStaffCreds.pass}`)
-                      toast.success('Login va parol nusxalandi')
+                      toast.success('Login va vaqtinchalik parol nusxalandi')
                     }}
-                    className="btn-secondary btn-sm"
+                    className="btn-secondary btn-sm shrink-0"
                   >
                     <Copy size={12} />
                     <span>Nusxalash</span>
@@ -863,7 +838,7 @@ export default function SettingsPage() {
                     <tr className="border-b border-neutral-200 bg-neutral-50 text-xs text-neutral-500 font-bold">
                       <th className="table-header text-left">F.I.O</th>
                       <th className="table-header text-left">Rol</th>
-                      <th className="table-header text-left min-w-[220px]">Login & Parol (Super Admin)</th>
+                      <th className="table-header text-left min-w-[230px]">Login & Auth holati</th>
                       <th className="table-header text-left">Telefon</th>
                       <th className="table-header text-left min-w-[190px]">40% Sof Foyda Ulushi</th>
                       <th className="table-header text-center">Holat</th>
@@ -873,9 +848,10 @@ export default function SettingsPage() {
                   <tbody className="divide-y divide-neutral-100">
                     {staffList?.map((s) => {
                       const isCurrent = s.id === profile?.id
-                      const displayEmail = s.email || `${s.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.local`
-                      const displayPassword = s.raw_password || s.password || '123456'
-                      const isPassVisible = showAllStaffPasswords || visibleStaffPasswords[s.id]
+                      const displayEmail = s.email || `${s.full_name?.toLowerCase().replace(/\s+/g, '') || 'xodim'}@crm.uz`
+                      const isAuthLinked = roleMappings.some(
+                        (rm) => (rm.profile_id === s.id || rm.uid === s.id) && rm.is_active && !rm.is_deleted
+                      )
 
                       return (
                         <tr
@@ -901,7 +877,7 @@ export default function SettingsPage() {
                             <Badge value={s.role} type="role" lang={language} />
                           </td>
 
-                          {/* Login & Password column */}
+                          {/* Login & Firebase Auth link status */}
                           <td className="table-cell">
                             <div className="space-y-1 py-0.5">
                               <div className="flex items-center gap-1.5">
@@ -909,35 +885,30 @@ export default function SettingsPage() {
                                 <code className="text-xs font-mono font-bold text-neutral-800 bg-neutral-100 px-1.5 py-0.5 rounded border border-neutral-200">
                                   {displayEmail}
                                 </code>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(`Xodim: ${s.full_name}\nLogin: ${displayEmail}`)
+                                    toast.success('Login nusxalandi')
+                                  }}
+                                  className="p-1 rounded hover:bg-neutral-200 text-neutral-500"
+                                  title="Loginni nusxalash"
+                                >
+                                  <Copy size={12} />
+                                </button>
                               </div>
                               <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] text-neutral-400 font-semibold w-9">Parol:</span>
-                                <code className={clsx("text-xs font-mono font-bold px-1.5 py-0.5 rounded border", isSuperAdmin && isPassVisible ? "bg-amber-50 text-amber-900 border-amber-300" : "bg-neutral-100 text-neutral-600 border-neutral-200")}>
-                                  {isSuperAdmin && isPassVisible ? displayPassword : '••••••••'}
-                                </code>
-                                {isSuperAdmin && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => setVisibleStaffPasswords(prev => ({ ...prev, [s.id]: !prev[s.id] }))}
-                                      className="p-1 rounded hover:bg-neutral-200 text-neutral-500"
-                                      title={isPassVisible ? "Parolni yashirish" : "Parolni ko'rsatish"}
-                                    >
-                                      {isPassVisible ? <EyeOff size={12} /> : <Eye size={12} />}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        navigator.clipboard.writeText(`Xodim: ${s.full_name}\nLogin: ${displayEmail}\nParol: ${displayPassword}`)
-                                        toast.success('Login va parol nusxalandi')
-                                      }}
-                                      className="p-1 rounded hover:bg-neutral-200 text-neutral-500"
-                                      title="Nusxalash"
-                                    >
-                                      <Copy size={12} />
-                                    </button>
-                                  </>
-                                )}
+                                <span className="text-[10px] text-neutral-400 font-semibold w-9">Auth:</span>
+                                <span
+                                  className={clsx(
+                                    "text-[11px] font-semibold px-1.5 py-0.5 rounded border",
+                                    isAuthLinked
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                      : "bg-amber-50 text-amber-700 border-amber-200"
+                                  )}
+                                >
+                                  {isAuthLinked ? "Auth ulangan" : "Auth ulanmagan"}
+                                </span>
                               </div>
                             </div>
                           </td>
@@ -947,8 +918,8 @@ export default function SettingsPage() {
                           {/* 40% Commission */}
                           <td className="table-cell">
                             {(() => {
-                              const isCurrent = s.id === profile?.id
-                              if (!isAdmin && !isCurrent) {
+                              const isCurrentRow = s.id === profile?.id
+                              if (!isAdmin && !isCurrentRow) {
                                 return (
                                   <span className="text-xs text-neutral-400 font-medium select-none" title="Faqat xodimning o'zi uchun ko'rinadi">
                                     — (Maxfiy)
@@ -996,8 +967,6 @@ export default function SettingsPage() {
                                     setEditStaffTarget({
                                       ...s,
                                       email: displayEmail,
-                                      password: displayPassword,
-                                      raw_password: displayPassword,
                                     })
                                   }}
                                   className="p-1.5 rounded-lg hover:bg-neutral-200 text-neutral-600 hover:text-indigo-600 transition-colors"
@@ -1511,7 +1480,7 @@ export default function SettingsPage() {
       <Modal
         open={!!editStaffTarget}
         onClose={() => setEditStaffTarget(null)}
-        title="Xodim ma'lumotlari, Parol & Rolini tahrirlash"
+        title="Xodim ma'lumotlari & Rolini tahrirlash"
         size="md"
         footer={
           <>
@@ -1547,15 +1516,6 @@ export default function SettingsPage() {
                   onChange={e => setEditStaffTarget(s => s ? { ...s, phone: e.target.value } : null)}
                 />
               </div>
-            </div>
-            <div>
-              <label className="label font-bold text-neutral-800">Parol (ko'rish & o'zgartirish)</label>
-              <input
-                className="input font-mono font-bold"
-                value={editStaffTarget.password || editStaffTarget.raw_password || ''}
-                onChange={e => setEditStaffTarget(s => s ? { ...s, password: e.target.value, raw_password: e.target.value } : null)}
-                placeholder="Yangi parol kiriting"
-              />
             </div>
             <div>
               <label className="label font-bold text-neutral-800">Roli</label>

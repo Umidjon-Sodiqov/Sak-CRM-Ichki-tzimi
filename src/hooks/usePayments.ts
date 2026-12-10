@@ -10,6 +10,8 @@ import {
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { toSafeTimeMs, safeFormatDate } from '../lib/dateUtils'
+import { useAuth } from '../contexts/AuthContext'
+import { isSuperAdminOrAdmin, isSuperAdminUser } from '../lib/authAccessControl'
 import type { Payment, RevenueStats } from '../types'
 import {
   startOfDay,
@@ -22,22 +24,50 @@ import {
   format,
 } from 'date-fns'
 
+async function fetchScopedPayments(staffId: string, isPrivileged: boolean): Promise<Payment[]> {
+  const paymentsRef = collection(db, 'payments')
+  if (isPrivileged) {
+    const snapshot = await getDocs(query(paymentsRef))
+    return snapshot.docs.map((docSnap) => ({
+      id: docSnap.id,
+      ...docSnap.data(),
+    } as Payment))
+  }
+  const [createdSnap, managerSnap] = await Promise.all([
+    getDocs(query(paymentsRef, where('created_by', '==', staffId))),
+    getDocs(query(paymentsRef, where('manager_id', '==', staffId))),
+  ])
+  const seen = new Set<string>()
+  const list: Payment[] = []
+  ;[...createdSnap.docs, ...managerSnap.docs].forEach((docSnap) => {
+    if (!seen.has(docSnap.id)) {
+      seen.add(docSnap.id)
+      list.push({ id: docSnap.id, ...docSnap.data() } as Payment)
+    }
+  })
+  return list
+}
+
 export function usePayments(clientId?: string) {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['payments', clientId],
+    queryKey: ['payments', clientId, staffId, isPrivileged],
+    enabled: Boolean(user && profile),
     queryFn: async () => {
       try {
-        const paymentsRef = collection(db, 'payments')
-        let q = query(paymentsRef)
-        if (clientId) {
-          q = query(paymentsRef, where('client_id', '==', clientId))
+        let list: Payment[] = []
+        if (clientId && isPrivileged) {
+          const snapshot = await getDocs(query(collection(db, 'payments'), where('client_id', '==', clientId)))
+          list = snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as Payment))
+        } else {
+          list = await fetchScopedPayments(staffId, isPrivileged)
+          if (clientId) {
+            list = list.filter((p) => p.client_id === clientId)
+          }
         }
-
-        const snapshot = await getDocs(q)
-        let list: Payment[] = snapshot.docs.map((docSnap) => ({
-          id: docSnap.id,
-          ...docSnap.data(),
-        } as Payment))
 
         list = list.filter((p) => !p.deleted_at)
         list.sort((a, b) => toSafeTimeMs(b.payment_date || b.created_at) - toSafeTimeMs(a.payment_date || a.created_at))
@@ -63,17 +93,22 @@ export function usePayments(clientId?: string) {
 
 export function useCreatePayment() {
   const qc = useQueryClient()
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+
   return useMutation({
     mutationFn: async (data: Partial<Payment>) => {
       const now = new Date().toISOString()
       const paymentData = {
         client_id: data.client_id || null,
-        created_by: data.created_by || '',
+        created_by: data.created_by || staffId,
+        manager_id: data.manager_id || staffId,
         amount: Number(data.amount) || 0,
         payment_date: data.payment_date || now,
         description: data.description || null,
         payment_type: data.payment_type || 'cash',
-        payment_status: data.payment_status || 'paid',
+        payment_status: isSuperAdmin ? (data.payment_status || 'paid') : 'pending',
         deleted_at: null,
         created_at: now,
         updated_at: now,
@@ -108,8 +143,13 @@ export function useCreatePayment() {
 
 export function useDeletePayment() {
   const qc = useQueryClient()
+  const { user, profile } = useAuth()
+
   return useMutation({
     mutationFn: async (id: string) => {
+      if (!isSuperAdminUser(profile, user?.email)) {
+        throw new Error("To'lov yozuvini faqat Super Admin o'chira oladi")
+      }
       const now = new Date().toISOString()
       try {
         await updateDoc(doc(db, 'payments', id), {
@@ -133,13 +173,17 @@ export function useDeletePayment() {
 }
 
 export function useRevenueStats() {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['revenue-stats'],
+    queryKey: ['revenue-stats', staffId, isPrivileged],
+    enabled: Boolean(user && profile),
     queryFn: async (): Promise<RevenueStats> => {
       let payments: Payment[] = []
       try {
-        const snap = await getDocs(collection(db, 'payments'))
-        payments = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Payment))
+        payments = await fetchScopedPayments(staffId, isPrivileged)
       } catch (e) {
         payments = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
       }
@@ -188,13 +232,17 @@ export function useRevenueStats() {
 }
 
 export function useRevenueChart() {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['revenue-chart'],
+    queryKey: ['revenue-chart', staffId, isPrivileged],
+    enabled: Boolean(user && profile),
     queryFn: async () => {
       let payments: Payment[] = []
       try {
-        const snap = await getDocs(collection(db, 'payments'))
-        payments = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Payment))
+        payments = await fetchScopedPayments(staffId, isPrivileged)
       } catch (e) {
         payments = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
       }
@@ -230,13 +278,17 @@ export function useRevenueChart() {
 }
 
 export function useMonthlyRevenue() {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['monthly-revenue'],
+    queryKey: ['monthly-revenue', staffId, isPrivileged],
+    enabled: Boolean(user && profile),
     queryFn: async () => {
       let payments: Payment[] = []
       try {
-        const snap = await getDocs(collection(db, 'payments'))
-        payments = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Payment))
+        payments = await fetchScopedPayments(staffId, isPrivileged)
       } catch (e) {
         payments = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
       }
@@ -269,13 +321,17 @@ export function useMonthlyRevenue() {
 }
 
 export function usePaymentsByType(period: 'month' | 'all' = 'month') {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['payments-by-type', period],
+    queryKey: ['payments-by-type', period, staffId, isPrivileged],
+    enabled: Boolean(user && profile),
     queryFn: async () => {
       let payments: Payment[] = []
       try {
-        const snap = await getDocs(collection(db, 'payments'))
-        payments = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Payment))
+        payments = await fetchScopedPayments(staffId, isPrivileged)
       } catch (e) {
         payments = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
       }
@@ -319,13 +375,17 @@ export function usePaymentsByType(period: 'month' | 'all' = 'month') {
 }
 
 export function useRecentPayments(limitCount = 10) {
+  const { user, profile } = useAuth()
+  const staffId = profile?.id || (user as any)?.uid || ''
+  const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+
   return useQuery({
-    queryKey: ['recent-payments', limitCount],
+    queryKey: ['recent-payments', limitCount, staffId, isPrivileged],
+    enabled: Boolean(user && profile),
     queryFn: async () => {
       let payments: Payment[] = []
       try {
-        const snap = await getDocs(collection(db, 'payments'))
-        payments = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Payment))
+        payments = await fetchScopedPayments(staffId, isPrivileged)
       } catch (e) {
         payments = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
       }

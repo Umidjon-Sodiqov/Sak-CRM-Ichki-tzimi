@@ -6,224 +6,264 @@ import {
   getDocs,
   getDoc,
   setDoc,
+  updateDoc,
+  addDoc,
   onSnapshot,
+  query,
+  where,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
+import { useAuth } from '../contexts/AuthContext'
+import firebaseConfig from '../../firebase-applet-config.json'
 import {
   getAuthBansFromCloud,
   banUserInCloud,
   unbanUserInCloud,
   isUserMatchedInBans,
+  isSuperAdminOrAdmin,
 } from '../lib/authAccessControl'
-import type { Profile } from '../types'
+import { isValidMigrationEmail } from '../lib/managerMigration'
+import type { Profile, UserRole, UserRoleMapping } from '../types'
 
-// Central persistent passwords registry in localStorage & Firestore
-export function getRegisteredPassword(
-  id?: string | null,
-  email?: string | null,
-  displayEmail?: string | null,
-  fullName?: string | null
-): string | null {
-  try {
-    const registry = JSON.parse(localStorage.getItem('crm_passwords_registry') || '{}')
-    if (id && registry[id]) return registry[id]
-    if (email && registry[email.toLowerCase()]) return registry[email.toLowerCase()]
-    if (displayEmail && registry[displayEmail.toLowerCase()]) return registry[displayEmail.toLowerCase()]
-    if (email) {
-      const prefix = email.split('@')[0].toLowerCase()
-      if (registry[prefix]) return registry[prefix]
-      if (registry[`${prefix}@crm.local`]) return registry[`${prefix}@crm.local`]
-    }
-    if (displayEmail) {
-      const prefix = displayEmail.split('@')[0].toLowerCase()
-      if (registry[prefix]) return registry[prefix]
-      if (registry[`${prefix}@crm.local`]) return registry[`${prefix}@crm.local`]
-    }
-    if (fullName) {
-      const cleanName = fullName.toLowerCase().replace(/\s+/g, '')
-      if (registry[cleanName]) return registry[cleanName]
-      if (registry[`${cleanName}@crm.local`]) return registry[`${cleanName}@crm.local`]
-    }
-  } catch (e) {}
-  return null
+export function isValidAuthEmail(email?: string | null): boolean {
+  return isValidMigrationEmail(email)
 }
 
-export function saveRegisteredPassword(
-  id?: string | null,
-  email?: string | null,
-  newPass?: string | null,
-  fullName?: string | null
-) {
-  if (!newPass) return
-  const cleanPass = String(newPass).trim()
-  if (!cleanPass) return
+export function formatFirebaseAuthError(code?: string): string {
+  switch (code) {
+    case 'EMAIL_EXISTS':
+      return "Ushbu email bilan Firebase Authentication foydalanuvchisi allaqachon mavjud."
+    case 'INVALID_EMAIL':
+      return "Email formati noto'g'ri (masalan: ism@crm.uz ko'rinishida bo'lishi kerak)."
+    case 'WEAK_PASSWORD':
+    case 'WEAK_PASSWORD : Password should be at least 6 characters':
+      return "Parol kamida 6 ta belgidan iborat bo'lishi kerak."
+    case 'OPERATION_NOT_ALLOWED':
+      return "Firebase Authentication Email/Password provayderi yoqilmagan."
+    default:
+      return code || 'FIREBASE_SIGNUP_FAILED'
+  }
+}
+
+// Create a Firebase Authentication user via Identity Toolkit REST API without signing out the active Super Admin
+export async function provisionFirebaseAuthUser(
+  email: string,
+  password: string
+): Promise<{ uid: string | null; error?: string; code?: string }> {
+  const cleanEmail = email.trim().toLowerCase()
+  const cleanPass = password.trim()
+
+  if (!isValidAuthEmail(cleanEmail)) {
+    return {
+      uid: null,
+      code: 'INVALID_EMAIL',
+      error: formatFirebaseAuthError('INVALID_EMAIL'),
+    }
+  }
+  if (cleanPass.length < 6) {
+    return {
+      uid: null,
+      code: 'WEAK_PASSWORD',
+      error: formatFirebaseAuthError('WEAK_PASSWORD'),
+    }
+  }
 
   try {
-    const registry = JSON.parse(localStorage.getItem('crm_passwords_registry') || '{}')
-    if (id) registry[id] = cleanPass
-    if (email) {
-      const cleanEmail = email.toLowerCase().trim()
-      registry[cleanEmail] = cleanPass
-      const prefix = cleanEmail.split('@')[0]
-      registry[prefix] = cleanPass
-      registry[`${prefix}@crm.local`] = cleanPass
-      registry[`${prefix}@crm.uz`] = cleanPass
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${firebaseConfig.apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: cleanPass,
+          returnSecureToken: true,
+        }),
+      }
+    )
+    const data = (await resp.json().catch(() => ({}))) as {
+      localId?: string
+      error?: { message?: string }
     }
-    if (fullName) {
-      const cleanName = fullName.toLowerCase().replace(/\s+/g, '')
-      registry[cleanName] = cleanPass
-      registry[`${cleanName}@crm.local`] = cleanPass
+    if (!resp.ok || !data.localId) {
+      const code = data?.error?.message || 'FIREBASE_SIGNUP_FAILED'
+      return { uid: null, code, error: formatFirebaseAuthError(code) }
     }
-    localStorage.setItem('crm_passwords_registry', JSON.stringify(registry))
-  } catch (e) {}
+    return { uid: data.localId }
+  } catch (err: any) {
+    return { uid: null, code: 'NETWORK_ERROR', error: err?.message || 'Tarmoq xatosi' }
+  }
+}
 
-  // Also asynchronously sync to Firestore system_metadata doc
-  try {
-    const updatePayload: Record<string, any> = {
+export async function syncUserRoleDoc(params: {
+  uid: string
+  profileId: string
+  email?: string | null
+  role: UserRole
+  isActive: boolean
+  isDeleted?: boolean
+}): Promise<void> {
+  await setDoc(
+    doc(db, 'user_roles', params.uid),
+    {
+      uid: params.uid,
+      profile_id: params.profileId,
+      email: params.email ? params.email.trim().toLowerCase() : null,
+      role: params.role,
+      is_active: params.isActive,
+      is_deleted: Boolean(params.isDeleted),
       updated_at: new Date().toISOString(),
-    }
-    if (id) updatePayload[id] = cleanPass
-    if (email) {
-      const cleanEmail = email.toLowerCase().trim()
-      updatePayload[cleanEmail] = cleanPass
-      const prefix = cleanEmail.split('@')[0]
-      updatePayload[prefix] = cleanPass
-    }
-    if (fullName) {
-      const cleanName = fullName.toLowerCase().replace(/\s+/g, '')
-      updatePayload[cleanName] = cleanPass
-    }
-    setDoc(doc(db, 'system_metadata', 'passwords_registry'), updatePayload, { merge: true }).catch(() => {})
-  } catch (e) {}
+    },
+    { merge: true }
+  )
+}
+
+export function useUserRoleMappings() {
+  const qc = useQueryClient()
+  const { user, profile } = useAuth()
+  const canListRoles = isSuperAdminOrAdmin(profile, user?.email)
+
+  useEffect(() => {
+    if (!user || !canListRoles) return
+    const unsubscribe = onSnapshot(
+      collection(db, 'user_roles'),
+      () => {
+        qc.invalidateQueries({ queryKey: ['user_roles'] })
+      },
+      () => {}
+    )
+    return () => unsubscribe()
+  }, [qc, user?.uid, canListRoles])
+
+  return useQuery({
+    queryKey: ['user_roles', canListRoles],
+    enabled: Boolean(user && canListRoles),
+    queryFn: async (): Promise<UserRoleMapping[]> => {
+      try {
+        const snap = await getDocs(collection(db, 'user_roles'))
+        return snap.docs.map((d) => ({
+          ...(d.data() as UserRoleMapping),
+          uid: (d.data() as any)?.uid || d.id,
+        }))
+      } catch {
+        return []
+      }
+    },
+    staleTime: 10_000,
+    refetchOnWindowFocus: true,
+  })
 }
 
 export function useProfiles() {
   const qc = useQueryClient()
+  const { user, profile } = useAuth()
+  const canListAllProfiles = isSuperAdminOrAdmin(profile, user?.email)
+  const selfProfileId = profile?.id || user?.uid || null
 
-  // Realtime synchronization: automatically invalidate and sync when any profile changes in Firestore
+  // Scrub legacy plaintext password storage if present from older builds
   useEffect(() => {
-    const unsubscribe = onSnapshot(
-      collection(db, 'profiles'),
-      () => {
-        qc.invalidateQueries({ queryKey: ['profiles'] })
-        qc.invalidateQueries({ queryKey: ['staff'] })
-        qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
-      },
-      (err) => {
-        console.warn('Profiles collection realtime snapshot note:', err)
-      }
-    )
-    return () => unsubscribe()
-  }, [qc])
+    try {
+      localStorage.removeItem('crm_passwords_registry')
+    } catch {}
+  }, [])
+
+  // Realtime synchronization: subscribe to full profiles collection ONLY for admins, else own doc
+  useEffect(() => {
+    if (!user) return
+
+    if (canListAllProfiles) {
+      const unsubscribe = onSnapshot(
+        collection(db, 'profiles'),
+        () => {
+          qc.invalidateQueries({ queryKey: ['profiles'] })
+          qc.invalidateQueries({ queryKey: ['staff'] })
+          qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
+        },
+        () => {}
+      )
+      return () => unsubscribe()
+    }
+
+    if (selfProfileId) {
+      const unsubscribe = onSnapshot(
+        doc(db, 'profiles', selfProfileId),
+        () => {
+          qc.invalidateQueries({ queryKey: ['profiles'] })
+        },
+        () => {}
+      )
+      return () => unsubscribe()
+    }
+  }, [qc, user?.uid, canListAllProfiles, selfProfileId])
 
   return useQuery({
-    queryKey: ['profiles'],
+    queryKey: ['profiles', canListAllProfiles ? 'all' : selfProfileId],
+    enabled: Boolean(user),
     queryFn: async () => {
-      const deletedIds: string[] = JSON.parse(localStorage.getItem('crm_deleted_user_ids') || '[]')
-      let registry = JSON.parse(localStorage.getItem('crm_passwords_registry') || '{}')
+      // Non-admin roles only read their own profile document (strict PII & credential protection)
+      if (!canListAllProfiles) {
+        if (!selfProfileId) return []
+        try {
+          const ownSnap = await getDoc(doc(db, 'profiles', selfProfileId))
+          if (ownSnap.exists()) {
+            const raw = ownSnap.data() as Record<string, any>
+            const { password: _p, raw_password: _rp, ...safeData } = raw
+            return [{ id: ownSnap.id, ...safeData } as Profile]
+          }
+        } catch {}
+        return profile ? [profile] : []
+      }
 
-      // Sync from Firestore system_metadata/passwords_registry if available
-      try {
-        const regSnap = await getDoc(doc(db, 'system_metadata', 'passwords_registry'))
-        if (regSnap.exists()) {
-          const cloudReg = regSnap.data() as Record<string, string>
-          registry = { ...cloudReg, ...registry }
-          localStorage.setItem('crm_passwords_registry', JSON.stringify(registry))
-        }
-      } catch (e) {}
+      const deletedIds: string[] = JSON.parse(localStorage.getItem('crm_deleted_user_ids') || '[]')
 
       try {
         const bans = await getAuthBansFromCloud()
         const snapshot = await getDocs(collection(db, 'profiles'))
         const list: Profile[] = snapshot.docs
-          .map((d) => ({
-            id: d.id,
-            ...d.data(),
-          } as Profile))
+          .map((d) => {
+            const raw = d.data() as Record<string, any>
+            const { password: _p, raw_password: _rp, ...safeData } = raw
+            return {
+              id: d.id,
+              ...safeData,
+            } as Profile
+          })
           .filter((p) => {
-            // If profile is explicitly restored/active in Firestore, do NOT filter by stale localStorage
             if (p.is_deleted === false && !p.deleted_at) {
               return true
             }
-            if (p.deleted_at || (p as any).is_deleted) return false
+            if (p.deleted_at || p.is_deleted) return false
             if (deletedIds.includes(p.id)) return false
-            const isBanned = isUserMatchedInBans({ id: p.id, email: p.email, fullName: p.full_name, phone: p.phone }, bans)
+            const isBanned = isUserMatchedInBans(
+              { id: p.id, email: p.email, fullName: p.full_name, phone: p.phone },
+              bans
+            )
             if (isBanned.banned && isBanned.record?.action === 'deleted') return false
             return true
           })
           .map((p) => {
-            const isBanned = isUserMatchedInBans({ id: p.id, email: p.email, fullName: p.full_name, phone: p.phone }, bans)
+            const isBanned = isUserMatchedInBans(
+              { id: p.id, email: p.email, fullName: p.full_name, phone: p.phone },
+              bans
+            )
             if (isBanned.banned && isBanned.record?.action === 'blocked') {
               return { ...p, is_active: false }
             }
             return p
           })
 
-        // Clean up any stale entries in localStorage crm_deleted_user_ids for restored profiles
         try {
           const restoredIds = list.map((p) => p.id)
           const updatedDeletedIds = deletedIds.filter((id) => !restoredIds.includes(id))
           if (updatedDeletedIds.length !== deletedIds.length) {
             localStorage.setItem('crm_deleted_user_ids', JSON.stringify(updatedDeletedIds))
           }
-        } catch (e) {}
+        } catch {}
 
-        const localUsers = (JSON.parse(localStorage.getItem('crm_local_users') || '[]') as any[])
-          .filter((u) => !deletedIds.includes(u.id) && !isUserMatchedInBans(u, bans).banned)
-        
-        // Enrich Firestore profiles with passwords
-        const merged = list.map((p) => {
-          const matchedUser = localUsers.find(
-            (u: any) =>
-              u.id === p.id ||
-              (p.email && u.email?.toLowerCase() === p.email.toLowerCase()) ||
-              (p.full_name && (u.fullName?.toLowerCase() === p.full_name.toLowerCase() || u.full_name?.toLowerCase() === p.full_name.toLowerCase()))
-          )
-          const regPass = getRegisteredPassword(p.id, p.email, undefined, p.full_name)
-          const resolvedPass = p.password || p.raw_password || regPass || matchedUser?.password || matchedUser?.raw_password || '123456'
-          
-          // Keep registry fresh
-          if (p.id) registry[p.id] = resolvedPass
-          if (p.email) registry[p.email.toLowerCase()] = resolvedPass
-
-          return {
-            ...p,
-            email: p.email || matchedUser?.email || null,
-            password: resolvedPass,
-            raw_password: resolvedPass,
-          }
-        })
-
-        try {
-          localStorage.setItem('crm_passwords_registry', JSON.stringify(registry))
-        } catch (e) {}
-
-        return merged
+        return list
       } catch (err) {
-        console.warn('Could not load profiles from Firestore, loading from local staff:', err)
-        const bans = await getAuthBansFromCloud()
-        const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-          .filter((s: any) => !isUserMatchedInBans(s, bans).banned && !s.deleted_at && !s.is_deleted)
-        const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-        return localStaff.map((ls: any) => {
-          const matchedUser = localUsers.find((u: any) => u.id === ls.id)
-          const regPass = getRegisteredPassword(ls.id, ls.email, undefined, ls.full_name)
-          const resolvedPass = ls.password || ls.raw_password || regPass || matchedUser?.password || '123456'
-          return {
-            id: ls.id,
-            full_name: ls.full_name,
-            avatar_url: null,
-            phone: ls.phone || null,
-            email: ls.email || matchedUser?.email || null,
-            password: resolvedPass,
-            raw_password: resolvedPass,
-            role: ls.role || 'manager',
-            is_active: ls.is_active !== false,
-            language: 'uz',
-            created_at: ls.created_at || new Date().toISOString(),
-            updated_at: ls.created_at || new Date().toISOString(),
-          }
-        }) as Profile[]
+        console.warn('Could not load profiles from Firestore:', err)
+        return profile ? [profile] : []
       }
     },
     staleTime: 5_000,
@@ -238,27 +278,15 @@ export function useProfile(id: string) {
       try {
         const profileDoc = await getDoc(doc(db, 'profiles', id))
         if (profileDoc.exists()) {
-          const data = profileDoc.data() as Profile
-          const regPass = getRegisteredPassword(id, data.email)
+          const raw = profileDoc.data() as Record<string, any>
+          const { password: _p, raw_password: _rp, ...safeData } = raw
           return {
-            ...data,
+            ...safeData,
             id: profileDoc.id,
-            password: regPass || data.password || data.raw_password || '123456',
-            raw_password: regPass || data.raw_password || data.password || '123456',
           } as Profile
         }
         return null
-      } catch (err) {
-        const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-        const found = localStaff.find((s: any) => s.id === id)
-        if (found) {
-          const regPass = getRegisteredPassword(id, found.email)
-          return {
-            ...found,
-            password: regPass || found.password || found.raw_password || '123456',
-            raw_password: regPass || found.raw_password || found.password || '123456',
-          } as Profile
-        }
+      } catch {
         return null
       }
     },
@@ -272,199 +300,183 @@ export function useUpdateProfile() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<Profile> }) => {
-      const newPass = data.password || data.raw_password
       const targetEmail = data.email?.toLowerCase().trim()
-
-      // 1. Save in persistent password registry
-      if (newPass) {
-        saveRegisteredPassword(id, targetEmail, newPass, data.full_name)
-      }
-
-      // 2. Prepare clean sanitized Firestore data (no `undefined` fields)
+      const nowIso = new Date().toISOString()
       const firestoreData: Record<string, any> = {
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       }
+
       Object.entries(data).forEach(([key, val]) => {
+        if (key === 'password' || key === 'raw_password') return
         if (val !== undefined) {
           firestoreData[key] = val
         }
       })
-      if (newPass) {
-        firestoreData.password = newPass
-        firestoreData.raw_password = newPass
-      }
+
       if (targetEmail) {
         firestoreData.email = targetEmail
       }
 
-      // Save to Firestore
+      await setDoc(doc(db, 'profiles', id), firestoreData, { merge: true })
+
+      // Synchronize authoritative /user_roles documents mapped to this profileId
       try {
-        await setDoc(doc(db, 'profiles', id), firestoreData, { merge: true })
+        const roleUpdates: Record<string, any> = { updated_at: nowIso }
+        if (data.role) roleUpdates.role = data.role
+        if (typeof data.is_active === 'boolean') roleUpdates.is_active = data.is_active
+        if (targetEmail) roleUpdates.email = targetEmail
 
-        // Synchronize cloud ban state if is_active was modified
-        if (data.is_active === false) {
-          await banUserInCloud({
-            id,
-            email: targetEmail,
-            fullName: data.full_name,
-            phone: data.phone,
-            action: 'blocked',
-          })
-        } else if (data.is_active === true) {
-          await unbanUserInCloud({
-            id,
-            email: targetEmail,
-            fullName: data.full_name,
-            phone: data.phone,
-          })
+        const rolesSnap = await getDocs(query(collection(db, 'user_roles'), where('profile_id', '==', id)))
+        for (const rDoc of rolesSnap.docs) {
+          await updateDoc(doc(db, 'user_roles', rDoc.id), roleUpdates)
         }
-      } catch (err) {
-        console.warn('Firestore setDoc profile error:', err)
-      }
+        const directRole = await getDoc(doc(db, 'user_roles', id))
+        if (directRole.exists()) {
+          await updateDoc(doc(db, 'user_roles', id), roleUpdates)
+        }
+      } catch {}
 
-      // 3. Update in local staff
-      const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      let staffMatched = false
-      const updatedStaff = localStaff.map((s: any) => {
-        if (
-          s.id === id ||
-          (targetEmail && s.email?.toLowerCase() === targetEmail) ||
-          (data.full_name && s.full_name?.toLowerCase() === data.full_name.toLowerCase())
-        ) {
-          staffMatched = true
-          return {
-            ...s,
-            ...firestoreData,
-            password: newPass || s.password || '123456',
-            raw_password: newPass || s.raw_password || '123456',
-            updated_at: new Date().toISOString(),
-          }
-        }
-        return s
-      })
-      if (!staffMatched && (data.full_name || targetEmail)) {
-        updatedStaff.push({
+      if (data.is_active === false) {
+        await banUserInCloud({
           id,
-          full_name: data.full_name || 'Xodim',
-          email: targetEmail || null,
-          role: data.role || 'manager',
-          is_active: data.is_active !== false,
-          phone: data.phone || null,
-          password: newPass || '123456',
-          raw_password: newPass || '123456',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          email: targetEmail,
+          fullName: data.full_name,
+          phone: data.phone,
+          action: 'blocked',
+        })
+      } else if (data.is_active === true) {
+        await unbanUserInCloud({
+          id,
+          email: targetEmail,
+          fullName: data.full_name,
+          phone: data.phone,
         })
       }
-      localStorage.setItem('crm_local_staff', JSON.stringify(updatedStaff))
-
-      // 4. Update in local users (for authentication)
-      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      let userMatched = false
-      const updatedUsers = localUsers.map((u: any) => {
-        if (
-          u.id === id ||
-          (targetEmail && u.email?.toLowerCase() === targetEmail) ||
-          (data.full_name && (u.fullName?.toLowerCase() === data.full_name.toLowerCase() || u.full_name?.toLowerCase() === data.full_name.toLowerCase()))
-        ) {
-          userMatched = true
-          return {
-            ...u,
-            ...(data.is_active !== undefined ? { is_active: data.is_active } : {}),
-            ...(data.role ? { role: data.role } : {}),
-            ...(data.full_name ? { fullName: data.full_name, full_name: data.full_name } : {}),
-            ...(targetEmail ? { email: targetEmail } : {}),
-            ...(newPass ? { password: newPass, raw_password: newPass } : {}),
-            ...(data.phone !== undefined ? { phone: data.phone } : {}),
-          }
-        }
-        return u
-      })
-      if (!userMatched && (data.full_name || targetEmail)) {
-        updatedUsers.push({
-          id,
-          email: targetEmail || `${id}@crm.local`,
-          password: newPass || '123456',
-          raw_password: newPass || '123456',
-          fullName: data.full_name || 'Xodim',
-          role: data.role || 'manager',
-          phone: data.phone || null,
-          is_active: data.is_active !== false,
-        })
-      }
-      localStorage.setItem('crm_local_users', JSON.stringify(updatedUsers))
-
-      // 5. If the updated user is currently logged in in this browser, immediately update crm_local_profile
-      try {
-        const localProfStr = localStorage.getItem('crm_local_profile')
-        if (localProfStr) {
-          const localProf = JSON.parse(localProfStr)
-          if (
-            localProf.id === id ||
-            (targetEmail && localProf.email?.toLowerCase() === targetEmail) ||
-            (data.full_name && localProf.full_name?.toLowerCase() === data.full_name.toLowerCase())
-          ) {
-            const updatedActive = {
-              ...localProf,
-              ...firestoreData,
-              ...(data.role ? { role: data.role } : {}),
-            }
-            localStorage.setItem('crm_local_profile', JSON.stringify(updatedActive))
-          }
-        }
-      } catch (e) {}
 
       return {
         id,
-        ...data,
-        ...(newPass ? { password: newPass, raw_password: newPass } : {}),
+        ...firestoreData,
         email: targetEmail || data.email,
-      }
+      } as Partial<Profile> & { id: string }
     },
     onSuccess: (updated) => {
-      // Immediately update query cache so the UI reflects the new role and password without refresh
-      qc.setQueryData(['profiles'], (old: Profile[] | undefined) => {
+      qc.setQueryData(['profiles', 'all'], (old: Profile[] | undefined) => {
         if (!old) return []
-        return old.map((p) => {
-          if (
-            p.id === updated.id ||
-            (updated.email && p.email?.toLowerCase() === updated.email.toLowerCase()) ||
-            (updated.full_name && p.full_name?.toLowerCase() === updated.full_name.toLowerCase())
-          ) {
-            const finalPass = updated.password || updated.raw_password || p.password || '123456'
-            return {
-              ...p,
-              ...updated,
-              password: finalPass,
-              raw_password: finalPass,
-            }
-          }
-          return p
-        })
-      })
-      qc.setQueryData(['settings-staff-list'], (old: Profile[] | undefined) => {
-        if (!old) return []
-        return old.map((p) => {
-          if (
-            p.id === updated.id ||
-            (updated.email && p.email?.toLowerCase() === updated.email.toLowerCase()) ||
-            (updated.full_name && p.full_name?.toLowerCase() === updated.full_name.toLowerCase())
-          ) {
-            const finalPass = updated.password || updated.raw_password || p.password || '123456'
-            return {
-              ...p,
-              ...updated,
-              password: finalPass,
-              raw_password: finalPass,
-            }
-          }
-          return p
-        })
+        return old.map((p) => (p.id === updated.id ? { ...p, ...updated } : p))
       })
       qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['user_roles'] })
       qc.invalidateQueries({ queryKey: ['staff'] })
       qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
       qc.invalidateQueries({ queryKey: ['clients'] })
+    },
+  })
+}
+
+export function useLinkLegacyProfileToAuth() {
+  const qc = useQueryClient()
+  const { user, profile } = useAuth()
+
+  return useMutation({
+    mutationFn: async (params: {
+      targetProfile: Profile
+      email: string
+      tempPassword: string
+    }) => {
+      const { targetProfile, email, tempPassword } = params
+      const cleanEmail = email.trim().toLowerCase()
+      const cleanPass = tempPassword.trim()
+
+      if (targetProfile.is_deleted || targetProfile.deleted_at || targetProfile.is_active === false) {
+        throw new Error("Faqat faol holatdagi (o'chirilmagan va bloklanmagan) xodimni ulash mumkin.")
+      }
+      if (!isValidAuthEmail(cleanEmail)) {
+        throw new Error("Email noto'g'ri formatda. Masalan: ism@crm.uz ko'rinishida kiriting.")
+      }
+      if (cleanPass.length < 6) {
+        throw new Error("Vaqtinchalik parol kamida 6 ta belgidan iborat bo'lishi kerak.")
+      }
+
+      const [existingRolesByProfile, existingRolesByEmail, allProfilesSnap] = await Promise.all([
+        getDocs(query(collection(db, 'user_roles'), where('profile_id', '==', targetProfile.id))),
+        getDocs(query(collection(db, 'user_roles'), where('email', '==', cleanEmail))),
+        getDocs(collection(db, 'profiles')),
+      ])
+
+      const activeExisting = existingRolesByProfile.docs.find((d) => {
+        const r = d.data() as any
+        return r.is_active === true && r.is_deleted !== true
+      })
+      if (activeExisting) {
+        throw new Error("Ushbu profil allaqachon Firebase Authentication bilan bog'langan.")
+      }
+
+      const conflictingEmailRole = existingRolesByEmail.docs.find((d) => {
+        const r = d.data() as any
+        return r.is_deleted !== true && String(r.profile_id || '').trim() !== targetProfile.id
+      })
+      if (conflictingEmailRole) {
+        throw new Error("Ushbu email boshqa profil bilan user_roles da bog'langan. Qo'lda tekshiring.")
+      }
+
+      const duplicateProfile = allProfilesSnap.docs.find((d) => {
+        if (d.id === targetProfile.id) return false
+        const p = d.data() as any
+        if (p.is_deleted === true || Boolean(p.deleted_at)) return false
+        return String(p.email || '').trim().toLowerCase() === cleanEmail
+      })
+      if (duplicateProfile) {
+        throw new Error(
+          `Ushbu email (${cleanEmail}) boshqa faol profil (${duplicateProfile.id}) bilan takrorlangan. Avval dublikatni hal qiling.`
+        )
+      }
+
+      const provisioned = await provisionFirebaseAuthUser(cleanEmail, cleanPass)
+      if (!provisioned.uid) {
+        throw new Error(provisioned.error || "Firebase Auth foydalanuvchisi yaratilmadi.")
+      }
+
+      const nowIso = new Date().toISOString()
+
+      // Link new Firebase Auth UID to exact legacy profile_id without altering historical records
+      await syncUserRoleDoc({
+        uid: provisioned.uid,
+        profileId: targetProfile.id,
+        email: cleanEmail,
+        role: targetProfile.role,
+        isActive: true,
+        isDeleted: false,
+      })
+
+      if ((targetProfile.email || '').trim().toLowerCase() !== cleanEmail) {
+        await updateDoc(doc(db, 'profiles', targetProfile.id), {
+          email: cleanEmail,
+          updated_at: nowIso,
+        })
+      }
+
+      try {
+        await addDoc(collection(db, 'activity_logs'), {
+          user_id: profile?.id || user?.uid || '',
+          manager_id: targetProfile.id,
+          action: 'migrate_auth',
+          entity_type: 'user',
+          entity_id: targetProfile.id,
+          description: `Super Admin ${targetProfile.full_name} (${cleanEmail}) profilini Firebase Auth bilan bog'ladi (profile_id saqlandi)`,
+          created_at: nowIso,
+        })
+      } catch {}
+
+      return {
+        uid: provisioned.uid,
+        profileId: targetProfile.id,
+        email: cleanEmail,
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['user_roles'] })
+      qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
     },
   })
 }
@@ -485,32 +497,16 @@ export function useDeleteProfile() {
           targetName = d.full_name || d.fullName
           targetPhone = d.phone
         }
-      } catch (e) {}
+      } catch {}
 
-      // Ban/delete permanently in cloud auth_bans & mark permanent tombstone in Firestore
-      try {
-        await banUserInCloud({
-          id,
-          email: targetEmail,
-          fullName: targetName,
-          phone: targetPhone,
-          action: 'deleted',
-        })
-      } catch (err) {
-        console.warn('Error recording deletion in cloud auth_bans:', err)
-      }
+      await banUserInCloud({
+        id,
+        email: targetEmail,
+        fullName: targetName,
+        phone: targetPhone,
+        action: 'deleted',
+      })
 
-      // Remove from local staff
-      const localStaff = JSON.parse(localStorage.getItem('crm_local_staff') || '[]')
-      const filteredStaff = localStaff.filter((s: any) => s.id !== id && (!targetEmail || s.email?.toLowerCase() !== targetEmail.toLowerCase()))
-      localStorage.setItem('crm_local_staff', JSON.stringify(filteredStaff))
-
-      // Remove from local users
-      const localUsers = JSON.parse(localStorage.getItem('crm_local_users') || '[]')
-      const filteredUsers = localUsers.filter((u: any) => u.id !== id && (!targetEmail || u.email?.toLowerCase() !== targetEmail.toLowerCase()))
-      localStorage.setItem('crm_local_users', JSON.stringify(filteredUsers))
-
-      // Track deleted profile IDs so it never reappears
       const deletedIds = JSON.parse(localStorage.getItem('crm_deleted_user_ids') || '[]')
       if (!deletedIds.includes(id)) {
         deletedIds.push(id)
@@ -519,12 +515,9 @@ export function useDeleteProfile() {
 
       return id
     },
-    onSuccess: (deletedId) => {
-      qc.setQueryData(['profiles'], (old: Profile[] | undefined) => {
-        if (!old) return []
-        return old.filter((p) => p.id !== deletedId)
-      })
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['user_roles'] })
       qc.invalidateQueries({ queryKey: ['staff'] })
       qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })

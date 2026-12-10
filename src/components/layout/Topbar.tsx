@@ -1,11 +1,18 @@
 import { useState, useMemo, useRef, useEffect } from 'react'
 import {
   Menu, PanelLeft, Search, Bell, Globe, LogOut, User, ChevronDown,
-  Sparkles, Zap, Sun, Moon, ArrowRight
+  Sparkles, Zap, Sun, Moon, ArrowRight, CheckCheck, CheckCircle2, Clock, FileCheck
 } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import { useI18n } from '../../i18n'
-import { useUnreadCount } from '../../hooks/useNotifications'
+import {
+  useNotifications,
+  useUnreadCount,
+  useMarkNotificationRead,
+  useMarkAllRead,
+} from '../../hooks/useNotifications'
+import { toSafeDate } from '../../lib/dateUtils'
+import { formatDistanceToNow } from 'date-fns'
 import { useClients } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
 import { computeManagerCommissions } from '../../lib/commission'
@@ -26,6 +33,9 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
   const { profile, user, signOut } = useAuth()
   const { t, language, setLanguage } = useI18n()
   const { data: unreadCount } = useUnreadCount()
+  const { data: notifications = [] } = useNotifications()
+  const markRead = useMarkNotificationRead()
+  const markAllRead = useMarkAllRead()
   const { data: rawClients = [] } = useClients({ status: 'all' })
   const { data: profiles = [] } = useProfiles()
   const { report } = useSmartOptimizer()
@@ -33,6 +43,7 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
   const navigate = useNavigate()
 
   const [userMenuOpen, setUserMenuOpen] = useState(false)
+  const [notifMenuOpen, setNotifMenuOpen] = useState(false)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [smartOptimizerOpen, setSmartOptimizerOpen] = useState(false)
   const [globalQuery, setGlobalQuery] = useState('')
@@ -294,25 +305,176 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
             <span className="uppercase">{language}</span>
           </button>
 
-          {/* Notifications */}
-          <button
-            type="button"
-            onClick={() => navigate('/notifications')}
-            className={clsx(
-              'relative p-2 rounded-xl border transition-colors',
-              isDark
-                ? 'border-slate-800 text-slate-300 hover:bg-slate-800'
-                : 'border-[#E7EAF3] text-[#78819B] hover:bg-[#F4F6FC] hover:text-[#151A35]'
+          {/* Notifications Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setNotifMenuOpen((o) => !o)
+                setUserMenuOpen(false)
+              }}
+              className={clsx(
+                'relative p-2 rounded-xl border transition-colors cursor-pointer',
+                isDark
+                  ? 'border-slate-800 text-slate-300 hover:bg-slate-800'
+                  : 'border-[#E7EAF3] text-[#78819B] hover:bg-[#F4F6FC] hover:text-[#151A35]'
+              )}
+              aria-label="Bildirishnomalar"
+            >
+              <Bell size={18} />
+              {unreadCount && unreadCount > 0 ? (
+                <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] bg-[#F43F5E] text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1 tabular-nums ring-2 ring-white dark:ring-[#0B1120]">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              ) : null}
+            </button>
+
+            {notifMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setNotifMenuOpen(false)} />
+                <div
+                  className={clsx(
+                    'absolute right-0 top-full mt-2 w-80 sm:w-96 rounded-2xl border z-50 shadow-xl overflow-hidden',
+                    isDark
+                      ? 'bg-[#0D1527] border-slate-800 text-slate-100'
+                      : 'bg-white border-[#E7EAF3] text-[#151A35]'
+                  )}
+                >
+                  <div className="px-4 py-3 border-b border-[#E7EAF3] dark:border-slate-800 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold">{t('notifications')}</span>
+                      {unreadCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/20 text-[#635BFF] dark:text-indigo-300 text-[10px] font-bold tabular-nums">
+                          {unreadCount} ta yangi
+                        </span>
+                      )}
+                    </div>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => markAllRead.mutate()}
+                        disabled={markAllRead.isPending}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#635BFF] hover:text-[#4F46E5] cursor-pointer disabled:opacity-50"
+                      >
+                        <CheckCheck size={13} />
+                        <span>Barchasi o&apos;qildi</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {notifications.length === 0 ? (
+                      <div className="py-8 px-4 text-center">
+                        <Bell size={22} className="mx-auto text-slate-300 dark:text-slate-600 mb-2" />
+                        <p className="text-xs font-medium text-[#78819B]">Hozircha bildirishnomalar yo&apos;q</p>
+                      </div>
+                    ) : (
+                      notifications.slice(0, 10).map((notif) => {
+                        const targetClientId =
+                          notif.application_id ||
+                          (notif.related_table === 'clients' ? notif.related_id : null)
+                        const safeDate = toSafeDate(notif.created_at)
+                        const isCompleted = notif.type === 'application_completed' || notif.type === 'payment_received'
+                        const isPayment = notif.type === 'application_awaiting_payment'
+                        const isReview = notif.type === 'application_review'
+
+                        return (
+                          <button
+                            key={notif.id}
+                            type="button"
+                            onClick={() => {
+                              if (!notif.is_read) {
+                                markRead.mutate(notif.id)
+                              }
+                              setNotifMenuOpen(false)
+                              if (targetClientId) {
+                                navigate(`/clients/${targetClientId}`)
+                              } else {
+                                navigate('/notifications')
+                              }
+                            }}
+                            className={clsx(
+                              'w-full text-left px-4 py-3 flex items-start gap-3 transition-colors cursor-pointer',
+                              !notif.is_read
+                                ? isDark
+                                  ? 'bg-indigo-500/10 hover:bg-indigo-500/15'
+                                  : 'bg-indigo-50/50 hover:bg-indigo-50/80'
+                                : isDark
+                                ? 'hover:bg-slate-800/70'
+                                : 'hover:bg-slate-50'
+                            )}
+                          >
+                            <div
+                              className={clsx(
+                                'w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5',
+                                isCompleted
+                                  ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400'
+                                  : isPayment
+                                  ? 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400'
+                                  : isReview
+                                  ? 'bg-indigo-50 text-[#635BFF] dark:bg-indigo-500/15 dark:text-indigo-400'
+                                  : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                              )}
+                            >
+                              {isCompleted ? (
+                                <CheckCircle2 size={15} />
+                              ) : isPayment ? (
+                                <Clock size={15} />
+                              ) : isReview ? (
+                                <FileCheck size={15} />
+                              ) : (
+                                <Bell size={15} />
+                              )}
+                            </div>
+
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-start justify-between gap-2">
+                                <p className={clsx('text-xs leading-snug', !notif.is_read ? 'font-bold' : 'font-medium opacity-80')}>
+                                  {notif.title}
+                                </p>
+                                {!notif.is_read && (
+                                  <span className="w-2 h-2 rounded-full bg-[#635BFF] shrink-0 mt-1" />
+                                )}
+                              </div>
+                              <p className="text-[11px] text-[#616A85] dark:text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
+                                {notif.message || notif.body}
+                              </p>
+                              <div className="flex items-center justify-between gap-2 mt-1.5">
+                                {notif.application_number ? (
+                                  <span className="text-[10px] font-mono font-bold text-[#635BFF] dark:text-indigo-300">
+                                    {notif.application_number}
+                                  </span>
+                                ) : (
+                                  <span />
+                                )}
+                                <span className="text-[10px] text-[#8B94AD]">
+                                  {safeDate ? formatDistanceToNow(safeDate, { addSuffix: true }) : ''}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        )
+                      })
+                    )}
+                  </div>
+
+                  <div className="px-4 py-2.5 border-t border-[#E7EAF3] dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifMenuOpen(false)
+                        navigate('/notifications')
+                      }}
+                      className="w-full text-center text-xs font-semibold text-[#635BFF] hover:text-[#4F46E5] flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <span>Barcha bildirishnomalarni ko&apos;rish</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  </div>
+                </div>
+              </>
             )}
-            aria-label="Bildirishnomalar"
-          >
-            <Bell size={18} />
-            {unreadCount && unreadCount > 0 ? (
-              <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] bg-[#F43F5E] text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1 tabular-nums ring-2 ring-white dark:ring-[#0B1120]">
-                {unreadCount > 99 ? '99+' : unreadCount}
-              </span>
-            ) : null}
-          </button>
+          </div>
 
           {/* User Avatar & Dropdown */}
           <div className="relative">
