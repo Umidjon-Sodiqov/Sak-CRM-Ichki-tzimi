@@ -1,4 +1,12 @@
-import { doc, getDoc, runTransaction } from 'firebase/firestore'
+import {
+  doc,
+  getDoc,
+  getDocFromServer,
+  runTransaction,
+  type DocumentReference,
+  type DocumentSnapshot,
+  type Transaction,
+} from 'firebase/firestore'
 import { auth, db } from './firebase'
 import {
   buildManagerStageNotification,
@@ -8,21 +16,37 @@ import {
   sanitizeDocIdSegment,
   validateStageTransition,
 } from './applicationWorkflow'
+import { calculateClientFinancials } from './commission'
 import type { ApplicationWorkflowStage, Client, Payment, PaymentType } from '../types'
 
 const PRIMARY_SUPER_ADMIN_EMAIL = 'umidjonsodiqov550@gmail.com'
-const LEGACY_SESSION_TOKEN_STORAGE_KEY = 'sak_api_session_token'
+const MAX_PAYMENT_AMOUNT = 10_000_000_000
+const MAX_TOTAL_COMMISSION = 100_000_000_000
+const MAX_DAILY_COMMISSION = 10_000_000_000
+const MAX_DAILY_CLIENTS = 1_000_000
+const MAX_TOTAL_CLIENTS = 10_000_000
 
-// Keep any legacy in-memory session token strictly in memory (never localStorage).
-let inMemorySessionToken: string | null = null
+export const LEGACY_INSECURE_STORAGE_KEYS = [
+  'sak_api_session_token',
+  'crm_local_users',
+  'crm_local_staff',
+  'crm_local_session',
+  'crm_local_profile',
+  'crm_passwords_registry',
+] as const
 
-try {
-  if (typeof window !== 'undefined' && window.localStorage) {
-    window.localStorage.removeItem(LEGACY_SESSION_TOKEN_STORAGE_KEY)
+export function scrubLegacyAuthStorage(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return
+    for (const key of LEGACY_INSECURE_STORAGE_KEYS) {
+      window.localStorage.removeItem(key)
+    }
+  } catch {
+    // Ignore storage restrictions in sandboxed iframes or SSR/test environments
   }
-} catch {
-  // Ignore storage restrictions in sandboxed iframes or SSR/test environments
 }
+
+scrubLegacyAuthStorage()
 
 export class ApiWorkflowError extends Error {
   status: number
@@ -35,38 +59,14 @@ export class ApiWorkflowError extends Error {
   }
 }
 
-export function buildApiUrl(path: string): string {
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`
-  return normalizedPath === '/api' || normalizedPath.startsWith('/api/')
-    ? normalizedPath
-    : `/api${normalizedPath}`
+export function toSafeNonNegativeInt(val: unknown, maxVal = MAX_TOTAL_COMMISSION): number {
+  const num = Number(val)
+  if (!Number.isFinite(num) || num <= 0) return 0
+  return Math.min(maxVal, Math.round(num))
 }
 
-export function getApiSessionToken(): string | null {
-  return inMemorySessionToken
-}
-
-export function setApiSessionToken(token: string | null): void {
-  inMemorySessionToken = token && token.trim() ? token.trim() : null
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(LEGACY_SESSION_TOKEN_STORAGE_KEY)
-    }
-  } catch {
-    // Ignore storage access errors
-  }
-}
-
-// No-op compatibility helpers: all privileged workflows now run directly against
-// Firebase Auth + Firestore Security Rules so Vercel static deployments need no Express API.
-export async function establishBackendSessionFromFirebaseToken(
-  _idToken: string
-): Promise<{ ok: boolean; error?: string }> {
-  return { ok: true }
-}
-
-export async function clearBackendSession(): Promise<void> {
-  setApiSessionToken(null)
+export function clampStr(val: unknown, maxLen: number): string {
+  return String(val ?? '').trim().slice(0, maxLen)
 }
 
 interface VerifiedSuperAdminActor {
@@ -77,10 +77,21 @@ interface VerifiedSuperAdminActor {
   role: 'super_admin'
 }
 
+async function readDocFresh(ref: DocumentReference): Promise<DocumentSnapshot> {
+  try {
+    return await getDocFromServer(ref)
+  } catch (err: any) {
+    const code = String(err?.code || '')
+    if (code === 'permission-denied') throw err
+    return await getDoc(ref)
+  }
+}
+
 /**
- * Verifies the currently signed-in Firebase Auth user is an active Super Admin
- * directly from Firestore `user_roles/{uid}` / `profiles/{id}` (never trusting client state).
+ * Validates the currently signed-in Firebase Auth user's live ID token and verifies
+ * active Super Admin role directly from Firestore `user_roles/{uid}` / `profiles/{id}`.
  * Firestore Security Rules also independently enforce `isSuperAdmin()` on every write.
+ * Never calls `/api/auth/login`, never changes the active auth session, and never sends passwords.
  */
 async function resolveVerifiedSuperAdminActor(): Promise<VerifiedSuperAdminActor> {
   const currentUser = auth.currentUser
@@ -92,6 +103,25 @@ async function resolveVerifiedSuperAdminActor(): Promise<VerifiedSuperAdminActor
     )
   }
 
+  // Validate live Firebase ID token before reading roles or executing privileged transactions
+  try {
+    const idToken = await currentUser.getIdToken()
+    if (!idToken || !idToken.trim()) {
+      throw new ApiWorkflowError(
+        "Firebase sessiya tokeni yaroqsiz. Iltimos, tizimga qaytadan kiring.",
+        401,
+        'FIREBASE_TOKEN_INVALID'
+      )
+    }
+  } catch (err) {
+    if (err instanceof ApiWorkflowError) throw err
+    throw new ApiWorkflowError(
+      "Firebase autentifikatsiya sessiyasini tasdiqlab bo'lmadi. Qaytadan kiring.",
+      401,
+      'FIREBASE_TOKEN_VALIDATION_FAILED'
+    )
+  }
+
   const uid = currentUser.uid
   const cleanEmail = (currentUser.email || '').trim().toLowerCase()
   const isPrimarySuperAdmin =
@@ -99,7 +129,7 @@ async function resolveVerifiedSuperAdminActor(): Promise<VerifiedSuperAdminActor
 
   // 1. Check authoritative user_roles/{uid}
   try {
-    const roleSnap = await getDoc(doc(db, 'user_roles', uid))
+    const roleSnap = await readDocFresh(doc(db, 'user_roles', uid))
     if (roleSnap.exists()) {
       const rData = roleSnap.data() as Record<string, unknown>
       if (rData.is_active !== true || rData.is_deleted === true) {
@@ -117,10 +147,10 @@ async function resolveVerifiedSuperAdminActor(): Promise<VerifiedSuperAdminActor
         )
       }
 
-      const staffId = String(rData.profile_id || uid).trim() || uid
-      let fullName = currentUser.displayName || 'Super Admin'
+      const staffId = clampStr(rData.profile_id || uid, 128) || uid
+      let fullName = clampStr(currentUser.displayName || 'Super Admin', 120) || 'Super Admin'
       try {
-        const profSnap = await getDoc(doc(db, 'profiles', staffId))
+        const profSnap = await readDocFresh(doc(db, 'profiles', staffId))
         if (profSnap.exists()) {
           const pData = profSnap.data() as Record<string, unknown>
           if (pData.is_active === false || pData.is_deleted === true || pData.deleted_at) {
@@ -131,7 +161,7 @@ async function resolveVerifiedSuperAdminActor(): Promise<VerifiedSuperAdminActor
             )
           }
           if (typeof pData.full_name === 'string' && pData.full_name.trim()) {
-            fullName = pData.full_name.trim()
+            fullName = clampStr(pData.full_name, 120)
           }
         }
       } catch (err) {
@@ -152,7 +182,7 @@ async function resolveVerifiedSuperAdminActor(): Promise<VerifiedSuperAdminActor
 
   // 2. Fallback to profiles/{uid}
   try {
-    const profSnap = await getDoc(doc(db, 'profiles', uid))
+    const profSnap = await readDocFresh(doc(db, 'profiles', uid))
     if (profSnap.exists()) {
       const pData = profSnap.data() as Record<string, unknown>
       if (pData.is_active === false || pData.is_deleted === true || pData.deleted_at) {
@@ -164,12 +194,12 @@ async function resolveVerifiedSuperAdminActor(): Promise<VerifiedSuperAdminActor
       }
       if (pData.role === 'super_admin') {
         return {
-          id: profSnap.id,
+          id: clampStr(profSnap.id, 128),
           uid,
           email: (typeof pData.email === 'string' ? pData.email : cleanEmail) || null,
           full_name:
             typeof pData.full_name === 'string' && pData.full_name.trim()
-              ? pData.full_name.trim()
+              ? clampStr(pData.full_name, 120)
               : 'Super Admin',
           role: 'super_admin',
         }
@@ -187,10 +217,10 @@ async function resolveVerifiedSuperAdminActor(): Promise<VerifiedSuperAdminActor
   // 3. Verified Primary Super Admin fallback
   if (isPrimarySuperAdmin) {
     return {
-      id: uid,
+      id: clampStr(uid, 128),
       uid,
       email: cleanEmail,
-      full_name: currentUser.displayName || 'Super Admin',
+      full_name: clampStr(currentUser.displayName || 'Super Admin', 120) || 'Super Admin',
       role: 'super_admin',
     }
   }
@@ -200,6 +230,61 @@ async function resolveVerifiedSuperAdminActor(): Promise<VerifiedSuperAdminActor
     403,
     'FORBIDDEN_SUPER_ADMIN_ONLY'
   )
+}
+
+interface TrustedManagerResolution {
+  managerId: string
+  profileRef: DocumentReference | null
+  profileSnap: DocumentSnapshot | null
+}
+
+/**
+ * Resolves manager ownership strictly from trusted existing Firestore `profiles`
+ * (and `user_roles/{uid}.profile_id` when a client references a Firebase Auth UID).
+ * Performs READ-ONLY `tx.get` calls and MUST be called before any transaction writes.
+ */
+async function resolveTrustedManagerInTransaction(
+  tx: Transaction,
+  clientData: Record<string, unknown>
+): Promise<TrustedManagerResolution> {
+  const candidates: string[] = []
+  const assigned = typeof clientData.assigned_to === 'string' ? clientData.assigned_to.trim() : ''
+  const createdBy = typeof clientData.created_by === 'string' ? clientData.created_by.trim() : ''
+  if (assigned) candidates.push(assigned)
+  if (createdBy && createdBy !== assigned) candidates.push(createdBy)
+
+  for (const candidateId of candidates) {
+    if (candidateId.length > 128) continue
+    const directRef = doc(db, 'profiles', candidateId)
+    const directSnap = await tx.get(directRef)
+    if (directSnap.exists()) {
+      return {
+        managerId: directSnap.id,
+        profileRef: directRef,
+        profileSnap: directSnap,
+      }
+    }
+
+    // Legacy UID -> profile_id resolution via trusted user_roles/{uid}
+    const roleRef = doc(db, 'user_roles', candidateId)
+    const roleSnap = await tx.get(roleRef)
+    if (roleSnap.exists()) {
+      const linkedProfileId = String((roleSnap.data() as Record<string, unknown>)?.profile_id || '').trim()
+      if (linkedProfileId && linkedProfileId.length <= 128 && linkedProfileId !== candidateId) {
+        const linkedRef = doc(db, 'profiles', linkedProfileId)
+        const linkedSnap = await tx.get(linkedRef)
+        if (linkedSnap.exists()) {
+          return {
+            managerId: linkedSnap.id,
+            profileRef: linkedRef,
+            profileSnap: linkedSnap,
+          }
+        }
+      }
+    }
+  }
+
+  return { managerId: '', profileRef: null, profileSnap: null }
 }
 
 function mapFirestoreWorkflowError(err: unknown, fallbackMessage: string): ApiWorkflowError {
@@ -242,6 +327,7 @@ export async function advanceApplicationStage(
 
   try {
     return await runTransaction(db, async (tx) => {
+      // === READ PHASE (ALL tx.get calls occur strictly before any write) ===
       const clientsRef = doc(db, 'clients', cleanId)
       const archivedRef = doc(db, 'archived_clients', cleanId)
 
@@ -282,9 +368,11 @@ export async function advanceApplicationStage(
         return { id: cleanId, ...data } as Client
       }
 
+      const trustedManager = await resolveTrustedManagerInTransaction(tx, data)
+      const recipientManagerId = trustedManager.managerId
+
       const nowIso = new Date().toISOString()
       const appNumber = formatApplicationNumber(cleanId)
-      const recipientManagerId = String(data.assigned_to || data.created_by || '').trim()
 
       const historyEntry = buildStatusHistoryPayload({
         clientId: cleanId,
@@ -314,7 +402,6 @@ export async function advanceApplicationStage(
         data.partition_block === 'sim_orders' ||
         String(data.service_type || '').toLowerCase().includes('sim')
 
-      // All transaction reads MUST happen before any writes
       const historyRef = doc(db, 'activity_logs', historyEntry.docId)
       const existingHistorySnap = await tx.get(historyRef)
       const notifRef = notifEntry ? doc(db, 'notifications', notifEntry.docId) : null
@@ -322,6 +409,7 @@ export async function advanceApplicationStage(
       const simOrderRef = isSimOrder ? doc(db, 'sim_orders', cleanId) : null
       const existingSimSnap = simOrderRef ? await tx.get(simOrderRef) : null
 
+      // === WRITE PHASE (ALL writes execute atomically after ALL reads complete) ===
       const updates: Record<string, unknown> = {
         workflow_stage: stage,
         updated_at: nowIso,
@@ -329,11 +417,11 @@ export async function advanceApplicationStage(
       if (stage === 'review') {
         updates.review_started_at = nowIso
         updates.review_started_by = caller.id
-        updates.review_started_by_name = caller.full_name
+        updates.review_started_by_name = clampStr(caller.full_name, 120)
       } else {
         updates.reviewed_at = nowIso
         updates.reviewed_by = caller.id
-        updates.reviewed_by_name = caller.full_name
+        updates.reviewed_by_name = clampStr(caller.full_name, 120)
       }
 
       tx.update(targetRef, updates)
@@ -384,6 +472,7 @@ export async function confirmApplicationPaymentBackend(params: {
 
   try {
     return await runTransaction(db, async (tx) => {
+      // === READ PHASE (ALL tx.get calls occur strictly before any write) ===
       const nowIso = new Date().toISOString()
       const todayStr = nowIso.slice(0, 10)
 
@@ -424,6 +513,7 @@ export async function confirmApplicationPaymentBackend(params: {
       const alreadyCompleted =
         cData.status === 'completed' ||
         cData.payment_status === 'completed' ||
+        cData.payment_status === 'paid' ||
         cData.workflow_stage === 'completed'
 
       if (alreadyCompleted) {
@@ -447,18 +537,29 @@ export async function confirmApplicationPaymentBackend(params: {
         )
       }
 
-      const mgrId = String(cData.assigned_to || cData.created_by || '').trim()
+      // Resolve canonical manager ownership from trusted existing Firestore profile records
+      const trustedManager = await resolveTrustedManagerInTransaction(tx, cData)
+      const mgrId = trustedManager.managerId
+      const mgrProfRef = trustedManager.profileRef
+      const mgrProfSnap = trustedManager.profileSnap
+
       const commKey = mgrId ? sanitizeDocIdSegment(`${mgrId}_${clientId}`) : ''
       const commRef = commKey ? doc(db, 'manager_commissions', commKey) : null
-      const mgrProfRef = mgrId ? doc(db, 'profiles', mgrId) : null
 
-      const amount = Math.max(0, Math.round(Number(cData.service_price ?? cData.amount ?? 0)))
-      const cost = Math.max(0, Math.round(Number(cData.service_cost ?? 0)))
+      // Use single-source-of-truth 40% net profit commission formula from commission.ts
+      const financials = calculateClientFinancials({
+        service_price: cData.service_price as number | null | undefined,
+        service_cost: cData.service_cost as number | null | undefined,
+        amount: cData.amount as number | null | undefined,
+      })
+      const amount = Math.min(MAX_PAYMENT_AMOUNT, financials.revenue)
+      const cost = Math.min(MAX_PAYMENT_AMOUNT, financials.cost)
       const netProfit = Math.max(0, amount - cost)
       const commissionAmount = Math.round(netProfit * 0.4)
 
       const previousStage = resolveApplicationStage(cData)
       const appNumber = formatApplicationNumber(clientId)
+      const safeActorName = clampStr(caller.full_name, 120)
 
       const historyEntry = buildStatusHistoryPayload({
         clientId,
@@ -466,10 +567,10 @@ export async function confirmApplicationPaymentBackend(params: {
         newStatus: 'completed',
         actorId: caller.id,
         actorRole: caller.role,
-        actorName: caller.full_name,
+        actorName: safeActorName,
         managerId: mgrId || null,
         createdAt: nowIso,
-        description: `To'lov Super Admin (${caller.full_name}) tomonidan tasdiqlandi (${amount} so'm). Ariza ${appNumber} yakunlandi.`,
+        description: `To'lov Super Admin (${safeActorName}) tomonidan tasdiqlandi (${amount} so'm). Ariza ${appNumber} yakunlandi.`,
         extraMetadata: {
           payment_type: paymentType,
           payment_reference: paymentDocId,
@@ -493,7 +594,6 @@ export async function confirmApplicationPaymentBackend(params: {
 
       // Execute ALL remaining transaction reads before ANY writes
       const existingCommSnap = commRef ? await tx.get(commRef) : null
-      const mgrProfSnap = mgrProfRef ? await tx.get(mgrProfRef) : null
       const historyRef = doc(db, 'activity_logs', historyEntry.docId)
       const existingHistorySnap = await tx.get(historyRef)
       const notifRef = notifEntry ? doc(db, 'notifications', notifEntry.docId) : null
@@ -501,6 +601,7 @@ export async function confirmApplicationPaymentBackend(params: {
       const simOrderRef = isSimOrder ? doc(db, 'sim_orders', clientId) : null
       const existingSimSnap = simOrderRef ? await tx.get(simOrderRef) : null
 
+      // === WRITE PHASE (ALL writes execute atomically after ALL reads complete) ===
       const clientUpdates: Record<string, unknown> = {
         status: 'completed',
         payment_status: 'completed',
@@ -508,26 +609,37 @@ export async function confirmApplicationPaymentBackend(params: {
         payment_reference: paymentDocId,
         cashier_id: caller.id,
         confirmed_by: caller.id,
-        confirmed_by_name: caller.full_name,
+        confirmed_by_name: safeActorName,
         cashier_confirmed_at: nowIso,
         completed_at: nowIso,
-        reviewed_at: cData.reviewed_at || nowIso,
-        reviewed_by: cData.reviewed_by || caller.id,
         updated_at: nowIso,
       }
+      // Preserve existing legacy reviewed_at/reviewed_by (including Timestamp values) without touching them
+      if (!cData.reviewed_at) {
+        clientUpdates.reviewed_at = nowIso
+      }
+      if (!cData.reviewed_by) {
+        clientUpdates.reviewed_by = caller.id
+      }
+
+      const rawDescription = `Kassa to'lovi: ${String(cData.service_type || 'Xizmat')} (${String(cData.first_name || '')} ${String(cData.last_name || '')})`.trim()
+      const existingCreatedBy =
+        typeof existingPay?.created_by === 'string' && existingPay.created_by.trim()
+          ? clampStr(existingPay.created_by, 128)
+          : caller.id
 
       const paymentPayload: Record<string, unknown> = {
-        client_id: clientId,
-        manager_id: mgrId || null,
-        amount: Math.max(1, amount),
+        client_id: clampStr(clientId, 128),
+        manager_id: mgrId ? clampStr(mgrId, 128) : null,
+        amount: Math.min(MAX_PAYMENT_AMOUNT, Math.max(1, amount)),
         payment_type: paymentType,
         payment_status: 'paid',
         payment_date: nowIso,
-        description: `Kassa to'lovi: ${String(cData.service_type || 'Xizmat')} (${String(cData.first_name || '')} ${String(cData.last_name || '')})`.trim(),
+        description: clampStr(rawDescription, 1000),
         confirmed_by: caller.id,
-        confirmed_by_name: caller.full_name,
+        confirmed_by_name: safeActorName,
         confirmed_at: nowIso,
-        created_by: caller.id,
+        created_by: existingCreatedBy,
         deleted_at: null,
         updated_at: nowIso,
       }
@@ -542,13 +654,13 @@ export async function confirmApplicationPaymentBackend(params: {
         tx.set(paymentRef, { ...paymentPayload, created_at: nowIso })
       }
 
-      // 3. Create idempotent 40% manager commission ledger entry & increment manager counters
-      if (commRef && existingCommSnap && !existingCommSnap.exists()) {
+      // 3. Create idempotent 40% manager commission ledger entry & increment verified manager profile counters
+      if (commRef && existingCommSnap && !existingCommSnap.exists() && mgrId) {
         tx.set(commRef, {
-          manager_id: mgrId,
-          client_id: clientId,
-          client_name: `${String(cData.first_name || '')} ${String(cData.last_name || '')}`.trim(),
-          service_type: String(cData.service_type || 'Xizmat'),
+          manager_id: clampStr(mgrId, 128),
+          client_id: clampStr(clientId, 128),
+          client_name: clampStr(`${String(cData.first_name || '')} ${String(cData.last_name || '')}`, 240),
+          service_type: clampStr(cData.service_type || 'Xizmat', 250),
           revenue: amount,
           cost,
           net_profit: netProfit,
@@ -561,18 +673,22 @@ export async function confirmApplicationPaymentBackend(params: {
         if (mgrProfRef && mgrProfSnap && mgrProfSnap.exists()) {
           const pData = mgrProfSnap.data() as Record<string, unknown>
           if (pData.is_active !== false && !pData.is_deleted && !pData.deleted_at) {
-            const prevTotal = Number(pData.total_commission || 0)
+            const prevTotal = toSafeNonNegativeInt(pData.total_commission, MAX_TOTAL_COMMISSION)
             const prevDaily =
-              pData.last_commission_date === todayStr ? Number(pData.daily_commission || 0) : 0
+              pData.last_commission_date === todayStr
+                ? toSafeNonNegativeInt(pData.daily_commission, MAX_DAILY_COMMISSION)
+                : 0
             const prevDailyCount =
-              pData.last_commission_date === todayStr ? Number(pData.daily_clients_count || 0) : 0
-            const prevTotalCount = Number(pData.clients_count || 0)
+              pData.last_commission_date === todayStr
+                ? toSafeNonNegativeInt(pData.daily_clients_count, MAX_DAILY_CLIENTS)
+                : 0
+            const prevTotalCount = toSafeNonNegativeInt(pData.clients_count, MAX_TOTAL_CLIENTS)
 
             tx.update(mgrProfRef, {
-              total_commission: prevTotal + commissionAmount,
-              daily_commission: prevDaily + commissionAmount,
-              daily_clients_count: prevDailyCount + 1,
-              clients_count: prevTotalCount + 1,
+              total_commission: Math.min(MAX_TOTAL_COMMISSION, prevTotal + commissionAmount),
+              daily_commission: Math.min(MAX_DAILY_COMMISSION, prevDaily + commissionAmount),
+              daily_clients_count: Math.min(MAX_DAILY_CLIENTS, prevDailyCount + 1),
+              clients_count: Math.min(MAX_TOTAL_CLIENTS, prevTotalCount + 1),
               last_commission_date: todayStr,
               commission_rate: 40,
               updated_at: nowIso,
@@ -581,12 +697,12 @@ export async function confirmApplicationPaymentBackend(params: {
         }
       }
 
-      // 4. Write immutable status history
+      // 4. Write immutable status history (idempotent deterministic docId)
       if (!existingHistorySnap.exists()) {
         tx.set(historyRef, historyEntry.payload)
       }
 
-      // 5. Notify assigned manager once (idempotent)
+      // 5. Notify assigned verified manager once (idempotent deterministic docId)
       if (notifRef && notifEntry && existingNotifSnap && !existingNotifSnap.exists()) {
         tx.set(notifRef, notifEntry.payload)
       }

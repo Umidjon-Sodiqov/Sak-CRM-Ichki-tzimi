@@ -159,13 +159,13 @@ export default function CashierPage() {
           return
         }
 
+        let shouldInvalidate = false
         snapshot.docChanges().forEach((change) => {
+          if (change.type === 'added' || change.type === 'modified' || change.type === 'removed') {
+            shouldInvalidate = true
+          }
           if (change.type === 'added') {
             const newClient = { id: change.doc.id, ...change.doc.data() } as Client
-            qc.invalidateQueries({ queryKey: ['cashier-clients'] })
-            qc.invalidateQueries({ queryKey: ['clients'] })
-            qc.invalidateQueries({ queryKey: ['revenue-stats'] })
-            qc.invalidateQueries({ queryKey: ['payments'] })
 
             // Only trigger notifications for TODAY'S pending items
             if ((newClient.status === 'pending' || newClient.payment_status === 'pending') && isClientToday(newClient.created_at)) {
@@ -192,6 +192,12 @@ export default function CashierPage() {
             }
           }
         })
+        if (shouldInvalidate) {
+          qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+          qc.invalidateQueries({ queryKey: ['clients'] })
+          qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+          qc.invalidateQueries({ queryKey: ['payments'] })
+        }
       },
       (err) => console.warn('Cashier snapshot err:', err)
     )
@@ -465,12 +471,12 @@ export default function CashierPage() {
       const updatedClient = result.client
       const amount = Math.max(0, Math.round(Number(updatedClient.service_price || updatedClient.amount || 0)))
 
-      // Update React Query caches ONLY after backend confirmation succeeds
-      qc.setQueryData<Client[]>(['cashier-clients'], (prev = []) =>
-        prev.map((c) => (c.id === target.id ? updatedClient : c))
+      // Update matching React Query caches ONLY after Firestore transaction succeeds
+      qc.setQueriesData<Client[]>({ queryKey: ['cashier-clients'] }, (prev) =>
+        Array.isArray(prev) ? prev.map((c) => (c.id === target.id ? updatedClient : c)) : prev
       )
-      qc.setQueryData<Client[]>(['clients'], (prev = []) =>
-        prev.map((c) => (c.id === target.id ? updatedClient : c))
+      qc.setQueriesData<Client[]>({ queryKey: ['clients'] }, (prev) =>
+        Array.isArray(prev) ? prev.map((c) => (c.id === target.id ? updatedClient : c)) : prev
       )
       qc.setQueryData<Client>(['clients', target.id], updatedClient)
 
@@ -508,9 +514,16 @@ export default function CashierPage() {
       qc.invalidateQueries({ queryKey: ['cashier-clients'] })
       qc.invalidateQueries({ queryKey: ['clients'] })
       qc.invalidateQueries({ queryKey: ['clients', target.id] })
+      qc.invalidateQueries({ queryKey: ['client-activity-logs', target.id] })
       qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+      qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+      qc.invalidateQueries({ queryKey: ['monthly-revenue'] })
+      qc.invalidateQueries({ queryKey: ['payments-by-type'] })
+      qc.invalidateQueries({ queryKey: ['recent-payments'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       qc.invalidateQueries({ queryKey: ['payments'] })
       qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
     } catch (err: any) {
       const errorMsg = err?.message || "To'lovni tasdiqlashda xatolik yuz berdi. Ariza holati o'zgarmadi."
       setPaymentConfirmError(errorMsg)

@@ -72,9 +72,7 @@ export function resolveProfileStatus(p: Profile): ManagerStatusCategory {
 
 export function resolveProfileCredentials(p: Profile) {
   const rawEmail = (p.email || '').trim()
-  const isSuperAdminEmail =
-    rawEmail.toLowerCase() === 'umidjonsodiqov550@gmail.com' ||
-    rawEmail.toLowerCase() === 'superadmin@crm.local'
+  const isSuperAdminEmail = p.role === 'super_admin'
   const hasMissingEmail = rawEmail.length === 0
   const displayEmail = rawEmail
 
@@ -123,6 +121,11 @@ export function buildManagersDashboardData(
       authLinked: Boolean(matchedRole && matchedRole.is_active && !matchedRole.is_deleted),
       authUid: matchedRole?.uid || null,
     }
+  }).sort((a, b) => {
+    const aTime = toSafeDate(a.profile.created_at)?.getTime() ?? 0
+    const bTime = toSafeDate(b.profile.created_at)?.getTime() ?? 0
+    if (bTime !== aTime) return bTime - aTime
+    return (a.profile.full_name || '').localeCompare(b.profile.full_name || '')
   })
 
   const totalManagers = rows.length

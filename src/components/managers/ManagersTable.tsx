@@ -59,7 +59,7 @@ export default function ManagersTable({
   const [dateRange, setDateRange] = useState<DateRangeFilter>('all')
   const [viewMode, setViewMode] = useState<ViewMode>('list')
   const [showFiltersBar, setShowFiltersBar] = useState(false)
-  const [pageSize, setPageSize] = useState(5)
+  const [pageSize, setPageSize] = useState(10)
   const [page, setPage] = useState(1)
   const [openMenu, setOpenMenu] = useState<{
     id: string
@@ -700,6 +700,7 @@ export default function ManagersTable({
                 <option value={8}>8</option>
                 <option value={10}>10</option>
                 <option value={20}>20</option>
+                <option value={50}>50</option>
               </select>
             </div>
           </div>

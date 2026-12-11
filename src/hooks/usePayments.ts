@@ -114,19 +114,14 @@ export function useCreatePayment() {
         updated_at: now,
       }
 
-      let result: Payment
+      const docRef = await addDoc(collection(db, 'payments'), paymentData)
+      const result: Payment = { id: docRef.id, ...paymentData } as Payment
 
       try {
-        const docRef = await addDoc(collection(db, 'payments'), paymentData)
-        result = { id: docRef.id, ...paymentData } as Payment
-      } catch (err) {
-        console.warn('Firestore addDoc error for payment, saving locally:', err)
-        result = { id: `pay_${Date.now()}`, ...paymentData } as Payment
-      }
-
-      const local = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
-      local.unshift(result)
-      localStorage.setItem('crm_local_payments', JSON.stringify(local))
+        const local = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
+        local.unshift(result)
+        localStorage.setItem('crm_local_payments', JSON.stringify(local))
+      } catch {}
 
       return result
     },
@@ -151,17 +146,16 @@ export function useDeletePayment() {
         throw new Error("To'lov yozuvini faqat Super Admin o'chira oladi")
       }
       const now = new Date().toISOString()
-      try {
-        await updateDoc(doc(db, 'payments', id), {
-          deleted_at: now,
-        })
-      } catch (err) {
-        console.warn('Firestore delete payment error:', err)
-      }
+      await updateDoc(doc(db, 'payments', id), {
+        deleted_at: now,
+        updated_at: now,
+      })
 
-      const local = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
-      const updated = local.filter((p: any) => p.id !== id)
-      localStorage.setItem('crm_local_payments', JSON.stringify(updated))
+      try {
+        const local = JSON.parse(localStorage.getItem('crm_local_payments') || '[]')
+        const updated = local.filter((p: any) => p.id !== id)
+        localStorage.setItem('crm_local_payments', JSON.stringify(updated))
+      } catch {}
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['payments'] })

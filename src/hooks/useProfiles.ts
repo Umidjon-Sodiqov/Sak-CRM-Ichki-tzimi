@@ -1,10 +1,18 @@
 import { useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { deleteApp, initializeApp } from 'firebase/app'
+import {
+  createUserWithEmailAndPassword,
+  inMemoryPersistence,
+  initializeAuth,
+  signOut,
+} from 'firebase/auth'
 import {
   collection,
   doc,
   getDocs,
   getDoc,
+  getDocFromServer,
   setDoc,
   updateDoc,
   addDoc,
@@ -12,7 +20,7 @@ import {
   query,
   where,
 } from 'firebase/firestore'
-import { db } from '../lib/firebase'
+import { auth, db } from '../lib/firebase'
 import { useAuth } from '../contexts/AuthContext'
 import firebaseConfig from '../../firebase-applet-config.json'
 import {
@@ -31,21 +39,30 @@ export function isValidAuthEmail(email?: string | null): boolean {
 
 export function formatFirebaseAuthError(code?: string): string {
   switch (code) {
+    case 'auth/email-already-in-use':
     case 'EMAIL_EXISTS':
       return "Ushbu email bilan Firebase Authentication foydalanuvchisi allaqachon mavjud."
+    case 'auth/invalid-email':
     case 'INVALID_EMAIL':
       return "Email formati noto'g'ri (masalan: ism@crm.uz ko'rinishida bo'lishi kerak)."
+    case 'auth/weak-password':
     case 'WEAK_PASSWORD':
     case 'WEAK_PASSWORD : Password should be at least 6 characters':
       return "Parol kamida 6 ta belgidan iborat bo'lishi kerak."
+    case 'auth/operation-not-allowed':
     case 'OPERATION_NOT_ALLOWED':
       return "Firebase Authentication Email/Password provayderi yoqilmagan."
+    case 'auth/network-request-failed':
+      return "Firebase Authentication serveri bilan tarmoq aloqasi uzildi. Qayta urinib ko'ring."
+    case 'auth/too-many-requests':
+      return "Juda ko'p urinish. Bir necha daqiqadan so'ng qayta urinib ko'ring."
     default:
       return code || 'FIREBASE_SIGNUP_FAILED'
   }
 }
 
-// Create a Firebase Authentication user via Identity Toolkit REST API without signing out the active Super Admin
+// Create a Firebase Authentication user via an isolated secondary Firebase App with inMemoryPersistence
+// so the active Super Admin primary Firebase session is NEVER replaced or interrupted.
 export async function provisionFirebaseAuthUser(
   email: string,
   password: string
@@ -56,42 +73,49 @@ export async function provisionFirebaseAuthUser(
   if (!isValidAuthEmail(cleanEmail)) {
     return {
       uid: null,
-      code: 'INVALID_EMAIL',
-      error: formatFirebaseAuthError('INVALID_EMAIL'),
+      code: 'auth/invalid-email',
+      error: formatFirebaseAuthError('auth/invalid-email'),
     }
   }
   if (cleanPass.length < 6) {
     return {
       uid: null,
-      code: 'WEAK_PASSWORD',
-      error: formatFirebaseAuthError('WEAK_PASSWORD'),
+      code: 'auth/weak-password',
+      error: formatFirebaseAuthError('auth/weak-password'),
     }
   }
 
+  const secondaryAppName = `sak-create-staff-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const secondaryApp = initializeApp(firebaseConfig, secondaryAppName)
+  const secondaryAuth = initializeAuth(secondaryApp, {
+    persistence: inMemoryPersistence,
+  })
+
   try {
-    const resp = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${firebaseConfig.apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: cleanEmail,
-          password: cleanPass,
-          returnSecureToken: true,
-        }),
+    const credential = await createUserWithEmailAndPassword(secondaryAuth, cleanEmail, cleanPass)
+    const uid = credential.user?.uid || null
+    if (!uid) {
+      return {
+        uid: null,
+        code: 'FIREBASE_SIGNUP_FAILED',
+        error: "Firebase Authentication UID qaytmadi.",
       }
-    )
-    const data = (await resp.json().catch(() => ({}))) as {
-      localId?: string
-      error?: { message?: string }
     }
-    if (!resp.ok || !data.localId) {
-      const code = data?.error?.message || 'FIREBASE_SIGNUP_FAILED'
-      return { uid: null, code, error: formatFirebaseAuthError(code) }
-    }
-    return { uid: data.localId }
+    return { uid }
   } catch (err: any) {
-    return { uid: null, code: 'NETWORK_ERROR', error: err?.message || 'Tarmoq xatosi' }
+    const code = typeof err?.code === 'string' ? err.code : 'FIREBASE_SIGNUP_FAILED'
+    return {
+      uid: null,
+      code,
+      error: formatFirebaseAuthError(code),
+    }
+  } finally {
+    try {
+      await signOut(secondaryAuth)
+    } catch {}
+    try {
+      await deleteApp(secondaryApp)
+    } catch {}
   }
 }
 
@@ -360,15 +384,177 @@ export function useUpdateProfile() {
       } as Partial<Profile> & { id: string }
     },
     onSuccess: (updated) => {
-      qc.setQueryData(['profiles', 'all'], (old: Profile[] | undefined) => {
-        if (!old) return []
-        return old.map((p) => (p.id === updated.id ? { ...p, ...updated } : p))
-      })
+      qc.setQueriesData<Profile[]>({ queryKey: ['profiles'] }, (old) =>
+        Array.isArray(old)
+          ? old.map((p) => (p.id === updated.id ? { ...p, ...updated } : p))
+          : old
+      )
       qc.invalidateQueries({ queryKey: ['profiles'] })
       qc.invalidateQueries({ queryKey: ['user_roles'] })
       qc.invalidateQueries({ queryKey: ['staff'] })
       qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
       qc.invalidateQueries({ queryKey: ['clients'] })
+    },
+  })
+}
+
+export function useCreateProfile() {
+  const qc = useQueryClient()
+  const { user, profile: currentProfile } = useAuth()
+
+  return useMutation({
+    mutationFn: async (params: {
+      full_name: string
+      email: string
+      password: string
+      phone?: string
+      role: UserRole
+    }): Promise<{ profile: Profile; roleMapping: UserRoleMapping }> => {
+      if (!auth.currentUser) {
+        throw new Error("Super Admin Firebase sessiyasi topilmadi. Qayta tizimga kiring.")
+      }
+
+      const fullName = params.full_name.trim()
+      const cleanPassword = params.password.trim()
+      const normalizedEmail = params.email.includes('@')
+        ? params.email.trim().toLowerCase()
+        : `${params.email.trim().toLowerCase()}@crm.uz`
+      const cleanPhone = params.phone?.trim() || null
+
+      if (!fullName || !normalizedEmail || !cleanPassword) {
+        throw new Error("Barcha majburiy maydonlarni to'ldiring")
+      }
+      if (cleanPassword.length < 6) {
+        throw new Error("Parol kamida 6 ta belgidan iborat bo'lishi kerak")
+      }
+      if (!isValidAuthEmail(normalizedEmail)) {
+        throw new Error("Email formati noto'g'ri (masalan: sardor@crm.uz ko'rinishida kiriting)")
+      }
+
+      // 1. Check Firestore BEFORE creating a Firebase Auth user to prevent duplicate/orphan accounts
+      const [existingRolesSnap, allProfilesSnap] = await Promise.all([
+        getDocs(query(collection(db, 'user_roles'), where('email', '==', normalizedEmail))),
+        getDocs(collection(db, 'profiles')),
+      ])
+
+      const activeConflictingRole = existingRolesSnap.docs.find((d) => {
+        const r = d.data() as Record<string, unknown>
+        return r.is_deleted !== true
+      })
+      if (activeConflictingRole) {
+        throw new Error(
+          `Ushbu email (${normalizedEmail}) allaqachon tizimda (user_roles) ro'yxatdan o'tgan.`
+        )
+      }
+
+      const activeDuplicateProfile = allProfilesSnap.docs.find((d) => {
+        const p = d.data() as Record<string, unknown>
+        if (p.is_deleted === true || Boolean(p.deleted_at)) return false
+        return String(p.email || '').trim().toLowerCase() === normalizedEmail
+      })
+      if (activeDuplicateProfile) {
+        throw new Error(
+          `Ushbu email (${normalizedEmail}) bilan faol xodim profili allaqachon mavjud.`
+        )
+      }
+
+      // 2. Provision Firebase Auth user in isolated secondary app (never replaces Super Admin session)
+      const provisioned = await provisionFirebaseAuthUser(normalizedEmail, cleanPassword)
+      if (!provisioned.uid) {
+        throw new Error(provisioned.error || "Firebase Auth foydalanuvchisi yaratilmadi")
+      }
+      const authUserId = provisioned.uid
+      const nowIso = new Date().toISOString()
+      const welcomeUntilIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+
+      const profileDocPayload = {
+        full_name: fullName,
+        role: params.role,
+        phone: cleanPhone,
+        email: normalizedEmail,
+        is_active: true,
+        is_deleted: false,
+        deleted_at: null,
+        language: 'uz' as const,
+        welcome_until: welcomeUntilIso,
+        created_at: nowIso,
+        updated_at: nowIso,
+      }
+
+      // 3. Persist authoritative profile & user_roles documents to Firestore
+      try {
+        await setDoc(doc(db, 'profiles', authUserId), profileDocPayload)
+        await syncUserRoleDoc({
+          uid: authUserId,
+          profileId: authUserId,
+          email: normalizedEmail,
+          role: params.role,
+          isActive: true,
+          isDeleted: false,
+        })
+      } catch (writeErr: any) {
+        const code = String(writeErr?.code || '')
+        if (code === 'permission-denied') {
+          throw new Error(
+            "Firestore ruxsati rad etildi: Faqat faol Super Admin yangi xodim qo'sha oladi. Firebase Auth hisobi yaratildi, ammo Firestore profili saqlanmadi."
+          )
+        }
+        throw new Error(
+          writeErr?.message ||
+            "Firestore ga xodim profilini yozishda xatolik yuz berdi."
+        )
+      }
+
+      // 4. Verify BOTH documents genuinely exist on Firestore server before reporting success
+      const [verifiedProfileSnap, verifiedRoleSnap] = await Promise.all([
+        getDocFromServer(doc(db, 'profiles', authUserId)),
+        getDocFromServer(doc(db, 'user_roles', authUserId)),
+      ])
+      if (!verifiedProfileSnap.exists() || !verifiedRoleSnap.exists()) {
+        throw new Error(
+          "Xodim ma'lumotlari Firestore serverida tasdiqlanmadi. Iltimos, sahifani yangilab tekshiring."
+        )
+      }
+
+      const verifiedProfile: Profile = {
+        id: verifiedProfileSnap.id,
+        ...(verifiedProfileSnap.data() as Omit<Profile, 'id'>),
+      }
+      const verifiedRole: UserRoleMapping = {
+        ...(verifiedRoleSnap.data() as UserRoleMapping),
+        uid: verifiedRoleSnap.id,
+      }
+
+      // 5. Audit log (best-effort; never blocks an already-verified creation)
+      try {
+        await addDoc(collection(db, 'activity_logs'), {
+          user_id: currentProfile?.id || user?.uid || '',
+          action: 'create',
+          entity_type: 'user',
+          entity_id: authUserId,
+          description: `Super Admin yangi xodim qo'shdi: ${fullName} (${params.role})`,
+          created_at: nowIso,
+        })
+      } catch {}
+
+      return { profile: verifiedProfile, roleMapping: verifiedRole }
+    },
+    onSuccess: ({ profile: createdProfile, roleMapping }) => {
+      qc.setQueriesData<Profile[]>({ queryKey: ['profiles'] }, (old) => {
+        if (!Array.isArray(old)) return [createdProfile]
+        const withoutDup = old.filter((p) => p.id !== createdProfile.id)
+        return [createdProfile, ...withoutDup]
+      })
+      qc.setQueriesData<UserRoleMapping[]>({ queryKey: ['user_roles'] }, (old) => {
+        if (!Array.isArray(old)) return [roleMapping]
+        const withoutDup = old.filter((r) => r.uid !== roleMapping.uid)
+        return [roleMapping, ...withoutDup]
+      })
+      qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['user_roles'] })
+      qc.invalidateQueries({ queryKey: ['staff'] })
+      qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
     },
   })
 }

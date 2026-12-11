@@ -6,11 +6,10 @@ import {
 import {
   useProfiles,
   useUserRoleMappings,
+  useCreateProfile,
   useUpdateProfile,
   useLinkLegacyProfileToAuth,
   useDeleteProfile,
-  provisionFirebaseAuthUser,
-  syncUserRoleDoc,
   isValidAuthEmail,
 } from '../../hooks/useProfiles'
 import { banUserInCloud, unbanUserInCloud, isSuperAdminUser } from '../../lib/authAccessControl'
@@ -19,7 +18,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import Modal from '../../components/ui/Modal'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import toast from 'react-hot-toast'
-import { collection, doc, setDoc, addDoc } from 'firebase/firestore'
+import { collection, addDoc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { useClients } from '../../hooks/useClients'
 import { useDailySettlements } from '../../hooks/useDailySettlements'
@@ -45,6 +44,7 @@ export default function UsersPage() {
     includeArchived: true,
   })
   const { settlements } = useDailySettlements()
+  const createProfile = useCreateProfile()
   const updateProfile = useUpdateProfile()
   const linkLegacyProfile = useLinkLegacyProfileToAuth()
   const deleteProfile = useDeleteProfile()
@@ -417,59 +417,27 @@ export default function UsersPage() {
 
     setCreating(true)
     try {
-      const nowIso = new Date().toISOString()
-      const welcomeUntilIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
-
-      const provisioned = await provisionFirebaseAuthUser(normalizedEmail, cleanPassword)
-      if (!provisioned.uid) {
-        throw new Error(provisioned.error || "Firebase Auth foydalanuvchisi yaratilmadi")
-      }
-      const authUserId = provisioned.uid
-
-      await setDoc(doc(db, 'profiles', authUserId), {
+      const created = await createProfile.mutateAsync({
         full_name: newUserData.full_name.trim(),
-        role: newUserData.role,
-        phone: newUserData.phone?.trim() || null,
         email: normalizedEmail,
-        is_active: true,
-        language: 'uz',
-        welcome_until: welcomeUntilIso,
-        created_at: nowIso,
-        updated_at: nowIso,
-      })
-
-      await syncUserRoleDoc({
-        uid: authUserId,
-        profileId: authUserId,
-        email: normalizedEmail,
+        password: cleanPassword,
+        phone: newUserData.phone?.trim() || '',
         role: newUserData.role,
-        isActive: true,
-        isDeleted: false,
       })
-
-      try {
-        await addDoc(collection(db, 'activity_logs'), {
-          user_id: currentProfile?.id || currentUser?.uid || '',
-          action: 'create',
-          entity_type: 'user',
-          entity_id: authUserId,
-          description: `Super Admin yangi xodim qo'shdi: ${newUserData.full_name} (${newUserData.role})`,
-          created_at: nowIso,
-        })
-      } catch {}
 
       setCreatedCredentials({
         email: normalizedEmail,
         pass: cleanPassword,
-        name: newUserData.full_name.trim(),
-        role: newUserData.role,
+        name: created.profile.full_name,
+        role: created.profile.role,
         mode: 'created',
       })
 
-      toast.success(`Xodim muvaffaqiyatli qo'shildi (${newUserData.role})`)
+      setDrawerManagerId(created.profile.id)
+      setDrawerDismissed(false)
+      toast.success(`Xodim muvaffaqiyatli qo'shildi va Firestore da tasdiqlandi (${created.profile.role})`)
       setCreateOpen(false)
       setNewUserData({ email: '', password: '', full_name: '', phone: '', role: 'manager' })
-      refetch()
     } catch (err: any) {
       toast.error(err.message || 'Xatolik yuz berdi')
     } finally {

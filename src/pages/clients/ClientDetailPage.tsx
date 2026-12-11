@@ -591,11 +591,11 @@ export default function ClientDetailPage() {
 
   const syncClientCache = (updatedClient: Client) => {
     qc.setQueryData<Client>(['clients', updatedClient.id], updatedClient)
-    qc.setQueryData<Client[]>(['clients'], (prev = []) =>
-      prev.map((c) => (c.id === updatedClient.id ? updatedClient : c))
+    qc.setQueriesData<Client[]>({ queryKey: ['clients'] }, (prev) =>
+      Array.isArray(prev) ? prev.map((c) => (c.id === updatedClient.id ? updatedClient : c)) : prev
     )
-    qc.setQueryData<Client[]>(['cashier-clients'], (prev = []) =>
-      prev.map((c) => (c.id === updatedClient.id ? updatedClient : c))
+    qc.setQueriesData<Client[]>({ queryKey: ['cashier-clients'] }, (prev) =>
+      Array.isArray(prev) ? prev.map((c) => (c.id === updatedClient.id ? updatedClient : c)) : prev
     )
     try {
       const local = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
@@ -670,7 +670,13 @@ export default function ClientDetailPage() {
       qc.invalidateQueries({ queryKey: ['payments'] })
       qc.invalidateQueries({ queryKey: ['payments', client.id] })
       qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+      qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+      qc.invalidateQueries({ queryKey: ['monthly-revenue'] })
+      qc.invalidateQueries({ queryKey: ['payments-by-type'] })
+      qc.invalidateQueries({ queryKey: ['recent-payments'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       qc.invalidateQueries({ queryKey: ['profiles'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
       qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })
     } catch (err: any) {
       const msg =

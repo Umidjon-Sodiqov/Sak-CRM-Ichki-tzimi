@@ -25,10 +25,7 @@ import {
   isUserMatchedInBans,
   subscribeToAuthBans,
 } from '../lib/authAccessControl'
-import {
-  clearBackendSession,
-  establishBackendSessionFromFirebaseToken,
-} from '../lib/paymentWorkflow'
+import { scrubLegacyAuthStorage } from '../lib/paymentWorkflow'
 import type { Profile } from '../types'
 import toast from 'react-hot-toast'
 
@@ -450,10 +447,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setProfile(null)
         } else {
           setUser(firebaseUser)
-          firebaseUser
-            .getIdToken()
-            .then((t) => establishBackendSessionFromFirebaseToken(t))
-            .catch(() => {})
+          scrubLegacyAuthStorage()
           cloudSyncManager.syncAllToCloud().catch(() => {})
         }
       } else {
@@ -521,10 +515,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     clearWelcomeSessionFlags()
     recordSessionLoginTime()
-    try {
-      const idToken = await signedInUser.getIdToken()
-      await establishBackendSessionFromFirebaseToken(idToken)
-    } catch {}
+    scrubLegacyAuthStorage()
     setUser(signedInUser)
     return { error: null }
   }
@@ -598,7 +589,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearWelcomeSessionFlags()
     } catch {}
 
-    clearBackendSession().catch(() => {})
+    scrubLegacyAuthStorage()
 
     setUser(null)
     setProfile(null)
