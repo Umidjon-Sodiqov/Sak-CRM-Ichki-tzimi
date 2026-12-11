@@ -56,6 +56,7 @@ import { canUserManageClient, isSuperAdminUser } from '../../lib/authAccessContr
 import {
   advanceApplicationStage,
   confirmApplicationPaymentBackend,
+  logWorkflowDiagnostic,
 } from '../../lib/paymentWorkflow'
 import { soundNotifier } from '../../lib/sound'
 import clsx from 'clsx'
@@ -619,15 +620,24 @@ export default function ClientDetailPage() {
     setPaymentConfirmError(null)
     try {
       const updated = await advanceApplicationStage(client.id, targetStage)
-      syncClientCache(updated)
-      qc.invalidateQueries({ queryKey: ['clients', client.id] })
-      qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })
-      qc.invalidateQueries({ queryKey: ['notifications'] })
       toast.success(
         targetStage === 'review'
           ? "Ariza ko'rib chiqishga qabul qilindi va menejerga bildirishnoma yuborildi"
           : "Ariza to'lov kutilmoqda bosqichiga o'tkazildi va menejerga bildirishnoma yuborildi"
       )
+      try {
+        syncClientCache(updated)
+        qc.invalidateQueries({ queryKey: ['clients', client.id] })
+        qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })
+        qc.invalidateQueries({ queryKey: ['notifications'] })
+      } catch (syncErr: any) {
+        logWorkflowDiagnostic({
+          operation: 'advanceStage_post_sync',
+          category: 'SECONDARY_SYNC_FAILED',
+          firebaseCode: syncErr?.code || null,
+          docId: client.id,
+        })
+      }
     } catch (err: any) {
       toast.error(err?.message || "Bosqichni yangilashda xatolik yuz berdi.")
     } finally {
@@ -650,34 +660,48 @@ export default function ClientDetailPage() {
         clientId: client.id,
         paymentType: confirmPaymentType,
       })
-      syncClientCache(result.client)
       setConfirmModalOpen(false)
       setPaymentConfirmError(null)
-      soundNotifier.playSuccessSound()
-      toast.success('To‘lov tasdiqlandi! Ariza muvaffaqiyatli yakunlandi.')
+      toast.success(
+        result.alreadyConfirmed
+          ? "To'lov allaqachon tasdiqlangan."
+          : "To‘lov tasdiqlandi! Ariza muvaffaqiyatli yakunlandi."
+      )
 
-      if (typeof BroadcastChannel !== 'undefined') {
-        try {
-          const bc = new BroadcastChannel('crm_realtime_sync')
-          bc.postMessage({ type: 'PAYMENT_CONFIRMED', clientId: client.id })
-          bc.close()
-        } catch {}
+      try {
+        syncClientCache(result.client)
+        soundNotifier.playSuccessSound()
+
+        if (typeof BroadcastChannel !== 'undefined') {
+          try {
+            const bc = new BroadcastChannel('crm_realtime_sync')
+            bc.postMessage({ type: 'PAYMENT_CONFIRMED', clientId: client.id })
+            bc.close()
+          } catch {}
+        }
+
+        qc.invalidateQueries({ queryKey: ['clients', client.id] })
+        qc.invalidateQueries({ queryKey: ['clients'] })
+        qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+        qc.invalidateQueries({ queryKey: ['payments'] })
+        qc.invalidateQueries({ queryKey: ['payments', client.id] })
+        qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+        qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+        qc.invalidateQueries({ queryKey: ['monthly-revenue'] })
+        qc.invalidateQueries({ queryKey: ['payments-by-type'] })
+        qc.invalidateQueries({ queryKey: ['recent-payments'] })
+        qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+        qc.invalidateQueries({ queryKey: ['profiles'] })
+        qc.invalidateQueries({ queryKey: ['notifications'] })
+        qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })
+      } catch (syncErr: any) {
+        logWorkflowDiagnostic({
+          operation: 'clientDetailConfirmPayment_post_sync',
+          category: 'SECONDARY_SYNC_FAILED',
+          firebaseCode: syncErr?.code || null,
+          docId: client.id,
+        })
       }
-
-      qc.invalidateQueries({ queryKey: ['clients', client.id] })
-      qc.invalidateQueries({ queryKey: ['clients'] })
-      qc.invalidateQueries({ queryKey: ['cashier-clients'] })
-      qc.invalidateQueries({ queryKey: ['payments'] })
-      qc.invalidateQueries({ queryKey: ['payments', client.id] })
-      qc.invalidateQueries({ queryKey: ['revenue-stats'] })
-      qc.invalidateQueries({ queryKey: ['revenue-chart'] })
-      qc.invalidateQueries({ queryKey: ['monthly-revenue'] })
-      qc.invalidateQueries({ queryKey: ['payments-by-type'] })
-      qc.invalidateQueries({ queryKey: ['recent-payments'] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
-      qc.invalidateQueries({ queryKey: ['profiles'] })
-      qc.invalidateQueries({ queryKey: ['notifications'] })
-      qc.invalidateQueries({ queryKey: ['client-activity-logs', client.id] })
     } catch (err: any) {
       const msg =
         err?.message ||

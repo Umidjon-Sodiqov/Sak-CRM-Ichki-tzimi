@@ -48,14 +48,63 @@ export function scrubLegacyAuthStorage(): void {
 
 scrubLegacyAuthStorage()
 
+export const APP_BUILD_ID: string =
+  typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : 'dev-local'
+
+export type WorkflowErrorCategory =
+  | 'VERCEL_NOT_FOUND'
+  | 'FIREBASE_PERMISSION_DENIED'
+  | 'FIREBASE_UNAUTHENTICATED'
+  | 'FIRESTORE_NOT_FOUND'
+  | 'FIRESTORE_INDEX_REQUIRED'
+  | 'NETWORK_FAILURE'
+  | 'INVALID_STAGE_TRANSITION'
+  | 'TRANSACTION_CONFLICT'
+  | 'SECONDARY_SYNC_FAILED'
+  | 'WORKFLOW_ERROR'
+
 export class ApiWorkflowError extends Error {
   status: number
   code?: string
-  constructor(message: string, status: number, code?: string) {
+  category: WorkflowErrorCategory
+  firebaseCode?: string
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    category: WorkflowErrorCategory = 'WORKFLOW_ERROR',
+    firebaseCode?: string
+  ) {
     super(message)
     this.name = 'ApiWorkflowError'
     this.status = status
     this.code = code
+    this.category = category
+    this.firebaseCode = firebaseCode
+  }
+}
+
+/**
+ * Secret-safe diagnostic logger: logs ONLY operation name, error category,
+ * Firebase error code, safe document ID, and build identifier.
+ * NEVER logs passwords, tokens, email addresses, or request bodies.
+ */
+export function logWorkflowDiagnostic(params: {
+  operation: string
+  category: WorkflowErrorCategory
+  firebaseCode?: string | null
+  docId?: string | null
+}): void {
+  try {
+    console.warn('[CRM_WORKFLOW]', {
+      operation: params.operation,
+      category: params.category,
+      firebaseCode: params.firebaseCode || null,
+      docId: params.docId ? clampStr(params.docId, 64) : null,
+      buildId: APP_BUILD_ID,
+    })
+  } catch {
+    // Ignore console restrictions
   }
 }
 
@@ -287,27 +336,126 @@ async function resolveTrustedManagerInTransaction(
   return { managerId: '', profileRef: null, profileSnap: null }
 }
 
-function mapFirestoreWorkflowError(err: unknown, fallbackMessage: string): ApiWorkflowError {
-  if (err instanceof ApiWorkflowError) return err
-  const code =
+export function mapFirestoreWorkflowError(
+  err: unknown,
+  fallbackMessage: string,
+  operation = 'firestore_workflow',
+  docId?: string
+): ApiWorkflowError {
+  if (err instanceof ApiWorkflowError) {
+    let category: WorkflowErrorCategory = err.category
+    if (category === 'WORKFLOW_ERROR') {
+      if (err.status === 401 || String(err.code || '').startsWith('FIREBASE_AUTH') || String(err.code || '').startsWith('FIREBASE_TOKEN')) {
+        category = 'FIREBASE_UNAUTHENTICATED'
+      } else if (err.status === 403 && err.code !== 'PAYMENT_CONFIRMATION_REQUIRED') {
+        category = 'FIREBASE_PERMISSION_DENIED'
+      } else if (err.status === 404 || err.code === 'NOT_FOUND' || err.code === 'DELETED') {
+        category = 'FIRESTORE_NOT_FOUND'
+      } else if (
+        err.code === 'INVALID_TRANSITION' ||
+        err.code === 'REVIEW_REQUIRED_FIRST' ||
+        err.code === 'ALREADY_COMPLETED' ||
+        err.code === 'PAYMENT_CONFIRMATION_REQUIRED' ||
+        err.code === 'INVALID_STAGE' ||
+        err.code === 'INVALID_APPLICATION_STATUS' ||
+        err.code === 'INVALID_STATUS'
+      ) {
+        category = 'INVALID_STAGE_TRANSITION'
+      }
+    }
+    const mapped = new ApiWorkflowError(err.message, err.status, err.code, category, err.firebaseCode)
+    logWorkflowDiagnostic({ operation, category, firebaseCode: err.firebaseCode || err.code, docId })
+    return mapped
+  }
+
+  const firebaseCode =
     err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || '') : ''
   const rawMsg = err instanceof Error ? err.message : ''
+  const lowerMsg = rawMsg.toLowerCase()
 
-  if (code === 'permission-denied' || rawMsg.includes('PERMISSION_DENIED')) {
-    return new ApiWorkflowError(
-      "Ruxsat rad etildi (Firestore Rules): Faqat faol Super Admin ushbu amalni bajara oladi.",
+  let mapped: ApiWorkflowError
+  if (firebaseCode === 'permission-denied' || rawMsg.includes('PERMISSION_DENIED')) {
+    mapped = new ApiWorkflowError(
+      "Ruxsat rad etildi (Firebase permission-denied): Faqat faol Super Admin ushbu amalni bajara oladi.",
       403,
-      'FIRESTORE_PERMISSION_DENIED'
+      'FIRESTORE_PERMISSION_DENIED',
+      'FIREBASE_PERMISSION_DENIED',
+      firebaseCode || 'permission-denied'
     )
-  }
-  if (code === 'unavailable' || rawMsg.toLowerCase().includes('offline')) {
-    return new ApiWorkflowError(
-      "Internet yoki Firestore bilan aloqa uzildi. Qaytadan urinib ko'ring.",
+  } else if (firebaseCode === 'unauthenticated' || lowerMsg.includes('unauthenticated')) {
+    mapped = new ApiWorkflowError(
+      "Firebase sessiyasi tugagan yoki tasdiqlanmagan. Iltimos, tizimga qaytadan kiring.",
+      401,
+      'FIREBASE_UNAUTHENTICATED',
+      'FIREBASE_UNAUTHENTICATED',
+      firebaseCode || 'unauthenticated'
+    )
+  } else if (firebaseCode === 'not-found') {
+    mapped = new ApiWorkflowError(
+      "Hujjat Firestore bazasida topilmadi. Sahifani yangilab tekshiring.",
+      404,
+      'FIRESTORE_NOT_FOUND',
+      'FIRESTORE_NOT_FOUND',
+      firebaseCode
+    )
+  } else if (
+    firebaseCode === 'failed-precondition' &&
+    (lowerMsg.includes('index') || lowerMsg.includes('create it here'))
+  ) {
+    mapped = new ApiWorkflowError(
+      "Firestore indeksi talab qilinadi. Administratorga murojaat qiling.",
+      412,
+      'FIRESTORE_INDEX_REQUIRED',
+      'FIRESTORE_INDEX_REQUIRED',
+      firebaseCode
+    )
+  } else if (firebaseCode === 'aborted' || firebaseCode === 'failed-precondition') {
+    mapped = new ApiWorkflowError(
+      "Bir vaqtda boshqa o'zgarish sodir bo'ldi (tranzaksiya ziddiyati). Qayta urinib ko'ring.",
+      409,
+      'TRANSACTION_CONFLICT',
+      'TRANSACTION_CONFLICT',
+      firebaseCode
+    )
+  } else if (
+    firebaseCode === 'unavailable' ||
+    firebaseCode === 'deadline-exceeded' ||
+    lowerMsg.includes('offline') ||
+    lowerMsg.includes('network') ||
+    lowerMsg.includes('failed to fetch')
+  ) {
+    mapped = new ApiWorkflowError(
+      "Tarmoq yoki Firestore bilan aloqa uzildi. Internetni tekshirib qayta urinib ko'ring.",
       503,
-      'FIRESTORE_UNAVAILABLE'
+      'NETWORK_FAILURE',
+      'NETWORK_FAILURE',
+      firebaseCode || 'unavailable'
+    )
+  } else if (lowerMsg.includes('vercel') || lowerMsg.includes('http 404') || lowerMsg.includes('not_found')) {
+    mapped = new ApiWorkflowError(
+      "Eski versiya yoki noto'g'ri marshrut (Vercel 404). Brauzerni to'liq yangilang (Ctrl+Shift+R).",
+      404,
+      'VERCEL_NOT_FOUND',
+      'VERCEL_NOT_FOUND',
+      firebaseCode || undefined
+    )
+  } else {
+    mapped = new ApiWorkflowError(
+      rawMsg || fallbackMessage,
+      500,
+      firebaseCode || 'WORKFLOW_ERROR',
+      'WORKFLOW_ERROR',
+      firebaseCode || undefined
     )
   }
-  return new ApiWorkflowError(rawMsg || fallbackMessage, 500, code || 'WORKFLOW_ERROR')
+
+  logWorkflowDiagnostic({
+    operation,
+    category: mapped.category,
+    firebaseCode: mapped.firebaseCode || mapped.code,
+    docId,
+  })
+  return mapped
 }
 
 /**
@@ -439,7 +587,12 @@ export async function advanceApplicationStage(
       return { id: cleanId, ...data, ...updates } as Client
     })
   } catch (err) {
-    throw mapFirestoreWorkflowError(err, "Ariza bosqichini yangilashda xatolik yuz berdi.")
+    throw mapFirestoreWorkflowError(
+      err,
+      "Ariza bosqichini yangilashda xatolik yuz berdi.",
+      'advanceApplicationStage',
+      cleanId
+    )
   }
 }
 
@@ -726,7 +879,9 @@ export async function confirmApplicationPaymentBackend(params: {
   } catch (err) {
     throw mapFirestoreWorkflowError(
       err,
-      "To'lovni tasdiqlab bo'lmadi. Ariza holati o'zgarmadi, qayta urinib ko'ring."
+      "To'lovni tasdiqlab bo'lmadi. Ariza holati o'zgarmadi, qayta urinib ko'ring.",
+      'confirmApplicationPayment',
+      clientId
     )
   }
 }

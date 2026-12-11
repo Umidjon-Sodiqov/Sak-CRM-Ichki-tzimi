@@ -12,7 +12,10 @@ import { isSuperAdminUser, isSuperAdminOrAdmin } from '../../lib/authAccessContr
 import { formatUzbekCurrency } from '../../lib/services'
 import { soundNotifier, SoundPreset } from '../../lib/sound'
 import { computeManagerCommissions } from '../../lib/commission'
-import { confirmApplicationPaymentBackend } from '../../lib/paymentWorkflow'
+import {
+  confirmApplicationPaymentBackend,
+  logWorkflowDiagnostic,
+} from '../../lib/paymentWorkflow'
 import { isSafeToday, toSafeTimeMs, safeFormatDate } from '../../lib/dateUtils'
 import CashRegisterHeader from '../../components/cashier/CashRegisterHeader'
 import FinancialNavigationTabs, { KassaMode } from '../../components/cashier/FinancialNavigationTabs'
@@ -471,26 +474,6 @@ export default function CashierPage() {
       const updatedClient = result.client
       const amount = Math.max(0, Math.round(Number(updatedClient.service_price || updatedClient.amount || 0)))
 
-      // Update matching React Query caches ONLY after Firestore transaction succeeds
-      qc.setQueriesData<Client[]>({ queryKey: ['cashier-clients'] }, (prev) =>
-        Array.isArray(prev) ? prev.map((c) => (c.id === target.id ? updatedClient : c)) : prev
-      )
-      qc.setQueriesData<Client[]>({ queryKey: ['clients'] }, (prev) =>
-        Array.isArray(prev) ? prev.map((c) => (c.id === target.id ? updatedClient : c)) : prev
-      )
-      qc.setQueryData<Client>(['clients', target.id], updatedClient)
-
-      try {
-        const local = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
-        const idx = local.findIndex((c: any) => c.id === target.id)
-        if (idx !== -1) {
-          local[idx] = updatedClient
-        } else {
-          local.unshift(updatedClient)
-        }
-        localStorage.setItem('crm_local_clients', JSON.stringify(local))
-      } catch {}
-
       setSelectedClient(null)
       setPaymentConfirmError(null)
       setReceiptClient(updatedClient)
@@ -500,30 +483,65 @@ export default function CashierPage() {
       setReceiptAmount(amount)
       setReceiptModalOpen(true)
 
-      if (soundEnabled) soundNotifier.playSuccessSound()
-      toast.success("To‘lov tasdiqlandi! Ariza muvaffaqiyatli yakunlandi.")
+      toast.success(
+        result.alreadyConfirmed
+          ? "To'lov allaqachon tasdiqlangan."
+          : "To‘lov tasdiqlandi! Ariza muvaffaqiyatli yakunlandi."
+      )
 
-      if (typeof BroadcastChannel !== 'undefined') {
+      // Post-transaction cache/UI/broadcast sync is isolated so a secondary failure
+      // NEVER falsely reports that the committed Firestore payment failed.
+      try {
+        qc.setQueriesData<Client[]>({ queryKey: ['cashier-clients'] }, (prev) =>
+          Array.isArray(prev) ? prev.map((c) => (c.id === target.id ? updatedClient : c)) : prev
+        )
+        qc.setQueriesData<Client[]>({ queryKey: ['clients'] }, (prev) =>
+          Array.isArray(prev) ? prev.map((c) => (c.id === target.id ? updatedClient : c)) : prev
+        )
+        qc.setQueryData<Client>(['clients', target.id], updatedClient)
+
         try {
-          const bc = new BroadcastChannel('crm_realtime_sync')
-          bc.postMessage({ type: 'PAYMENT_CONFIRMED', clientId: target.id })
-          bc.close()
+          const local = JSON.parse(localStorage.getItem('crm_local_clients') || '[]')
+          const idx = local.findIndex((c: any) => c.id === target.id)
+          if (idx !== -1) {
+            local[idx] = updatedClient
+          } else {
+            local.unshift(updatedClient)
+          }
+          localStorage.setItem('crm_local_clients', JSON.stringify(local))
         } catch {}
-      }
 
-      qc.invalidateQueries({ queryKey: ['cashier-clients'] })
-      qc.invalidateQueries({ queryKey: ['clients'] })
-      qc.invalidateQueries({ queryKey: ['clients', target.id] })
-      qc.invalidateQueries({ queryKey: ['client-activity-logs', target.id] })
-      qc.invalidateQueries({ queryKey: ['revenue-stats'] })
-      qc.invalidateQueries({ queryKey: ['revenue-chart'] })
-      qc.invalidateQueries({ queryKey: ['monthly-revenue'] })
-      qc.invalidateQueries({ queryKey: ['payments-by-type'] })
-      qc.invalidateQueries({ queryKey: ['recent-payments'] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
-      qc.invalidateQueries({ queryKey: ['payments'] })
-      qc.invalidateQueries({ queryKey: ['profiles'] })
-      qc.invalidateQueries({ queryKey: ['notifications'] })
+        if (soundEnabled) soundNotifier.playSuccessSound()
+
+        if (typeof BroadcastChannel !== 'undefined') {
+          try {
+            const bc = new BroadcastChannel('crm_realtime_sync')
+            bc.postMessage({ type: 'PAYMENT_CONFIRMED', clientId: target.id })
+            bc.close()
+          } catch {}
+        }
+
+        qc.invalidateQueries({ queryKey: ['cashier-clients'] })
+        qc.invalidateQueries({ queryKey: ['clients'] })
+        qc.invalidateQueries({ queryKey: ['clients', target.id] })
+        qc.invalidateQueries({ queryKey: ['client-activity-logs', target.id] })
+        qc.invalidateQueries({ queryKey: ['revenue-stats'] })
+        qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+        qc.invalidateQueries({ queryKey: ['monthly-revenue'] })
+        qc.invalidateQueries({ queryKey: ['payments-by-type'] })
+        qc.invalidateQueries({ queryKey: ['recent-payments'] })
+        qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+        qc.invalidateQueries({ queryKey: ['payments'] })
+        qc.invalidateQueries({ queryKey: ['profiles'] })
+        qc.invalidateQueries({ queryKey: ['notifications'] })
+      } catch (syncErr: any) {
+        logWorkflowDiagnostic({
+          operation: 'confirmPayment_post_sync',
+          category: 'SECONDARY_SYNC_FAILED',
+          firebaseCode: syncErr?.code || null,
+          docId: target.id,
+        })
+      }
     } catch (err: any) {
       const errorMsg = err?.message || "To'lovni tasdiqlashda xatolik yuz berdi. Ariza holati o'zgarmadi."
       setPaymentConfirmError(errorMsg)
