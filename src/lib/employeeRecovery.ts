@@ -3,10 +3,10 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   query,
   setDoc,
-  updateDoc,
   where,
 } from 'firebase/firestore'
 import { db } from './firebase'
@@ -32,18 +32,28 @@ export type EmployeeRecoveryCause =
   | 'LISTED_IN_DELETED_REGISTRY'
   | 'HIDDEN_BY_LOCAL_DELETED_IDS'
   | 'MARKED_INACTIVE'
+  | 'MISSING_USER_ROLE_LINK'
+  | 'USER_ROLE_PROFILE_MISMATCH'
   | 'PROFILE_DOC_MISSING_HISTORICAL_REFS_EXIST'
   | 'ACTIVE_AND_VISIBLE'
+
+export type EmployeeRoleLinkStatus =
+  | 'LINKED_ACTIVE'
+  | 'LINKED_INACTIVE_OR_DELETED'
+  | 'EMAIL_ROLE_MISMATCH'
+  | 'MISSING_ROLE_LINK'
 
 export interface EmployeeHistoricalSummary {
   clientsCount: number
   archivedClientsCount: number
   paymentsCount: number
+  expensesCount: number
   commissionsCount: number
   totalCommissionAmount: number
   settlementsCount: number
   activityLogsCount: number
   notificationsCount: number
+  clientUsersCount: number
   recoveredNamesFromHistory: string[]
   recoveredEmailsFromHistory: string[]
 }
@@ -60,6 +70,9 @@ export interface EmployeeRecoveryCandidate {
   deletedAt: string | null
   blockedAt: string | null
   linkedRoles: RawUserRoleRecord[]
+  matchedRolesByEmail: RawUserRoleRecord[]
+  roleLinkStatus: EmployeeRoleLinkStatus
+  detectedAuthUid: string | null
   causes: EmployeeRecoveryCause[]
   diagnosisNotes: string[]
   isValidEmailFormat: boolean
@@ -77,6 +90,8 @@ export interface EmployeeRecoveryInvestigationReport {
   inspectedAt: string
   totalProfilesScanned: number
   totalUserRolesScanned: number
+  inspectedCollections: string[]
+  collectionErrors: Array<{ collection: string; code: string; message: string }>
   candidates: EmployeeRecoveryCandidate[]
   rawBackupPayload: Record<string, unknown>
 }
@@ -94,11 +109,57 @@ export interface RawHistoricalCollectionData {
   clients: Array<Record<string, unknown>>
   archivedClients: Array<Record<string, unknown>>
   payments: Array<Record<string, unknown>>
+  expenses?: Array<Record<string, unknown>>
   commissions: Array<Record<string, unknown>>
   settlements: Array<Record<string, unknown>>
   activityLogs: Array<Record<string, unknown>>
   notifications: Array<Record<string, unknown>>
+  clientUsers?: Array<Record<string, unknown>>
   localDeletedIds: string[]
+  collectionErrors?: Array<{ collection: string; code: string; message: string }>
+}
+
+const VALID_DOC_ID_REGEX = /^[a-zA-Z0-9_.-]{1,128}$/
+
+/**
+ * Security guard: restoring an employee MUST preserve their existing role and
+ * NEVER escalate a non-super_admin account to `super_admin`.
+ */
+export function assertSafeRestoreRole(
+  existingRole: string | null | undefined,
+  requestedRole?: UserRole
+): UserRole {
+  const normalizedExisting = cleanStr(existingRole || 'manager').toLowerCase()
+  const allowedRoles: UserRole[] = ['super_admin', 'admin', 'manager', 'cashier', 'employee']
+  const safeExisting: UserRole = allowedRoles.includes(normalizedExisting as UserRole)
+    ? (normalizedExisting as UserRole)
+    : 'manager'
+
+  if (!requestedRole) return safeExisting
+
+  if (requestedRole === 'super_admin' && safeExisting !== 'super_admin') {
+    throw new Error(
+      `Xavfsizlik cheklovi: "${safeExisting}" rolidagi xodimni tiklashda "super_admin" huquqi berilmaydi.`
+    )
+  }
+
+  return allowedRoles.includes(requestedRole) ? requestedRole : safeExisting
+}
+
+function formatFirestoreWriteError(target: string, err: unknown): Error {
+  const code = String((err as any)?.code || '').trim()
+  const message = String((err as any)?.message || '').trim()
+  if (code === 'permission-denied' || message.toLowerCase().includes('permission')) {
+    return new Error(
+      `Firestore ruxsati rad etildi (${target}: permission-denied). Faqat faol Super Admin ushbu amalni bajara oladi.`
+    )
+  }
+  if (code === 'unauthenticated') {
+    return new Error(
+      `Sessiya tasdiqlanmagan (${target}: unauthenticated). Iltimos, Super Admin sifatida qaytadan kiring.`
+    )
+  }
+  return new Error(message || `${target} hujjatini saqlashda xatolik yuz berdi.`)
 }
 
 function cleanStr(val: unknown): string {
@@ -136,12 +197,20 @@ export function analyzeEmployeeRecoveryCandidates(
   }
 
   const rolesByProfileId = new Map<string, RawUserRoleRecord[]>()
+  const rolesByEmail = new Map<string, RawUserRoleRecord[]>()
   for (const r of data.userRoles) {
     const pid = cleanStr(r.profile_id || r.uid)
-    if (!pid) continue
-    const arr = rolesByProfileId.get(pid) || []
-    arr.push(r)
-    rolesByProfileId.set(pid, arr)
+    if (pid) {
+      const arr = rolesByProfileId.get(pid) || []
+      arr.push(r)
+      rolesByProfileId.set(pid, arr)
+    }
+    const rEmail = normalizeEmail(r.email)
+    if (rEmail) {
+      const arr = rolesByEmail.get(rEmail) || []
+      arr.push(r)
+      rolesByEmail.set(rEmail, arr)
+    }
   }
 
   // Collect candidate profile IDs from profiles, user_roles, auth_bans, deleted_registry, and historical refs
@@ -166,7 +235,7 @@ export function analyzeEmployeeRecoveryCandidates(
   for (const r of data.userRoles) {
     const pid = cleanStr(r.profile_id || r.uid)
     const email = normalizeEmail(r.email)
-    if (q && (matchesSearchText(email, q) || matchesSearchText(pid, q))) {
+    if (q && (matchesSearchText(email, q) || matchesSearchText(pid, q) || matchesSearchText(r.uid, q))) {
       if (pid) candidateIds.add(pid)
     }
   }
@@ -187,6 +256,13 @@ export function analyzeEmployeeRecoveryCandidates(
   for (const c of [...data.clients, ...data.archivedClients]) {
     scanHistoricalId(c.assigned_to, c.manager_name)
     scanHistoricalId(c.created_by, c.creator_name)
+  }
+  for (const cu of data.clientUsers || []) {
+    scanHistoricalId(cu.manager_id)
+  }
+  for (const ex of data.expenses || []) {
+    scanHistoricalId(ex.manager_id, ex.created_by_name)
+    scanHistoricalId(ex.created_by, ex.created_by_name)
   }
   for (const log of data.activityLogs) {
     const desc = cleanStr(log.description)
@@ -234,16 +310,18 @@ export function analyzeEmployeeRecoveryCandidates(
     const profile = profilesById.get(profileId) || null
     const linkedRoles = rolesByProfileId.get(profileId) || []
 
-    // Aggregate exact historical business records referencing this exact profileId
+    // Aggregate exact historical business records referencing this exact profileId across ALL 11 collections
     const history: EmployeeHistoricalSummary = {
       clientsCount: 0,
       archivedClientsCount: 0,
       paymentsCount: 0,
+      expensesCount: 0,
       commissionsCount: 0,
       totalCommissionAmount: 0,
       settlementsCount: 0,
       activityLogsCount: 0,
       notificationsCount: 0,
+      clientUsersCount: 0,
       recoveredNamesFromHistory: [],
       recoveredEmailsFromHistory: [],
     }
@@ -286,6 +364,16 @@ export function analyzeEmployeeRecoveryCandidates(
       }
     }
 
+    for (const ex of data.expenses || []) {
+      if (
+        cleanStr(ex.manager_id) === profileId ||
+        cleanStr(ex.created_by) === profileId ||
+        cleanStr(ex.paid_by) === profileId
+      ) {
+        history.expensesCount += 1
+      }
+    }
+
     for (const mc of data.commissions) {
       if (cleanStr(mc.manager_id) === profileId) {
         history.commissionsCount += 1
@@ -313,8 +401,22 @@ export function analyzeEmployeeRecoveryCandidates(
     }
 
     for (const n of data.notifications) {
-      if (cleanStr(n.recipient_user_id) === profileId) {
+      if (
+        cleanStr(n.user_id) === profileId ||
+        cleanStr(n.recipient_manager_id) === profileId ||
+        cleanStr(n.recipient_user_id) === profileId
+      ) {
         history.notificationsCount += 1
+      }
+    }
+
+    for (const cu of data.clientUsers || []) {
+      if (
+        cleanStr(cu.manager_id) === profileId ||
+        cleanStr(cu.created_by) === profileId ||
+        cleanStr(cu.assigned_to) === profileId
+      ) {
+        history.clientUsersCount += 1
       }
     }
 
@@ -414,6 +516,62 @@ export function analyzeEmployeeRecoveryCandidates(
       diagnosisNotes.push(`Brauzer localStorage (crm_deleted_user_ids) ichida ushbu ID yashirilgan.`)
     }
 
+    // Recover best verified values strictly from Firestore evidence (never invent!)
+    const suggestedEmail = isValidMigrationEmail(currentEmail)
+      ? currentEmail
+      : validRecoveredEmail || currentEmail
+    const isRealName = (n: string) =>
+      Boolean(n) && n.toLowerCase() !== "o'chirilgan xodim" && n.toLowerCase() !== 'xodim'
+    const suggestedFullName =
+      (isRealName(currentFullName) ? currentFullName : '') ||
+      history.recoveredNamesFromHistory.find((n) => isRealName(n)) ||
+      currentFullName
+    const suggestedPhone = currentPhone || ''
+
+    // Check Firebase Auth UID <-> user_roles/{uid} linkage by profile_id AND exact email
+    const matchedRolesByEmail = suggestedEmail
+      ? rolesByEmail.get(suggestedEmail) || []
+      : currentEmail
+      ? rolesByEmail.get(currentEmail) || []
+      : []
+
+    const activeLinkedRole = linkedRoles.find(
+      (r) => r.is_active === true && r.is_deleted !== true
+    )
+    const mismatchedEmailRole = matchedRolesByEmail.find(
+      (r) => cleanStr(r.profile_id || r.uid) !== profileId
+    )
+    let roleLinkStatus: EmployeeRoleLinkStatus = 'MISSING_ROLE_LINK'
+    if (activeLinkedRole) {
+      roleLinkStatus = 'LINKED_ACTIVE'
+    } else if (linkedRoles.length > 0) {
+      roleLinkStatus = 'LINKED_INACTIVE_OR_DELETED'
+      if (!causes.includes('MARKED_INACTIVE') && !causes.includes('SOFT_DELETED_IN_PROFILES')) {
+        causes.push('USER_ROLE_PROFILE_MISMATCH')
+      }
+      diagnosisNotes.push(
+        `user_roles/${linkedRoles[0].uid} hujjati mavjud, lekin is_active=${String(linkedRoles[0].is_active)} yoki is_deleted=${String(linkedRoles[0].is_deleted)}.`
+      )
+    } else if (mismatchedEmailRole) {
+      roleLinkStatus = 'EMAIL_ROLE_MISMATCH'
+      causes.push('USER_ROLE_PROFILE_MISMATCH')
+      diagnosisNotes.push(
+        `user_roles/${mismatchedEmailRole.uid} (${suggestedEmail}) boshqa profile_id="${cleanStr(mismatchedEmailRole.profile_id)}" ga bog'langan; asl profileId="${profileId}" ga to'g'rilash kerak.`
+      )
+    } else if (isValidMigrationEmail(suggestedEmail)) {
+      roleLinkStatus = 'MISSING_ROLE_LINK'
+      causes.push('MISSING_USER_ROLE_LINK')
+      diagnosisNotes.push(
+        `user_roles kolleksiyasida "${suggestedEmail}" / "${profileId}" uchun faol UID bog'lanishi topilmadi. Mavjud Firebase Auth UID orqali bog'lash mumkin.`
+      )
+    }
+
+    const detectedAuthUid =
+      activeLinkedRole?.uid ||
+      linkedRoles[0]?.uid ||
+      mismatchedEmailRole?.uid ||
+      null
+
     const banCheckNow = isUserMatchedInBans(
       {
         id: profileId,
@@ -431,20 +589,8 @@ export function analyzeEmployeeRecoveryCandidates(
 
     if (causes.length === 0 && visibleInEmployeesPage) {
       causes.push('ACTIVE_AND_VISIBLE')
-      diagnosisNotes.push(`Profil faol va Xodimlar sahifasida ko'rinmoqda.`)
+      diagnosisNotes.push(`Profil faol, user_roles ulangan va Xodimlar sahifasida ko'rinmoqda.`)
     }
-
-    // Recover best verified values strictly from Firestore evidence (never invent!)
-    const suggestedEmail = isValidMigrationEmail(currentEmail)
-      ? currentEmail
-      : validRecoveredEmail || currentEmail
-    const isRealName = (n: string) =>
-      Boolean(n) && n.toLowerCase() !== "o'chirilgan xodim" && n.toLowerCase() !== 'xodim'
-    const suggestedFullName =
-      (isRealName(currentFullName) ? currentFullName : '') ||
-      history.recoveredNamesFromHistory.find((n) => isRealName(n)) ||
-      currentFullName
-    const suggestedPhone = currentPhone || ''
 
     const missingFields: Array<'email' | 'full_name' | 'phone'> = []
     if (!isValidMigrationEmail(suggestedEmail)) missingFields.push('email')
@@ -457,7 +603,9 @@ export function analyzeEmployeeRecoveryCandidates(
       history.clientsCount === 0 &&
       history.archivedClientsCount === 0 &&
       history.paymentsCount === 0 &&
+      history.expensesCount === 0 &&
       history.commissionsCount === 0 &&
+      history.clientUsersCount === 0 &&
       linkedRoles.length === 0
 
     candidates.push({
@@ -472,6 +620,9 @@ export function analyzeEmployeeRecoveryCandidates(
       deletedAt,
       blockedAt,
       linkedRoles,
+      matchedRolesByEmail,
+      roleLinkStatus,
+      detectedAuthUid,
       causes,
       diagnosisNotes,
       isValidEmailFormat,
@@ -528,17 +679,47 @@ export function analyzeEmployeeRecoveryCandidates(
     inspectedAt: nowIso,
     totalProfilesScanned: data.profiles.length,
     totalUserRolesScanned: data.userRoles.length,
+    inspectedCollections: [
+      'profiles',
+      'user_roles',
+      'clients',
+      'archived_clients',
+      'payments',
+      'expenses',
+      'manager_commissions',
+      'daily_settlements',
+      'activity_logs',
+      'notifications',
+      'client_users',
+    ],
+    collectionErrors: data.collectionErrors || [],
     candidates,
     rawBackupPayload,
   }
 }
 
 /**
- * Live Super Admin read-only investigation across Firestore collections.
+ * Live Super Admin read-only investigation across all 11 CRM Firestore collections.
+ * Explicitly reports any per-collection permission errors instead of silently ignoring them.
  */
 export async function investigateMissingEmployeeLive(
   searchQuery = 'rayxona'
 ): Promise<EmployeeRecoveryInvestigationReport> {
+  const collectionErrors: Array<{ collection: string; code: string; message: string }> = []
+
+  const safeGetCollection = async (name: string) => {
+    try {
+      return await getDocs(collection(db, name))
+    } catch (err: any) {
+      collectionErrors.push({
+        collection: name,
+        code: String(err?.code || 'read-error'),
+        message: String(err?.message || `Failed to read ${name}`),
+      })
+      return null
+    }
+  }
+
   const [
     profilesSnap,
     userRolesSnap,
@@ -547,22 +728,33 @@ export async function investigateMissingEmployeeLive(
     clientsSnap,
     archivedClientsSnap,
     paymentsSnap,
+    expensesSnap,
     commissionsSnap,
     settlementsSnap,
     activityLogsSnap,
     notificationsSnap,
+    clientUsersSnap,
   ] = await Promise.all([
     getDocs(collection(db, 'profiles')),
-    getDocs(collection(db, 'user_roles')).catch(() => null),
+    safeGetCollection('user_roles'),
     getAuthBansFromCloud(),
-    getDoc(doc(db, 'system_metadata', 'deleted_registry')).catch(() => null),
-    getDocs(collection(db, 'clients')).catch(() => null),
-    getDocs(collection(db, 'archived_clients')).catch(() => null),
-    getDocs(collection(db, 'payments')).catch(() => null),
-    getDocs(collection(db, 'manager_commissions')).catch(() => null),
-    getDocs(collection(db, 'daily_settlements')).catch(() => null),
-    getDocs(collection(db, 'activity_logs')).catch(() => null),
-    getDocs(collection(db, 'notifications')).catch(() => null),
+    getDoc(doc(db, 'system_metadata', 'deleted_registry')).catch((err: any) => {
+      collectionErrors.push({
+        collection: 'system_metadata/deleted_registry',
+        code: String(err?.code || 'read-error'),
+        message: String(err?.message || 'Failed to read deleted_registry'),
+      })
+      return null
+    }),
+    safeGetCollection('clients'),
+    safeGetCollection('archived_clients'),
+    safeGetCollection('payments'),
+    safeGetCollection('expenses'),
+    safeGetCollection('manager_commissions'),
+    safeGetCollection('daily_settlements'),
+    safeGetCollection('activity_logs'),
+    safeGetCollection('notifications'),
+    safeGetCollection('client_users'),
   ])
 
   const profiles: RawProfileRecord[] = profilesSnap.docs.map((d) => ({
@@ -604,11 +796,14 @@ export async function investigateMissingEmployeeLive(
       clients: mapDocs(clientsSnap),
       archivedClients: mapDocs(archivedClientsSnap),
       payments: mapDocs(paymentsSnap),
+      expenses: mapDocs(expensesSnap),
       commissions: mapDocs(commissionsSnap),
       settlements: mapDocs(settlementsSnap),
       activityLogs: mapDocs(activityLogsSnap),
       notifications: mapDocs(notificationsSnap),
+      clientUsers: mapDocs(clientUsersSnap),
       localDeletedIds,
+      collectionErrors,
     },
     searchQuery
   )
@@ -645,6 +840,7 @@ export async function restoreEmployeeInPlace(params: {
   confirmedFullName: string
   confirmedPhone?: string | null
   confirmedRole?: UserRole
+  confirmedAuthUid?: string | null
   actorProfileId: string
   backupDownloaded: boolean
 }): Promise<RestoreEmployeeInPlaceResult> {
@@ -653,8 +849,8 @@ export async function restoreEmployeeInPlace(params: {
   }
 
   const profileId = params.candidate.profileId.trim()
-  if (!profileId) {
-    throw new Error("Asl profileId topilmadi. Tasodifiy ID yaratishga ruxsat berilmaydi.")
+  if (!profileId || !VALID_DOC_ID_REGEX.test(profileId)) {
+    throw new Error("Asl profileId topilmadi yoki noto'g'ri formatda. Tasodifiy ID yaratishga ruxsat berilmaydi.")
   }
 
   const cleanEmail = normalizeEmail(params.confirmedEmail)
@@ -667,8 +863,21 @@ export async function restoreEmployeeInPlace(params: {
     throw new Error("Xodimning to'liq ism-familiyasini kiriting.")
   }
 
+  const cleanAuthUid = cleanStr(params.confirmedAuthUid)
+  if (cleanAuthUid && !VALID_DOC_ID_REGEX.test(cleanAuthUid)) {
+    throw new Error("Firebase Auth UID formati noto'g'ri (faqat harf, raqam va _ . - belgilariga ruxsat beriladi).")
+  }
+
+  // Enforce strict role preservation — NEVER allow elevating a manager to super_admin
+  const preservedRole = assertSafeRestoreRole(params.candidate.currentRole, params.confirmedRole)
+
   // Guard: refuse to overwrite or conflict with a different active profile using the same email
-  const allProfilesSnap = await getDocs(collection(db, 'profiles'))
+  let allProfilesSnap
+  try {
+    allProfilesSnap = await getDocs(collection(db, 'profiles'))
+  } catch (err) {
+    throw formatFirestoreWriteError('profiles', err)
+  }
   const duplicateActive = allProfilesSnap.docs.find((d) => {
     if (d.id === profileId) return false
     const p = d.data() as Record<string, unknown>
@@ -681,8 +890,34 @@ export async function restoreEmployeeInPlace(params: {
     )
   }
 
+  // Guard: if a manual existing Firebase Auth UID is provided, ensure it does NOT belong to another active staff profile
+  if (cleanAuthUid) {
+    try {
+      const existingUidRoleSnap = await getDoc(doc(db, 'user_roles', cleanAuthUid))
+      if (existingUidRoleSnap.exists()) {
+        const existingRoleData = existingUidRoleSnap.data() as Record<string, unknown>
+        const linkedPid = cleanStr(existingRoleData.profile_id)
+        const linkedEmail = normalizeEmail(String(existingRoleData.email || ''))
+        if (
+          linkedPid &&
+          linkedPid !== profileId &&
+          existingRoleData.is_active === true &&
+          existingRoleData.is_deleted !== true &&
+          linkedEmail &&
+          linkedEmail !== cleanEmail
+        ) {
+          throw new Error(
+            `Firebase Auth UID (${cleanAuthUid}) allaqachon boshqa faol xodim (${linkedEmail} / ${linkedPid}) bilan bog'langan.`
+          )
+        }
+      }
+    } catch (err: any) {
+      if (String(err?.message || '').includes('allaqachon boshqa faol xodim')) throw err
+      throw formatFirestoreWriteError(`user_roles/${cleanAuthUid}`, err)
+    }
+  }
+
   const nowIso = new Date().toISOString()
-  const preservedRole = (params.confirmedRole || params.candidate.currentRole || 'manager') as UserRole
   const cleanPhone = params.confirmedPhone?.trim() || params.candidate.currentPhone || null
 
   // 1. Restore exact profiles/{profileId} in-place (preserving existing fields via merge)
@@ -703,79 +938,99 @@ export async function restoreEmployeeInPlace(params: {
     profilePayload.created_at = nowIso
     profilePayload.language = 'uz'
   }
-  await setDoc(doc(db, 'profiles', profileId), profilePayload, { merge: true })
+  try {
+    await setDoc(doc(db, 'profiles', profileId), profilePayload, { merge: true })
+  } catch (err) {
+    throw formatFirestoreWriteError(`profiles/${profileId}`, err)
+  }
 
   // 2. Clean exact target + stale collateral prefix entries from system_metadata/auth_bans
   //    WITHOUT unbanning other distinct deleted profiles (such as rayxona@sak)!
-  const bans = await getAuthBansFromCloud()
-  const emailPrefix = cleanEmail.split('@')[0]
-  delete bans.blocked_ids[profileId]
-  delete bans.blocked_emails[cleanEmail]
-  if (emailPrefix && bans.blocked_usernames?.[emailPrefix]) {
-    delete bans.blocked_usernames[emailPrefix]
-  }
-  if (bans.blocked_names) {
-    const normRestoredName = cleanFullName.toLowerCase().replace(/[\s_.-]+/g, '')
-    delete bans.blocked_names[normRestoredName]
-    if (emailPrefix) delete bans.blocked_names[emailPrefix]
-  }
-  bans.updated_at = nowIso
-  await setDoc(doc(db, 'system_metadata', 'auth_bans'), bans)
   try {
-    localStorage.setItem('crm_cloud_auth_bans', JSON.stringify(bans))
-  } catch {}
+    const bans = await getAuthBansFromCloud()
+    const emailPrefix = cleanEmail.split('@')[0]
+    delete bans.blocked_ids[profileId]
+    delete bans.blocked_emails[cleanEmail]
+    if (emailPrefix && bans.blocked_usernames?.[emailPrefix]) {
+      delete bans.blocked_usernames[emailPrefix]
+    }
+    if (bans.blocked_names) {
+      const normRestoredName = cleanFullName.toLowerCase().replace(/[\s_.-]+/g, '')
+      delete bans.blocked_names[normRestoredName]
+      if (emailPrefix) delete bans.blocked_names[emailPrefix]
+    }
+    bans.updated_at = nowIso
+    await setDoc(doc(db, 'system_metadata', 'auth_bans'), bans)
+    try {
+      localStorage.setItem('crm_cloud_auth_bans', JSON.stringify(bans))
+    } catch {}
+  } catch (err) {
+    throw formatFirestoreWriteError('system_metadata/auth_bans', err)
+  }
 
   // 3. Remove exact target ID & exact restored email (+ collateral prefix) from deleted_registry
   //    while keeping any unrelated deleted emails like rayxona@sak intact!
-  const delRef = doc(db, 'system_metadata', 'deleted_registry')
-  const delSnap = await getDoc(delRef)
-  if (delSnap.exists()) {
-    const d = delSnap.data() as Record<string, unknown>
-    const ids = (Array.isArray(d.ids) ? d.ids : []).filter((v) => String(v) !== profileId)
-    const emails = (Array.isArray(d.emails) ? d.emails : []).filter(
-      (v) => normalizeEmail(String(v)) !== cleanEmail
-    )
-    const usernames = (Array.isArray(d.usernames) ? d.usernames : []).filter(
-      (v) => String(v).trim().toLowerCase() !== emailPrefix
-    )
-    const phones = Array.isArray(d.phones) ? d.phones : []
-    await setDoc(delRef, {
-      ids,
-      emails,
-      usernames,
-      phones,
-      updated_at: nowIso,
-    })
+  try {
+    const delRef = doc(db, 'system_metadata', 'deleted_registry')
+    const delSnap = await getDoc(delRef)
+    if (delSnap.exists()) {
+      const d = delSnap.data() as Record<string, unknown>
+      const emailPrefix = cleanEmail.split('@')[0]
+      const ids = (Array.isArray(d.ids) ? d.ids : []).filter((v) => String(v) !== profileId)
+      const emails = (Array.isArray(d.emails) ? d.emails : []).filter(
+        (v) => normalizeEmail(String(v)) !== cleanEmail
+      )
+      const usernames = (Array.isArray(d.usernames) ? d.usernames : []).filter(
+        (v) => String(v).trim().toLowerCase() !== emailPrefix
+      )
+      const phones = Array.isArray(d.phones) ? d.phones : []
+      await setDoc(delRef, {
+        ids,
+        emails,
+        usernames,
+        phones,
+        updated_at: nowIso,
+      })
+    }
+  } catch (err) {
+    throw formatFirestoreWriteError('system_metadata/deleted_registry', err)
   }
 
-  // 4. Reactivate existing user_roles/{uid} mapped to this exact profileId (no duplicate Auth creation)
+  // 4. Reactivate or repair user_roles/{uid} mapped to this exact profileId or cleanEmail
+  //    Strictly conforms to firestore.rules isValidUserRole schema — NEVER creates duplicate Auth users
   const reactivatedRoleUids: string[] = []
   try {
-    const rolesSnap = await getDocs(
-      query(collection(db, 'user_roles'), where('profile_id', '==', profileId))
-    )
-    for (const rDoc of rolesSnap.docs) {
-      await updateDoc(doc(db, 'user_roles', rDoc.id), {
-        email: cleanEmail,
-        role: preservedRole,
-        is_active: true,
-        is_deleted: false,
-        updated_at: nowIso,
-      })
-      reactivatedRoleUids.push(rDoc.id)
+    const [rolesByProfileSnap, rolesByEmailSnap, directRoleSnap] = await Promise.all([
+      getDocs(query(collection(db, 'user_roles'), where('profile_id', '==', profileId))),
+      getDocs(query(collection(db, 'user_roles'), where('email', '==', cleanEmail))),
+      getDoc(doc(db, 'user_roles', profileId)),
+    ])
+
+    const uidsToSync = new Set<string>()
+    for (const rDoc of rolesByProfileSnap.docs) uidsToSync.add(rDoc.id)
+    for (const rDoc of rolesByEmailSnap.docs) uidsToSync.add(rDoc.id)
+    if (directRoleSnap.exists()) uidsToSync.add(profileId)
+    if (cleanAuthUid) uidsToSync.add(cleanAuthUid)
+
+    for (const targetUid of Array.from(uidsToSync)) {
+      await setDoc(
+        doc(db, 'user_roles', targetUid),
+        {
+          uid: targetUid,
+          profile_id: profileId,
+          email: cleanEmail,
+          role: preservedRole,
+          is_active: true,
+          is_deleted: false,
+          updated_at: nowIso,
+        },
+        { merge: true }
+      )
+      reactivatedRoleUids.push(targetUid)
     }
-    const directRole = await getDoc(doc(db, 'user_roles', profileId))
-    if (directRole.exists() && !reactivatedRoleUids.includes(profileId)) {
-      await updateDoc(doc(db, 'user_roles', profileId), {
-        email: cleanEmail,
-        role: preservedRole,
-        is_active: true,
-        is_deleted: false,
-        updated_at: nowIso,
-      })
-      reactivatedRoleUids.push(profileId)
-    }
-  } catch {}
+  } catch (err) {
+    throw formatFirestoreWriteError('user_roles', err)
+  }
 
   // 5. Remove exact profileId from browser crm_deleted_user_ids
   try {
@@ -792,16 +1047,24 @@ export async function restoreEmployeeInPlace(params: {
       action: 'restore_employee',
       entity_type: 'user',
       entity_id: profileId,
-      description: `Super Admin ${cleanFullName} (${cleanEmail}) xodimini asl profileId (${profileId}) bilan qayta tikladi`,
+      description: `Super Admin ${cleanFullName} (${cleanEmail}) xodimini asl profileId (${profileId}) va role="${preservedRole}" bilan qayta tikladi`,
       created_at: nowIso,
     })
   } catch {}
 
-  // 7. Immediate live Firestore read-back verification
+  // 7. Immediate live Firestore server read-back verification
+  const readDocLive = async (ref: ReturnType<typeof doc>) => {
+    try {
+      return await getDocFromServer(ref)
+    } catch {
+      return await getDoc(ref)
+    }
+  }
+
   const [verifyProfSnap, verifyBans, verifyDelSnap] = await Promise.all([
-    getDoc(doc(db, 'profiles', profileId)),
+    readDocLive(doc(db, 'profiles', profileId)),
     getAuthBansFromCloud(),
-    getDoc(doc(db, 'system_metadata', 'deleted_registry')),
+    readDocLive(doc(db, 'system_metadata', 'deleted_registry')),
   ])
 
   const verifyProfData = verifyProfSnap.exists()
@@ -812,7 +1075,8 @@ export async function restoreEmployeeInPlace(params: {
       verifyProfData.is_active === true &&
       verifyProfData.is_deleted === false &&
       !verifyProfData.deleted_at &&
-      normalizeEmail(String(verifyProfData.email || '')) === cleanEmail
+      normalizeEmail(String(verifyProfData.email || '')) === cleanEmail &&
+      cleanStr(verifyProfData.role) === preservedRole
   )
   const removedFromAuthBans = !isUserMatchedInBans(
     { id: profileId, email: cleanEmail, fullName: cleanFullName, phone: cleanPhone },
@@ -829,10 +1093,17 @@ export async function restoreEmployeeInPlace(params: {
   const removedFromDeletedRegistry =
     !delIdsAfter.includes(profileId) && !delEmailsAfter.includes(cleanEmail)
 
-  let userRolesActive = true
+  let userRolesActive = reactivatedRoleUids.length > 0
   for (const uid of reactivatedRoleUids) {
-    const rSnap = await getDoc(doc(db, 'user_roles', uid))
-    if (!rSnap.exists() || rSnap.data()?.is_active !== true || rSnap.data()?.is_deleted === true) {
+    const rSnap = await readDocLive(doc(db, 'user_roles', uid))
+    const rData = rSnap.exists() ? (rSnap.data() as Record<string, unknown>) : null
+    if (
+      !rData ||
+      rData.is_active !== true ||
+      rData.is_deleted === true ||
+      cleanStr(rData.profile_id) !== profileId ||
+      cleanStr(rData.role) !== preservedRole
+    ) {
       userRolesActive = false
     }
   }
@@ -842,7 +1113,7 @@ export async function restoreEmployeeInPlace(params: {
       profileExistsAndActive &&
       removedFromAuthBans &&
       removedFromDeletedRegistry &&
-      userRolesActive,
+      (reactivatedRoleUids.length === 0 || userRolesActive),
     profileId,
     email: cleanEmail,
     fullName: cleanFullName,

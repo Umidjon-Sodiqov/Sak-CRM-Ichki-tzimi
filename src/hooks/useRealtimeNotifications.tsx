@@ -6,9 +6,10 @@ import { useAuth } from '../contexts/AuthContext'
 import { isSuperAdminOrAdmin } from '../lib/authAccessControl'
 import type { Notification } from '../types'
 import toast from 'react-hot-toast'
-import { Bell, X } from 'lucide-react'
+import { Bell } from 'lucide-react'
 import { soundNotifier } from '../lib/sound'
 import { useNavigate } from 'react-router-dom'
+import { ToastCloseButton } from '../components/notifications/GlobalToaster'
 
 export function useRealtimeNotifications() {
   const { user, profile } = useAuth()
@@ -76,8 +77,8 @@ export function useRealtimeNotifications() {
                     }
                   }}
                   className={`${
-                    t.visible ? 'animate-enter' : 'animate-leave'
-                  } max-w-sm w-full bg-white dark:bg-[#111827] shadow-modal rounded-xl border border-neutral-200 dark:border-slate-700 flex items-start gap-3 p-4 pointer-events-auto cursor-pointer hover:border-indigo-300 transition-colors`}
+                    t.visible ? 'animate-toast-enter' : 'animate-toast-leave'
+                  } w-[min(calc(100vw-2rem),24rem)] max-w-sm bg-white dark:bg-[#111827] shadow-modal rounded-xl border border-neutral-200 dark:border-slate-700 flex items-start gap-3 p-3.5 pr-2 pointer-events-auto cursor-pointer hover:border-indigo-300 transition-colors`}
                 >
                   <div className="w-8 h-8 rounded-full bg-indigo-50 dark:bg-indigo-500/15 flex items-center justify-center flex-shrink-0">
                     <Bell size={16} className="text-[#635BFF]" />
@@ -97,18 +98,11 @@ export function useRealtimeNotifications() {
                       {displayMessage}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      toast.dismiss(t.id)
-                    }}
-                    className="p-1 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 dark:hover:bg-slate-800 transition-colors shrink-0 -mr-1 -mt-1 cursor-pointer"
-                    title="Yopish"
-                    aria-label="Yopish"
-                  >
-                    <X size={15} />
-                  </button>
+                  <ToastCloseButton
+                    tone="light"
+                    onDismiss={() => toast.dismiss(t.id)}
+                    className="-mt-0.5"
+                  />
                 </div>
               ),
               { duration: 6000 }

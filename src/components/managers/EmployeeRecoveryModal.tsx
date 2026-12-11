@@ -59,6 +59,14 @@ const CAUSE_LABELS: Record<EmployeeRecoveryCause, { label: string; className: st
     label: 'Nofaol (is_active: false)',
     className: 'bg-neutral-100 text-neutral-700 border-neutral-200',
   },
+  MISSING_USER_ROLE_LINK: {
+    label: "user_roles UID bog'lanishi yo'q",
+    className: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  USER_ROLE_PROFILE_MISMATCH: {
+    label: 'user_roles profile_id / holat nomuvofiqligi',
+    className: 'bg-orange-50 text-orange-800 border-orange-200',
+  },
   PROFILE_DOC_MISSING_HISTORICAL_REFS_EXIST: {
     label: "Profil hujjati o'chirilgan (tarixiy yozuvlar saqlangan)",
     className: 'bg-purple-50 text-purple-800 border-purple-200',
@@ -74,6 +82,7 @@ interface CandidateDraft {
   fullName: string
   phone: string
   role: UserRole
+  authUid: string
 }
 
 export default function EmployeeRecoveryModal({
@@ -109,6 +118,7 @@ export default function EmployeeRecoveryModal({
           role: (['super_admin', 'admin', 'manager', 'cashier', 'employee'].includes(c.currentRole)
             ? c.currentRole
             : 'manager') as UserRole,
+          authUid: c.detectedAuthUid || '',
         }
       }
       setDrafts(initialDrafts)
@@ -150,6 +160,7 @@ export default function EmployeeRecoveryModal({
         fullName: prev[profileId]?.fullName ?? '',
         phone: prev[profileId]?.phone ?? '',
         role: prev[profileId]?.role ?? 'manager',
+        authUid: prev[profileId]?.authUid ?? '',
         ...patch,
       },
     }))
@@ -179,6 +190,7 @@ export default function EmployeeRecoveryModal({
         confirmedFullName: draft.fullName,
         confirmedPhone: draft.phone || null,
         confirmedRole: draft.role,
+        confirmedAuthUid: draft.authUid.trim() || null,
         actorProfileId,
         backupDownloaded: true,
       })
@@ -288,15 +300,29 @@ export default function EmployeeRecoveryModal({
 
         {!loading && report && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between text-[11px] text-neutral-500 px-1">
+            <div className="flex items-center justify-between text-[11px] text-neutral-500 px-1 flex-wrap gap-2">
               <span>
-                Tekshirildi: <strong>{report.totalProfilesScanned}</strong> ta profil ·{' '}
-                <strong>{report.totalUserRolesScanned}</strong> ta user_roles
+                Tekshirildi: <strong>{report.inspectedCollections.length}</strong> kolleksiya ·{' '}
+                <strong>{report.totalProfilesScanned}</strong> profil ·{' '}
+                <strong>{report.totalUserRolesScanned}</strong> user_roles
               </span>
               <span>
                 Topilgan yozuvlar: <strong>{report.candidates.length}</strong> ta
               </span>
             </div>
+
+            {report.collectionErrors.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                <p className="font-bold">Ayrim kolleksiyalarni o&apos;qishda Firestore ruxsat ogohlantirishi:</p>
+                <ul className="list-disc pl-5 text-[11px] space-y-0.5">
+                  {report.collectionErrors.map((ce, i) => (
+                    <li key={i}>
+                      <code className="font-mono font-bold">{ce.collection}</code>: {ce.code} — {ce.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {report.candidates.length === 0 ? (
               <div className="p-6 rounded-2xl border border-dashed border-neutral-300 text-center text-xs text-neutral-600">
@@ -309,15 +335,19 @@ export default function EmployeeRecoveryModal({
                   fullName: c.suggestedFullName,
                   phone: c.suggestedPhone,
                   role: 'manager' as UserRole,
+                  authUid: c.detectedAuthUid || '',
                 }
                 const restoredInfo = restoreResults[c.profileId]
                 const isRestoring = restoringId === c.profileId
+                const needsAction = !c.visibleInEmployeesPage || c.roleLinkStatus !== 'LINKED_ACTIVE'
                 const hasHistoricalData =
                   c.history.clientsCount +
                     c.history.archivedClientsCount +
                     c.history.paymentsCount +
+                    c.history.expensesCount +
                     c.history.commissionsCount +
-                    c.history.settlementsCount >
+                    c.history.settlementsCount +
+                    c.history.clientUsersCount >
                   0
 
                 return (
@@ -341,9 +371,13 @@ export default function EmployeeRecoveryModal({
                           <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">
                             {c.currentRole}
                           </span>
-                          {c.linkedRoles.length > 0 && (
+                          {c.detectedAuthUid ? (
                             <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">
-                              Firebase Auth UID: {c.linkedRoles[0].uid.slice(0, 10)}...
+                              Firebase Auth UID: {c.detectedAuthUid.slice(0, 12)}...
+                            </span>
+                          ) : (
+                            <span className="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold">
+                              user_roles UID ulanmagan
                             </span>
                           )}
                         </div>
@@ -377,8 +411,8 @@ export default function EmployeeRecoveryModal({
                       ))}
                     </ul>
 
-                    {/* Linked Historical Business Records */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                    {/* Linked Historical Business Records (all 11 collections) */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px]">
                       <div className="p-2 rounded-xl bg-neutral-50 border border-neutral-200">
                         <div className="text-neutral-500">Mijozlar / Arxiv</div>
                         <div className="font-bold text-[#151A35]">
@@ -386,24 +420,34 @@ export default function EmployeeRecoveryModal({
                         </div>
                       </div>
                       <div className="p-2 rounded-xl bg-neutral-50 border border-neutral-200">
-                        <div className="text-neutral-500">To&apos;lovlar</div>
-                        <div className="font-bold text-[#151A35]">{c.history.paymentsCount}</div>
+                        <div className="text-neutral-500">To&apos;lovlar / Chiqimlar</div>
+                        <div className="font-bold text-[#151A35]">
+                          {c.history.paymentsCount} / {c.history.expensesCount}
+                        </div>
                       </div>
                       <div className="p-2 rounded-xl bg-neutral-50 border border-neutral-200">
                         <div className="text-neutral-500">40% Komissiyalar</div>
                         <div className="font-bold text-[#151A35]">
-                          {c.history.commissionsCount} ({c.history.totalCommissionAmount.toLocaleString()} so&apos;m)
+                          {c.history.commissionsCount} ({c.history.totalCommissionAmount.toLocaleString()})
                         </div>
                       </div>
                       <div className="p-2 rounded-xl bg-neutral-50 border border-neutral-200">
-                        <div className="text-neutral-500">Loglar / Bildirishnomalar</div>
+                        <div className="text-neutral-500">Kunlik hisob</div>
+                        <div className="font-bold text-[#151A35]">{c.history.settlementsCount}</div>
+                      </div>
+                      <div className="p-2 rounded-xl bg-neutral-50 border border-neutral-200">
+                        <div className="text-neutral-500">Loglar / Bildirishnoma</div>
                         <div className="font-bold text-[#151A35]">
                           {c.history.activityLogsCount} / {c.history.notificationsCount}
                         </div>
                       </div>
+                      <div className="p-2 rounded-xl bg-neutral-50 border border-neutral-200">
+                        <div className="text-neutral-500">Portal mijozlar</div>
+                        <div className="font-bold text-[#151A35]">{c.history.clientUsersCount}</div>
+                      </div>
                     </div>
 
-                    {c.missingFields.length > 0 && !c.visibleInEmployeesPage && (
+                    {c.missingFields.length > 0 && needsAction && (
                       <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
                         <strong>Diqqat:</strong> Bazadan quyidagi maydon(lar) to&apos;liq topilmadi:{' '}
                         <code className="font-mono font-bold">{c.missingFields.join(', ')}</code>.
@@ -411,10 +455,10 @@ export default function EmployeeRecoveryModal({
                       </div>
                     )}
 
-                    {/* Restore Form for hidden/deleted records */}
-                    {!c.visibleInEmployeesPage && (
+                    {/* Restore / Role-Link Repair Form */}
+                    {needsAction && (
                       <div className="pt-2 border-t border-neutral-200 space-y-3">
-                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                           <div>
                             <label className="block text-[11px] font-bold text-neutral-700 mb-1">
                               Asl Email *
@@ -450,7 +494,7 @@ export default function EmployeeRecoveryModal({
                           </div>
                           <div>
                             <label className="block text-[11px] font-bold text-neutral-700 mb-1">
-                              Rol
+                              Rol (saqlanadi)
                             </label>
                             <select
                               className="input text-xs"
@@ -460,11 +504,24 @@ export default function EmployeeRecoveryModal({
                               }
                             >
                               <option value="manager">manager</option>
-                              <option value="super_admin">super_admin</option>
+                              {c.currentRole === 'super_admin' && (
+                                <option value="super_admin">super_admin</option>
+                              )}
                               <option value="admin">admin</option>
                               <option value="cashier">cashier</option>
                               <option value="employee">employee</option>
                             </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                              Mavjud Firebase Auth UID
+                            </label>
+                            <input
+                              className="input text-xs font-mono"
+                              value={draft.authUid}
+                              onChange={(e) => updateDraft(c.profileId, { authUid: e.target.value })}
+                              placeholder="Firebase Console UID"
+                            />
                           </div>
                         </div>
 
@@ -472,7 +529,7 @@ export default function EmployeeRecoveryModal({
                           <span className="text-[11px] text-neutral-500">
                             {hasHistoricalData
                               ? 'Ushbu profileId ga tarixiy mijozlar va moliyaviy yozuvlar bog‘langan — tiklangach hammasi avtomatik qayta ko‘rinadi.'
-                              : 'Faqat haqiqiy xodim profilini tiklang; noto‘g‘ri/dublikat yozuvlarni o‘chirilgan holda qoldiring.'}
+                              : 'Faqat haqiqiy xodim profilini tiklang; yangi Auth hisobi yaratilmaydi, mavjud UID ulanadi.'}
                           </span>
                           <button
                             type="button"

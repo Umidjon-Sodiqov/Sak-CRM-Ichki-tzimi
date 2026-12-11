@@ -1,7 +1,8 @@
 import toast, { Toast } from 'react-hot-toast'
-import { Sparkles, DollarSign, X, CheckCircle2, TrendingUp, ArrowRight } from 'lucide-react'
+import { Sparkles, DollarSign, CheckCircle2, TrendingUp, ArrowRight } from 'lucide-react'
 import { formatUzbekCurrency } from '../../lib/services'
 import { soundNotifier } from '../../lib/sound'
+import { ToastCloseButton } from './GlobalToaster'
 
 interface ManagerCommissionToastProps {
   t: Toast
@@ -29,8 +30,8 @@ export function ManagerCommissionToast({
   return (
     <div
       className={`
-        ${t.visible ? 'animate-enter' : 'animate-leave'}
-        max-w-md w-full bg-white dark:bg-neutral-900 shadow-2xl rounded-2xl pointer-events-auto
+        ${t.visible ? 'animate-toast-enter' : 'animate-toast-leave'}
+        w-[min(calc(100vw-2rem),28rem)] max-w-md bg-white dark:bg-neutral-900 shadow-2xl rounded-2xl pointer-events-auto
         flex flex-col border-2 border-emerald-500 overflow-hidden ring-4 ring-emerald-500/20
       `}
       style={{
@@ -55,13 +56,10 @@ export function ManagerCommissionToast({
         </div>
 
         {/* Close button */}
-        <button
-          onClick={() => toast.dismiss(t.id)}
-          className="p-1 rounded-lg text-emerald-100 hover:text-white hover:bg-white/20 transition-colors"
-          title="Xabarni yopish"
-        >
-          <X size={16} />
-        </button>
+        <ToastCloseButton
+          tone="colored"
+          onDismiss={() => toast.dismiss(t.id)}
+        />
       </div>
 
       {/* Main Details Body */}

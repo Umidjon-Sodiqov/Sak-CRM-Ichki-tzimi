@@ -27,10 +27,10 @@ import {
   getAuthBansFromCloud,
   banUserInCloud,
   unbanUserInCloud,
-  isUserMatchedInBans,
   isSuperAdminOrAdmin,
 } from '../lib/authAccessControl'
 import { isValidMigrationEmail } from '../lib/managerMigration'
+import { filterVisibleProfiles } from '../components/managers/managerTypes'
 import type { Profile, UserRole, UserRoleMapping } from '../types'
 
 export function isValidAuthEmail(email?: string | null): boolean {
@@ -243,38 +243,15 @@ export function useProfiles() {
       try {
         const bans = await getAuthBansFromCloud()
         const snapshot = await getDocs(collection(db, 'profiles'))
-        const list: Profile[] = snapshot.docs
-          .map((d) => {
-            const raw = d.data() as Record<string, any>
-            const { password: _p, raw_password: _rp, ...safeData } = raw
-            return {
-              id: d.id,
-              ...safeData,
-            } as Profile
-          })
-          .filter((p) => {
-            if (p.is_deleted === false && !p.deleted_at) {
-              return true
-            }
-            if (p.deleted_at || p.is_deleted) return false
-            if (deletedIds.includes(p.id)) return false
-            const isBanned = isUserMatchedInBans(
-              { id: p.id, email: p.email, fullName: p.full_name, phone: p.phone },
-              bans
-            )
-            if (isBanned.banned && isBanned.record?.action === 'deleted') return false
-            return true
-          })
-          .map((p) => {
-            const isBanned = isUserMatchedInBans(
-              { id: p.id, email: p.email, fullName: p.full_name, phone: p.phone },
-              bans
-            )
-            if (isBanned.banned && isBanned.record?.action === 'blocked') {
-              return { ...p, is_active: false }
-            }
-            return p
-          })
+        const rawProfiles: Profile[] = snapshot.docs.map((d) => {
+          const raw = d.data() as Record<string, any>
+          const { password: _p, raw_password: _rp, ...safeData } = raw
+          return {
+            id: d.id,
+            ...safeData,
+          } as Profile
+        })
+        const list = filterVisibleProfiles(rawProfiles, bans, deletedIds)
 
         try {
           const restoredIds = list.map((p) => p.id)

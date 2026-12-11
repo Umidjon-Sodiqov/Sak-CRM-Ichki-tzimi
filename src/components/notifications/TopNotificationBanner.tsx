@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
-import { Bell, X, Volume2 } from 'lucide-react'
+import { Bell, Volume2 } from 'lucide-react'
 import { collection, query, orderBy, limit, onSnapshot } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
 import type { Notification } from '../../types'
 import { soundNotifier } from '../../lib/sound'
+import { ToastCloseButton } from './GlobalToaster'
 
 export default function TopPushNotificationBanner() {
   const { user } = useAuth()
@@ -12,6 +13,7 @@ export default function TopPushNotificationBanner() {
   const [permissionPrompt, setPermissionPrompt] = useState(false)
   const [dismissedNotificationIds, setDismissedNotificationIds] = useState<Set<string>>(() => new Set())
   const [isDismissed, setIsDismissed] = useState(false)
+  const [isLeaving, setIsLeaving] = useState(false)
 
   // Check Web Push Notification permission on mount
   useEffect(() => {
@@ -73,17 +75,22 @@ export default function TopPushNotificationBanner() {
     return () => unsubscribe()
   }, [user, dismissedNotificationIds])
 
-  // Handle explicit dismissal via 'X' button
+  // Handle explicit dismissal via 'X' button (does NOT delete persistent Firestore notifications)
   const handleDismiss = () => {
-    setIsDismissed(true)
-    if (activeNotification) {
-      setDismissedNotificationIds((prev) => new Set(prev).add(activeNotification.id))
-      setActiveNotification(null)
-    }
-    if (permissionPrompt) {
-      sessionStorage.setItem('crm_push_prompt_dismissed', 'true')
-      setPermissionPrompt(false)
-    }
+    setIsLeaving(true)
+    const closingId = activeNotification?.id
+    window.setTimeout(() => {
+      setIsDismissed(true)
+      setIsLeaving(false)
+      if (closingId) {
+        setDismissedNotificationIds((prev) => new Set(prev).add(closingId))
+        setActiveNotification(null)
+      }
+      if (permissionPrompt) {
+        sessionStorage.setItem('crm_push_prompt_dismissed', 'true')
+        setPermissionPrompt(false)
+      }
+    }, 160)
   }
 
   // Request browser notification permission
@@ -109,7 +116,11 @@ export default function TopPushNotificationBanner() {
   }
 
   return (
-    <div className="relative z-30 transition-all duration-300 animate-fadeIn">
+    <div
+      className={`relative z-30 transition-all duration-200 ${
+        isLeaving ? 'animate-toast-leave' : 'animate-toast-enter'
+      }`}
+    >
       {/* Active Push Notification Alert Bar */}
       {activeNotification ? (
         <div className="bg-gradient-to-r from-amber-600 via-amber-700 to-indigo-900 text-white px-4 py-2.5 shadow-md flex items-center justify-between gap-3 border-b border-amber-500/30">
@@ -131,16 +142,7 @@ export default function TopPushNotificationBanner() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Close 'X' button explicitly requested */}
-            <button
-              type="button"
-              onClick={handleDismiss}
-              className="p-1.5 rounded-lg bg-black/20 hover:bg-black/40 text-amber-100 hover:text-white transition-all cursor-pointer flex items-center justify-center"
-              title="Tepada yopish (X)"
-              aria-label="Xabarni yopish"
-            >
-              <X size={16} />
-            </button>
+            <ToastCloseButton tone="colored" onDismiss={handleDismiss} />
           </div>
         </div>
       ) : permissionPrompt ? (
@@ -163,16 +165,7 @@ export default function TopPushNotificationBanner() {
             >
               Yoqish
             </button>
-            {/* Close 'X' button */}
-            <button
-              type="button"
-              onClick={handleDismiss}
-              className="p-1 rounded-lg hover:bg-white/10 text-neutral-400 hover:text-white transition-colors"
-              title="Yopish (X)"
-              aria-label="Yopish"
-            >
-              <X size={15} />
-            </button>
+            <ToastCloseButton tone="dark" onDismiss={handleDismiss} />
           </div>
         </div>
       ) : null}

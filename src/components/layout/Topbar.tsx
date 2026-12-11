@@ -21,6 +21,7 @@ import { isSuperAdminUser } from '../../lib/authAccessControl'
 import { useWorkspaceTheme } from '../../hooks/useWorkspaceTheme'
 import ManagerProfileModal from '../modals/ManagerProfileModal'
 import SmartOptimizerModal from '../modals/SmartOptimizerModal'
+import { ToastCloseButton } from '../notifications/GlobalToaster'
 import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
 import { useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
@@ -349,17 +350,23 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
                         </span>
                       )}
                     </div>
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => markAllRead.mutate()}
-                        disabled={markAllRead.isPending}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#635BFF] hover:text-[#4F46E5] cursor-pointer disabled:opacity-50"
-                      >
-                        <CheckCheck size={13} />
-                        <span>Barchasi o&apos;qildi</span>
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => markAllRead.mutate()}
+                          disabled={markAllRead.isPending}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#635BFF] hover:text-[#4F46E5] cursor-pointer disabled:opacity-50"
+                        >
+                          <CheckCheck size={13} />
+                          <span>Barchasi o&apos;qildi</span>
+                        </button>
+                      )}
+                      <ToastCloseButton
+                        tone={isDark ? 'dark' : 'light'}
+                        onDismiss={() => setNotifMenuOpen(false)}
+                      />
+                    </div>
                   </div>
 
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">

@@ -24,6 +24,7 @@ import { useClients } from '../../hooks/useClients'
 import { useDailySettlements } from '../../hooks/useDailySettlements'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import NewEmployeeWelcome from '../../components/notifications/NewEmployeeWelcome'
+import { ToastCloseButton } from '../../components/notifications/GlobalToaster'
 import ManagersKpiCards from '../../components/managers/ManagersKpiCards'
 import ManagersAnalytics from '../../components/managers/ManagersAnalytics'
 import ManagersTable from '../../components/managers/ManagersTable'
@@ -549,14 +550,11 @@ export default function UsersPage() {
               <Copy size={13} />
               <span>Nusxalash</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setCreatedCredentials(null)}
-              className="p-1 rounded-lg text-emerald-700 hover:bg-emerald-100"
-              aria-label="Yopish"
-            >
-              &times;
-            </button>
+            <ToastCloseButton
+              tone="light"
+              onDismiss={() => setCreatedCredentials(null)}
+              className="text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+            />
           </div>
         </div>
       )}

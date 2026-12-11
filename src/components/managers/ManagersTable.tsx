@@ -4,10 +4,14 @@ import {
   Copy, Check, Ban, CheckCircle2, Trash2, Shield, Phone, Calendar,
   ChevronLeft, ChevronRight, Sparkles, SlidersHorizontal, Clock, Users, Link2
 } from 'lucide-react'
-import { subDays } from 'date-fns'
 import type { Profile, UserRole } from '../../types'
 import { formatUzbekCurrency } from '../../lib/services'
-import { ROLE_LABELS, toSafeDate, type ManagerRowData, type ManagerStatusCategory } from './managerTypes'
+import {
+  ROLE_LABELS,
+  filterManagerRows,
+  type ManagerRowData,
+  type ManagerStatusCategory,
+} from './managerTypes'
 import { TableSkeleton } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import clsx from 'clsx'
@@ -96,35 +100,16 @@ export default function ManagersTable({
     }
   }, [rows])
 
-  const filteredRows = useMemo(() => {
-    const now = new Date()
-    const cutoff =
-      dateRange === '7d'
-        ? subDays(now, 7)
-        : dateRange === '30d'
-        ? subDays(now, 30)
-        : dateRange === '90d'
-        ? subDays(now, 90)
-        : null
-
-    const q = searchQuery.trim().toLowerCase()
-
-    return rows.filter((row) => {
-      if (statusTab !== 'all' && row.statusCategory !== statusTab) return false
-      if (roleFilter !== 'all' && row.profile.role !== roleFilter) return false
-      if (cutoff && row.profile.created_at) {
-        const created = toSafeDate(row.profile.created_at)
-        if (created && created < cutoff) return false
-      }
-      if (q) {
-        const matchName = row.profile.full_name?.toLowerCase().includes(q)
-        const matchPhone = row.profile.phone?.toLowerCase().includes(q)
-        const matchEmail = row.displayEmail.toLowerCase().includes(q)
-        if (!matchName && !matchPhone && !matchEmail) return false
-      }
-      return true
-    })
-  }, [rows, statusTab, roleFilter, dateRange, searchQuery])
+  const filteredRows = useMemo(
+    () =>
+      filterManagerRows(rows, {
+        statusTab,
+        roleFilter,
+        dateRange,
+        searchQuery,
+      }),
+    [rows, statusTab, roleFilter, dateRange, searchQuery]
+  )
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize))
 

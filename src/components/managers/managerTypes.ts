@@ -1,11 +1,12 @@
 import { format, subDays, isToday, isYesterday } from 'date-fns'
-import type { Client, Profile, UserRoleMapping } from '../../types'
+import type { Client, Profile, UserRole, UserRoleMapping } from '../../types'
 import {
   calculateClientFinancials,
   computeManagerCommissions,
   type DailySettlement,
   type ManagerCommissionStats,
 } from '../../lib/commission'
+import { isUserMatchedInBans, type AuthBansData } from '../../lib/authAccessControl'
 
 export function toSafeDate(val: unknown): Date | null {
   if (!val) return null
@@ -263,4 +264,94 @@ export const ROLE_LABELS: Record<string, string> = {
   manager: 'Menejer',
   cashier: 'Kassir',
   employee: 'Xodim',
+}
+
+/**
+ * Shared authoritative visibility filter for employee profiles on the Employees / Menejerlar page.
+ *
+ * Guarantees:
+ * - Explicitly restored active profiles (`is_deleted === false && !deleted_at`) are ALWAYS visible.
+ * - Soft-deleted profiles (`is_deleted === true` or `deleted_at` truthy) stay excluded.
+ * - Collateral bans for different emails/IDs (e.g. `rayxona@sak`) NEVER hide `rayxona@crm.uz`.
+ * - Blocked profiles (`is_active: false` or blocked in `auth_bans`) remain visible in All / Blocked views
+ *   with `is_active: false` instead of vanishing silently.
+ */
+export function filterVisibleProfiles(
+  profiles: Profile[],
+  bans: AuthBansData,
+  localDeletedIds: string[] = []
+): Profile[] {
+  const deletedSet = new Set(localDeletedIds)
+
+  return profiles
+    .filter((p) => {
+      if (p.is_deleted === true || Boolean(p.deleted_at)) return false
+      if (p.is_deleted === false && !p.deleted_at) return true
+      if (deletedSet.has(p.id)) return false
+      const banMatch = isUserMatchedInBans(
+        { id: p.id, email: p.email, fullName: p.full_name, phone: p.phone },
+        bans
+      )
+      if (banMatch.banned && banMatch.record?.action === 'deleted') return false
+      return true
+    })
+    .map((p) => {
+      if (p.is_deleted === false && p.is_active === true && !p.blocked_at) {
+        return p
+      }
+      const banMatch = isUserMatchedInBans(
+        { id: p.id, email: p.email, fullName: p.full_name, phone: p.phone },
+        bans
+      )
+      if (banMatch.banned && banMatch.record?.action === 'blocked') {
+        return { ...p, is_active: false }
+      }
+      return p
+    })
+}
+
+export interface ManagerTableFilters {
+  statusTab: 'all' | ManagerStatusCategory
+  roleFilter: 'all' | UserRole
+  dateRange: 'all' | '7d' | '30d' | '90d'
+  searchQuery: string
+  now?: Date
+}
+
+/**
+ * Pure filter helper powering Menejerlar tabs (All / Active / Pending / Blocked),
+ * role filter, date range, and search (by full_name, phone, email, or exact profile ID).
+ */
+export function filterManagerRows(
+  rows: ManagerRowData[],
+  filters: ManagerTableFilters
+): ManagerRowData[] {
+  const now = filters.now ?? new Date()
+  const cutoff =
+    filters.dateRange === '7d'
+      ? subDays(now, 7)
+      : filters.dateRange === '30d'
+      ? subDays(now, 30)
+      : filters.dateRange === '90d'
+      ? subDays(now, 90)
+      : null
+
+  const q = filters.searchQuery.trim().toLowerCase()
+
+  return rows.filter((row) => {
+    if (filters.statusTab !== 'all' && row.statusCategory !== filters.statusTab) return false
+    if (filters.roleFilter !== 'all' && row.profile.role !== filters.roleFilter) return false
+    if (cutoff && row.profile.created_at) {
+      const created = toSafeDate(row.profile.created_at)
+      if (created && created < cutoff) return false
+    }
+    if (q) {
+      const matchName = row.profile.full_name?.toLowerCase().includes(q)
+      const matchPhone = row.profile.phone?.toLowerCase().includes(q)
+      const matchEmail = row.displayEmail.toLowerCase().includes(q)
+      const matchId = row.profile.id.toLowerCase().includes(q)
+      if (!matchName && !matchPhone && !matchEmail && !matchId) return false
+    }
+    return true
+  })
 }

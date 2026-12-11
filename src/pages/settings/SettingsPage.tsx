@@ -24,7 +24,8 @@ import {
   syncUserRoleDoc,
   isValidAuthEmail,
 } from '../../hooks/useProfiles'
-import { banUserInCloud, unbanUserInCloud, canUserManageSystemData, getAuthBansFromCloud, isUserMatchedInBans, isSuperAdminUser, isSuperAdminOrAdmin } from '../../lib/authAccessControl'
+import { banUserInCloud, unbanUserInCloud, canUserManageSystemData, getAuthBansFromCloud, isSuperAdminUser, isSuperAdminOrAdmin } from '../../lib/authAccessControl'
+import { filterVisibleProfiles } from '../../components/managers/managerTypes'
 import ManagerProfileModal from '../../components/modals/ManagerProfileModal'
 import EditServiceModal from '../../components/modals/EditServiceModal'
 import ServicesCatalogPanel from '../../components/settings/ServicesCatalogPanel'
@@ -67,31 +68,12 @@ export default function SettingsPage() {
       try {
         const bans = await getAuthBansFromCloud()
         const snap = await getDocs(collection(db, 'profiles'))
-        const list = snap.docs
-          .map((d) => {
-            const raw = d.data() as Record<string, any>
-            const { password: _p, raw_password: _rp, ...safe } = raw
-            return { id: d.id, ...safe } as Profile
-          })
-          .filter(
-            (p) =>
-              !p.deleted_at &&
-              !(p as any).is_deleted &&
-              !(
-                isUserMatchedInBans(
-                  { id: p.id, email: p.email, fullName: p.full_name, phone: p.phone },
-                  bans
-                ).banned &&
-                isUserMatchedInBans(
-                  { id: p.id, email: p.email, fullName: p.full_name, phone: p.phone },
-                  bans
-                ).record?.action === 'deleted'
-              )
-          )
-          .map((p) => ({
-            ...p,
-            is_active: p.is_active !== false,
-          }))
+        const rawProfiles = snap.docs.map((d) => {
+          const raw = d.data() as Record<string, any>
+          const { password: _p, raw_password: _rp, ...safe } = raw
+          return { id: d.id, ...safe } as Profile
+        })
+        const list = filterVisibleProfiles(rawProfiles, bans)
 
         return list
       } catch {

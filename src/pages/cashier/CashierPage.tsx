@@ -31,6 +31,7 @@ import NewPayoutModal from '../../components/cashier/NewPayoutModal'
 import ExpenseReceiptModal from '../../components/cashier/ExpenseReceiptModal'
 import PayoutReceiptModal from '../../components/cashier/PayoutReceiptModal'
 import ProfitLossStatement from '../../components/cashier/ProfitLossStatement'
+import { ToastCloseButton } from '../../components/notifications/GlobalToaster'
 import { EmptyState } from '../../components/ui/States'
 import { useProfiles } from '../../hooks/useProfiles'
 import { useExpenses, EXPENSE_CATEGORIES, getCategoryInfo } from '../../hooks/useExpenses'
@@ -178,16 +179,22 @@ export default function CashierPage() {
                 (t) => (
                   <div
                     id={`toast-order-${newClient.id}`}
-                    className={`${t.visible ? 'animate-enter' : 'animate-leave'} bg-amber-500 text-white p-4 rounded-xl shadow-lg flex items-center gap-3 border border-amber-400`}
+                    role="status"
+                    aria-live="polite"
+                    className={`${t.visible ? 'animate-toast-enter' : 'animate-toast-leave'} w-[min(calc(100vw-2rem),24rem)] bg-amber-500 text-white p-3.5 pr-2 rounded-xl shadow-lg flex items-start gap-3 border border-amber-400 pointer-events-auto`}
                   >
-                    <Sparkles size={20} className="animate-spin text-white flex-shrink-0" />
-                    <div>
+                    <Sparkles size={20} className="animate-spin text-white flex-shrink-0 mt-0.5" />
+                    <div className="flex-1 min-w-0">
                       <p className="font-bold text-sm">Yangi kunlik ariza keldi!</p>
-                      <p className="text-xs text-amber-100 font-semibold">Menejer: {mgrInfo.name}</p>
-                      <p className="text-xs text-amber-50">
+                      <p className="text-xs text-amber-100 font-semibold truncate">Menejer: {mgrInfo.name}</p>
+                      <p className="text-xs text-amber-50 truncate">
                         {newClient.first_name} {newClient.last_name || ''} · {newClient.service_type || 'Xizmat'}
                       </p>
                     </div>
+                    <ToastCloseButton
+                      tone="colored"
+                      onDismiss={() => toast.dismiss(t.id)}
+                    />
                   </div>
                 ),
                 { duration: 6000 }
