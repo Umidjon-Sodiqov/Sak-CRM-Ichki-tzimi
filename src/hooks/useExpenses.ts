@@ -26,10 +26,12 @@ export function getLocalExpenses(): Expense[] {
   }
 }
 
-export function saveLocalExpenses(list: Expense[]) {
+export function saveLocalExpenses(list: Expense[], dispatchEvent = true) {
   try {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(list))
-    window.dispatchEvent(new CustomEvent('crm_expenses_changed'))
+    if (dispatchEvent) {
+      window.dispatchEvent(new CustomEvent('crm_expenses_changed'))
+    }
   } catch {}
 }
 
@@ -56,6 +58,9 @@ export function getCategoryInfo(cat: ExpenseCategory) {
 import { useAuth } from '../contexts/AuthContext'
 import { isSuperAdminOrAdmin, isSuperAdminUser } from '../lib/authAccessControl'
 
+let sharedExpensesUnsub: (() => void) | null = null
+let sharedExpensesCount = 0
+
 export function useExpenses() {
   const { user, profile } = useAuth()
   const queryClient = useQueryClient()
@@ -75,27 +80,33 @@ export function useExpenses() {
       }
     }
 
-    // Realtime listener (privileged finance roles only)
-    let unsubscribe: (() => void) | null = null
-    try {
-      const q = query(collection(db, 'expenses'), orderBy('date', 'desc'))
-      unsubscribe = onSnapshot(
-        q,
-        (snap) => {
-          const items: Expense[] = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }))
-          saveLocalExpenses(items)
-          setLocalList(items)
-          queryClient.setQueryData(['expenses'], items)
-        },
-        (err) => console.warn('Expenses onSnapshot error, using local:', err)
-      )
-    } catch (e) {
-      console.warn('onSnapshot expenses failed:', e)
+    // Shared ref-counted realtime listener (privileged finance roles only)
+    sharedExpensesCount += 1
+    if (sharedExpensesCount === 1) {
+      try {
+        const q = query(collection(db, 'expenses'), orderBy('date', 'desc'))
+        sharedExpensesUnsub = onSnapshot(
+          q,
+          (snap) => {
+            const items: Expense[] = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }))
+            saveLocalExpenses(items, false)
+            queryClient.setQueryData(['expenses', true], items)
+            queryClient.setQueryData(['expenses'], items)
+          },
+          (err) => console.warn('Expenses onSnapshot error, using local:', err)
+        )
+      } catch (e) {
+        console.warn('onSnapshot expenses failed:', e)
+      }
     }
 
     return () => {
       window.removeEventListener('crm_expenses_changed', handleLocal)
-      if (unsubscribe) unsubscribe()
+      sharedExpensesCount = Math.max(0, sharedExpensesCount - 1)
+      if (sharedExpensesCount === 0 && sharedExpensesUnsub) {
+        sharedExpensesUnsub()
+        sharedExpensesUnsub = null
+      }
     }
   }, [queryClient, canAccessExpenses])
 

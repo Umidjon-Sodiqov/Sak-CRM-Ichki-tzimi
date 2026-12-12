@@ -29,12 +29,18 @@ export function getLocalPayouts(): ManagerPayout[] {
   }
 }
 
-export function saveLocalPayouts(list: ManagerPayout[]) {
+export function saveLocalPayouts(list: ManagerPayout[], dispatchEvent = true) {
   try {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(list))
-    window.dispatchEvent(new CustomEvent('crm_payouts_changed'))
+    if (dispatchEvent) {
+      window.dispatchEvent(new CustomEvent('crm_payouts_changed'))
+    }
   } catch {}
 }
+
+let sharedPayoutsUnsub: (() => void) | null = null
+let sharedPayoutsCount = 0
+let sharedPayoutsKey = ''
 
 export function useManagerPayouts() {
   const { user, profile } = useAuth()
@@ -43,43 +49,58 @@ export function useManagerPayouts() {
   const staffId = profile?.id || (user as any)?.uid || ''
   const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
   const isSuperAdmin = isSuperAdminUser(profile, user?.email)
+  const hasSession = Boolean(user && profile)
 
   useEffect(() => {
     const handleLocal = () => setLocalList(getLocalPayouts())
     window.addEventListener('crm_payouts_changed', handleLocal)
 
-    if (!user || !profile) {
+    if (!hasSession) {
       return () => {
         window.removeEventListener('crm_payouts_changed', handleLocal)
       }
     }
 
-    let unsubscribe: (() => void) | null = null
-    try {
-      const q = isPrivileged
-        ? query(collection(db, 'manager_payouts'), orderBy('created_at', 'desc'))
-        : query(collection(db, 'manager_payouts'), where('manager_id', '==', staffId))
-      unsubscribe = onSnapshot(
-        q,
-        (snap) => {
-          const items: ManagerPayout[] = snap.docs
-            .map((d) => ({ id: d.id, ...(d.data() as any) }))
-            .sort((a, b) => toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at))
-          saveLocalPayouts(items)
-          setLocalList(items)
-          queryClient.setQueryData(['manager_payouts', staffId, isPrivileged], items)
-        },
-        (err) => console.warn('Manager payouts onSnapshot error:', err)
-      )
-    } catch (e) {
-      console.warn('onSnapshot manager_payouts failed:', e)
+    const listenerKey = isPrivileged ? 'priv' : staffId
+    if (sharedPayoutsUnsub && sharedPayoutsKey !== listenerKey) {
+      sharedPayoutsUnsub()
+      sharedPayoutsUnsub = null
+      sharedPayoutsCount = 0
+    }
+
+    sharedPayoutsCount += 1
+    if (sharedPayoutsCount === 1) {
+      sharedPayoutsKey = listenerKey
+      try {
+        const q = isPrivileged
+          ? query(collection(db, 'manager_payouts'), orderBy('created_at', 'desc'))
+          : query(collection(db, 'manager_payouts'), where('manager_id', '==', staffId))
+        sharedPayoutsUnsub = onSnapshot(
+          q,
+          (snap) => {
+            const items: ManagerPayout[] = snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as any) }))
+              .sort((a, b) => toSafeTimeMs(b.created_at) - toSafeTimeMs(a.created_at))
+            saveLocalPayouts(items, false)
+            queryClient.setQueryData(['manager_payouts', staffId, isPrivileged], items)
+          },
+          (err) => console.warn('Manager payouts onSnapshot error:', err)
+        )
+      } catch (e) {
+        console.warn('onSnapshot manager_payouts failed:', e)
+      }
     }
 
     return () => {
       window.removeEventListener('crm_payouts_changed', handleLocal)
-      if (unsubscribe) unsubscribe()
+      sharedPayoutsCount = Math.max(0, sharedPayoutsCount - 1)
+      if (sharedPayoutsCount === 0 && sharedPayoutsUnsub) {
+        sharedPayoutsUnsub()
+        sharedPayoutsUnsub = null
+        sharedPayoutsKey = ''
+      }
     }
-  }, [queryClient, user, profile, staffId, isPrivileged])
+  }, [queryClient, hasSession, staffId, isPrivileged])
 
   const { data: payouts = localList, isLoading, refetch } = useQuery({
     queryKey: ['manager_payouts', staffId, isPrivileged],

@@ -142,22 +142,53 @@ export async function syncUserRoleDoc(params: {
   )
 }
 
+let sharedRolesUnsub: (() => void) | null = null
+let sharedRolesCount = 0
+let sharedRolesKey = ''
+
+let sharedProfilesUnsub: (() => void) | null = null
+let sharedProfilesCount = 0
+let sharedProfilesKey = ''
+
 export function useUserRoleMappings() {
   const qc = useQueryClient()
   const { user, profile } = useAuth()
   const canListRoles = isSuperAdminOrAdmin(profile, user?.email)
+  const uid = (user as any)?.uid || ''
 
   useEffect(() => {
-    if (!user || !canListRoles) return
-    const unsubscribe = onSnapshot(
-      collection(db, 'user_roles'),
-      () => {
-        qc.invalidateQueries({ queryKey: ['user_roles'] })
-      },
-      () => {}
-    )
-    return () => unsubscribe()
-  }, [qc, user?.uid, canListRoles])
+    if (!uid || !canListRoles) return
+    const key = `${uid}:roles`
+    if (sharedRolesUnsub && sharedRolesKey !== key) {
+      sharedRolesUnsub()
+      sharedRolesUnsub = null
+      sharedRolesCount = 0
+    }
+    sharedRolesCount += 1
+    if (sharedRolesCount === 1) {
+      sharedRolesKey = key
+      let isFirst = true
+      sharedRolesUnsub = onSnapshot(
+        collection(db, 'user_roles'),
+        () => {
+          if (isFirst) {
+            isFirst = false
+            return
+          }
+          qc.invalidateQueries({ queryKey: ['user_roles'] })
+        },
+        () => {}
+      )
+    }
+    return () => {
+      sharedRolesCount = Math.max(0, sharedRolesCount - 1)
+      if (sharedRolesCount === 0 && sharedRolesUnsub) {
+        sharedRolesUnsub()
+        sharedRolesUnsub = null
+        sharedRolesKey = ''
+      }
+    }
+  }, [qc, uid, canListRoles])
 
   return useQuery({
     queryKey: ['user_roles', canListRoles],
@@ -173,8 +204,8 @@ export function useUserRoleMappings() {
         return []
       }
     },
-    staleTime: 10_000,
-    refetchOnWindowFocus: true,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -182,7 +213,8 @@ export function useProfiles() {
   const qc = useQueryClient()
   const { user, profile } = useAuth()
   const canListAllProfiles = isSuperAdminOrAdmin(profile, user?.email)
-  const selfProfileId = profile?.id || user?.uid || null
+  const selfProfileId = profile?.id || (user as any)?.uid || null
+  const uid = (user as any)?.uid || ''
 
   // Scrub legacy plaintext password storage if present from older builds
   useEffect(() => {
@@ -191,34 +223,60 @@ export function useProfiles() {
     } catch {}
   }, [])
 
-  // Realtime synchronization: subscribe to full profiles collection ONLY for admins, else own doc
+  // Deduplicated shared realtime synchronization: at most 1 Firestore listener app-wide
   useEffect(() => {
-    if (!user) return
+    if (!uid) return
+    const scopeKey = canListAllProfiles ? `${uid}:all` : selfProfileId ? `${uid}:${selfProfileId}` : ''
+    if (!scopeKey) return
 
-    if (canListAllProfiles) {
-      const unsubscribe = onSnapshot(
-        collection(db, 'profiles'),
-        () => {
-          qc.invalidateQueries({ queryKey: ['profiles'] })
-          qc.invalidateQueries({ queryKey: ['staff'] })
-          qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
-        },
-        () => {}
-      )
-      return () => unsubscribe()
+    if (sharedProfilesUnsub && sharedProfilesKey !== scopeKey) {
+      sharedProfilesUnsub()
+      sharedProfilesUnsub = null
+      sharedProfilesCount = 0
     }
 
-    if (selfProfileId) {
-      const unsubscribe = onSnapshot(
-        doc(db, 'profiles', selfProfileId),
-        () => {
-          qc.invalidateQueries({ queryKey: ['profiles'] })
-        },
-        () => {}
-      )
-      return () => unsubscribe()
+    sharedProfilesCount += 1
+    if (sharedProfilesCount === 1) {
+      sharedProfilesKey = scopeKey
+      let isFirst = true
+      if (canListAllProfiles) {
+        sharedProfilesUnsub = onSnapshot(
+          collection(db, 'profiles'),
+          () => {
+            if (isFirst) {
+              isFirst = false
+              return
+            }
+            qc.invalidateQueries({ queryKey: ['profiles'] })
+            qc.invalidateQueries({ queryKey: ['staff'] })
+            qc.invalidateQueries({ queryKey: ['settings-staff-list'] })
+          },
+          () => {}
+        )
+      } else if (selfProfileId) {
+        sharedProfilesUnsub = onSnapshot(
+          doc(db, 'profiles', selfProfileId),
+          () => {
+            if (isFirst) {
+              isFirst = false
+              return
+            }
+            qc.invalidateQueries({ queryKey: ['profiles'] })
+          },
+          () => {}
+        )
+      }
     }
-  }, [qc, user?.uid, canListAllProfiles, selfProfileId])
+
+    return () => {
+      sharedProfilesCount = Math.max(0, sharedProfilesCount - 1)
+      if (sharedProfilesCount === 0 && sharedProfilesUnsub) {
+        sharedProfilesUnsub()
+        sharedProfilesUnsub = null
+        sharedProfilesKey = ''
+      }
+    }
+  }, [qc, uid, canListAllProfiles, selfProfileId])
 
   return useQuery({
     queryKey: ['profiles', canListAllProfiles ? 'all' : selfProfileId],

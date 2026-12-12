@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react'
+import React, { useState, useMemo, useRef, useEffect } from 'react'
 import {
   Menu, PanelLeft, Search, Bell, Globe, LogOut, User, ChevronDown,
   Sparkles, Zap, Sun, Moon, ArrowRight, CheckCheck, CheckCircle2, Clock, FileCheck
@@ -30,7 +30,7 @@ interface TopbarProps {
   onMenuClick: () => void
 }
 
-export default function Topbar({ onMenuClick }: TopbarProps) {
+const Topbar = React.memo(function Topbar({ onMenuClick }: TopbarProps) {
   const { profile, user, signOut } = useAuth()
   const { t, language, setLanguage } = useI18n()
   const { data: unreadCount } = useUnreadCount()
@@ -574,16 +574,22 @@ export default function Topbar({ onMenuClick }: TopbarProps) {
         </div>
       </header>
 
-      <ManagerProfileModal
-        open={profileModalOpen}
-        onClose={() => setProfileModalOpen(false)}
-        targetProfileId={userId}
-      />
+      {profileModalOpen && (
+        <ManagerProfileModal
+          open={profileModalOpen}
+          onClose={() => setProfileModalOpen(false)}
+          targetProfileId={userId}
+        />
+      )}
 
-      <SmartOptimizerModal
-        open={smartOptimizerOpen}
-        onClose={() => setSmartOptimizerOpen(false)}
-      />
+      {smartOptimizerOpen && (
+        <SmartOptimizerModal
+          open={smartOptimizerOpen}
+          onClose={() => setSmartOptimizerOpen(false)}
+        />
+      )}
     </>
   )
-}
+})
+
+export default Topbar

@@ -245,6 +245,43 @@
     color: #151a35;
   }
 
+  /* Keep redesigned Edit Application Modal crisp and legible under Super Admin dark theme */
+  .theme-superadmin .edit-application-modal-root {
+    color-scheme: light;
+    color: #0f172a;
+  }
+  .theme-superadmin .edit-application-modal-root .bg-white {
+    background-color: #ffffff !important;
+  }
+  .theme-superadmin .edit-application-modal-root input.edit-modal-field,
+  .theme-superadmin .edit-application-modal-root select.edit-modal-field,
+  .theme-superadmin .edit-application-modal-root textarea.edit-modal-field {
+    background-color: #f8fafc !important;
+    border-color: #e2e8f0 !important;
+    color: #0f172a !important;
+  }
+  .theme-superadmin .edit-application-modal-root input.edit-modal-field:focus,
+  .theme-superadmin .edit-application-modal-root select.edit-modal-field:focus,
+  .theme-superadmin .edit-application-modal-root textarea.edit-modal-field:focus {
+    background-color: #ffffff !important;
+    border-color: #6366f1 !important;
+    box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.12) !important;
+  }
+  .theme-superadmin .edit-application-modal-root input.edit-modal-field:disabled,
+  .theme-superadmin .edit-application-modal-root select.edit-modal-field:disabled,
+  .theme-superadmin .edit-application-modal-root textarea.edit-modal-field:disabled {
+    background-color: #f1f5f9 !important;
+    color: #64748b !important;
+  }
+  .theme-superadmin .edit-application-modal-root select.edit-modal-field option {
+    background-color: #ffffff;
+    color: #0f172a;
+  }
+  .theme-superadmin .edit-application-modal-root input.edit-modal-field::placeholder,
+  .theme-superadmin .edit-application-modal-root textarea.edit-modal-field::placeholder {
+    color: #94a3b8 !important;
+  }
+
   /* Custom dark scrollbar for superadmin */
   .theme-superadmin ::-webkit-scrollbar-track {
     background: #070B14;

@@ -1,28 +1,40 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import {
   Save,
   Loader2,
-  DollarSign,
-  TrendingDown,
-  TrendingUp,
   User,
-  Phone,
-  Sparkles,
+  Layers,
+  FileText,
+  Paperclip,
   AlertCircle,
-  Lock,
+  SquarePen,
+  X,
+  type LucideIcon,
 } from 'lucide-react'
-import Modal from '../ui/Modal'
+import { collection, addDoc } from 'firebase/firestore'
+import toast from 'react-hot-toast'
+import clsx from 'clsx'
 import { useAuth } from '../../contexts/AuthContext'
 import { canUserManageClient, isSuperAdminOrAdmin } from '../../lib/authAccessControl'
 import { useServices } from '../../hooks/useServices'
 import { useUpdateClient } from '../../hooks/useClients'
 import { useProfiles } from '../../hooks/useProfiles'
 import { formatUzbekCurrency, SERVICES_LIST } from '../../lib/services'
-import type { Client, ClientStatus, PaymentStatus, Profile } from '../../types'
-import { collection, addDoc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
-import toast from 'react-hot-toast'
-import clsx from 'clsx'
+import type { Client, ClientStatus, PaymentStatus } from '../../types'
+import ClientInfoSection from './edit-client/ClientInfoSection'
+import FinancialAccountingSection from './edit-client/FinancialAccountingSection'
+import ApplicationDetailsSection from './edit-client/ApplicationDetailsSection'
+import {
+  computeEditModalFinancials,
+  createCustomExpenseItem,
+  createInitialExpenseItems,
+  formatGroupedNumber,
+  parseNumericInput,
+  saveExpenseBreakdownCache,
+  type EditModalSectionId,
+  type ExpenseItem,
+} from './edit-client/expenseBreakdown'
 
 interface EditClientModalProps {
   open: boolean
@@ -31,7 +43,49 @@ interface EditClientModalProps {
   onSaved?: (client: Client) => void
 }
 
-export default function EditClientModal({ open, onClose, client, onSaved }: EditClientModalProps) {
+const SECTION_TABS: Array<{
+  id: EditModalSectionId
+  step: number
+  label: string
+  fullLabel: string
+  Icon: LucideIcon
+}> = [
+  {
+    id: 'client',
+    step: 1,
+    label: "Mijoz ma'lumotlari",
+    fullLabel: "1. Mijoz ma'lumotlari",
+    Icon: User,
+  },
+  {
+    id: 'financial',
+    step: 2,
+    label: 'Moliyaviy hisob-kitob',
+    fullLabel: '2. Moliyaviy hisob-kitob',
+    Icon: Layers,
+  },
+  {
+    id: 'status',
+    step: 3,
+    label: 'Ariza holati',
+    fullLabel: '3. Ariza holati',
+    Icon: FileText,
+  },
+  {
+    id: 'notes',
+    step: 4,
+    label: "Qo'shimcha",
+    fullLabel: "4. Qo'shimcha ma'lumot",
+    Icon: Paperclip,
+  },
+]
+
+export default function EditClientModal({
+  open,
+  onClose,
+  client,
+  onSaved,
+}: EditClientModalProps) {
   const { profile, user } = useAuth()
   const { data: servicesList = SERVICES_LIST } = useServices()
   const { data: profiles = [] } = useProfiles()
@@ -45,55 +99,185 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
   const [phone, setPhone] = useState('')
   const [serviceType, setServiceType] = useState('')
   const [kirimStr, setKirimStr] = useState('0')
-  const [chiqimStr, setChiqimStr] = useState('0')
+  const [expenseItems, setExpenseItems] = useState<ExpenseItem[]>([])
   const [status, setStatus] = useState<ClientStatus>('pending')
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>('pending')
   const [assignedTo, setAssignedTo] = useState('')
   const [notes, setNotes] = useState('')
   const [saving, setSaving] = useState(false)
+  const [activeSection, setActiveSection] = useState<EditModalSectionId>('client')
 
-  // Populate data when client changes
+  // Section refs for smooth-scroll jump navigation and passive scroll spy
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const clientSectionRef = useRef<HTMLElement>(null)
+  const financialSectionRef = useRef<HTMLElement>(null)
+  const statusSectionRef = useRef<HTMLElement>(null)
+  const notesSectionRef = useRef<HTMLDivElement>(null)
+  const programmaticScrollUntilRef = useRef<number>(0)
+
+  // Hydrate controlled form state when modal opens or active client changes
   useEffect(() => {
-    if (client) {
-      setFirstName(client.first_name || '')
-      setLastName(client.last_name || '')
-      setPhone(client.phone || '')
-      setServiceType(client.service_type || '')
-      
-      const priceVal = client.service_price !== undefined ? Number(client.service_price) : (Number(client.amount) || 0)
-      const costVal = Number(client.service_cost || 0)
-      
-      setKirimStr(priceVal ? priceVal.toLocaleString('uz-UZ') : '0')
-      setChiqimStr(costVal ? costVal.toLocaleString('uz-UZ') : '0')
-      setStatus(client.status || 'pending')
-      setPaymentStatus(client.payment_status === 'paid' ? 'paid' : 'pending')
-      setAssignedTo(client.assigned_to || client.created_by || '')
-      setNotes(client.notes || '')
+    if (!open || !client) return
+
+    setFirstName(client.first_name || '')
+    setLastName(client.last_name || '')
+    setPhone(client.phone || '')
+    setServiceType(client.service_type || '')
+
+    const priceVal =
+      client.service_price !== undefined && client.service_price !== null
+        ? Number(client.service_price)
+        : Number(client.amount) || 0
+    const costVal = Number(client.service_cost || 0)
+
+    setKirimStr(formatGroupedNumber(priceVal))
+    setExpenseItems(createInitialExpenseItems(client.id, costVal))
+    setStatus(client.status || 'pending')
+    setPaymentStatus(
+      client.payment_status === 'paid' || client.payment_status === 'completed'
+        ? 'paid'
+        : 'pending'
+    )
+    setAssignedTo(client.assigned_to || client.created_by || '')
+    setNotes(client.notes || '')
+    setActiveSection('client')
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0
     }
-  }, [client])
+  }, [open, client])
 
-  if (!client) return null
+  // Escape-key dismissal (disabled while saving to prevent accidental loss)
+  useEffect(() => {
+    if (!open) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [open, saving, onClose])
 
-  // Financial calculations
-  const rawKirim = parseFloat(kirimStr.replace(/\D/g, '')) || 0
-  const rawChiqim = parseFloat(chiqimStr.replace(/\D/g, '')) || 0
-  const netProfit = Math.max(0, rawKirim - rawChiqim)
-  const managerCommission = Math.round(netProfit * 0.40)
-  const companyShare = netProfit - managerCommission
+  const scrollToSection = useCallback((sectionId: EditModalSectionId) => {
+    setActiveSection(sectionId)
+    programmaticScrollUntilRef.current = Date.now() + 550
+
+    const targetMap: Record<EditModalSectionId, HTMLElement | null> = {
+      client: clientSectionRef.current,
+      financial: financialSectionRef.current,
+      status: statusSectionRef.current,
+      notes: notesSectionRef.current,
+    }
+    const targetEl = targetMap[sectionId]
+    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [])
+
+  const handleBodyScroll = useCallback(() => {
+    if (Date.now() < programmaticScrollUntilRef.current) return
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    const containerTop = container.getBoundingClientRect().top
+    const candidates: Array<{ id: EditModalSectionId; el: HTMLElement | null }> = [
+      { id: 'client', el: clientSectionRef.current },
+      { id: 'financial', el: financialSectionRef.current },
+      { id: 'status', el: statusSectionRef.current },
+      { id: 'notes', el: notesSectionRef.current },
+    ]
+
+    // If scrolled right to the bottom, highlight "Qo'shimcha"
+    const nearBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight < 24
+    if (nearBottom) {
+      setActiveSection('notes')
+      return
+    }
+
+    let current: EditModalSectionId = 'client'
+    for (const item of candidates) {
+      if (!item.el) continue
+      const offset = item.el.getBoundingClientRect().top - containerTop
+      if (offset <= 96) {
+        current = item.id
+      }
+    }
+    setActiveSection(current)
+  }, [])
+
+  if (!open || !client) return null
+
+  const alreadyCompleted =
+    client.status === 'completed' ||
+    client.payment_status === 'completed' ||
+    client.payment_status === 'paid' ||
+    client.workflow_stage === 'completed'
+
+  const canEditIncome = canManage && (isSuperAdmin || !alreadyCompleted)
+  const canEditExpenses = canManage && isSuperAdmin
+
+  // Centralized financial calculations (single source of truth via commission.ts)
+  const rawKirim = parseNumericInput(kirimStr)
+  const financials = computeEditModalFinancials(rawKirim, expenseItems)
 
   const handleKirimChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value.replace(/\D/g, '')
-    setKirimStr(val ? parseInt(val, 10).toLocaleString('uz-UZ') : '0')
-  }
-
-  const handleChiqimChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value.replace(/\D/g, '')
-    setChiqimStr(val ? parseInt(val, 10).toLocaleString('uz-UZ') : '0')
+    const numeric = parseNumericInput(e.target.value)
+    setKirimStr(formatGroupedNumber(numeric))
   }
 
   const addKirimAmount = (delta: number) => {
     const next = Math.max(0, rawKirim + delta)
-    setKirimStr(next.toLocaleString('uz-UZ'))
+    setKirimStr(formatGroupedNumber(next))
+  }
+
+  const resetKirim = () => {
+    setKirimStr('0')
+  }
+
+  const handleExpenseAmountChange = (id: string, amount: number) => {
+    setExpenseItems((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, amount } : item))
+    )
+  }
+
+  const handleExpenseLabelChange = (id: string, label: string) => {
+    setExpenseItems((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, label } : item))
+    )
+  }
+
+  const handleAddExpenseItem = () => {
+    setExpenseItems((prev) => [...prev, createCustomExpenseItem(prev.length)])
+  }
+
+  const handleRemoveExpenseItem = (id: string) => {
+    setExpenseItems((prev) => {
+      const remaining = prev.filter((item) => item.id !== id)
+      return remaining.length > 0 ? remaining : prev
+    })
+  }
+
+  const handleApplyDutyPreset = (dutyAmount: number) => {
+    setExpenseItems((prev) => {
+      const hasDuty = prev.some((item) => item.kind === 'duty')
+      if (hasDuty) {
+        return prev.map((item) =>
+          item.kind === 'duty' ? { ...item, amount: dutyAmount } : item
+        )
+      }
+      return [
+        ...prev,
+        { id: 'state-duty', label: 'Davlat boji', amount: dutyAmount, kind: 'duty' },
+      ]
+    })
+  }
+
+  const handleResetAllExpenses = () => {
+    setExpenseItems([
+      { id: 'base-cost', label: 'Tannarx (asosiy xarajat)', amount: 0, kind: 'base' },
+      { id: 'state-duty', label: 'Davlat boji', amount: 0, kind: 'duty' },
+    ])
   }
 
   const handleServiceSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -101,27 +285,43 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
     setServiceType(selectedName)
     const match = servicesList.find((s) => s.name === selectedName)
     if (match) {
-      // Suggest applying default prices if current is 0
-      if (rawKirim === 0 && match.kirim > 0) {
-        setKirimStr(match.kirim.toLocaleString('uz-UZ'))
+      if (canEditIncome && rawKirim === 0 && match.kirim > 0) {
+        setKirimStr(formatGroupedNumber(match.kirim))
       }
-      if (rawChiqim === 0 && match.chiqim > 0) {
-        setChiqimStr(match.chiqim.toLocaleString('uz-UZ'))
+      if (canEditExpenses && financials.cost === 0 && match.chiqim > 0) {
+        setExpenseItems((prev) =>
+          prev.map((item) =>
+            item.kind === 'base' ? { ...item, amount: match.chiqim } : item
+          )
+        )
       }
     }
   }
 
   const applyDefaultServiceRates = () => {
     const match = servicesList.find((s) => s.name === serviceType)
-    if (match) {
-      setKirimStr(match.chiqim !== undefined ? match.kirim.toLocaleString('uz-UZ') : '0')
-      setChiqimStr(match.chiqim !== undefined ? match.chiqim.toLocaleString('uz-UZ') : '0')
-      toast.success(`"${match.name}" xizmati rasmiy tariflari yuklandi`)
+    if (!match) return
+
+    if (canEditIncome) {
+      setKirimStr(formatGroupedNumber(match.kirim || 0))
     }
+    if (canEditExpenses) {
+      setExpenseItems([
+        {
+          id: 'base-cost',
+          label: 'Tannarx (asosiy xarajat)',
+          amount: match.chiqim || 0,
+          kind: 'base',
+        },
+        { id: 'state-duty', label: 'Davlat boji', amount: 0, kind: 'duty' },
+      ])
+    }
+    toast.success(`"${match.name}" xizmati rasmiy tariflari yuklandi`)
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault()
+    if (saving) return
 
     if (!canManage) {
       toast.error("Siz faqat o'zingiz biriktirilgan arizalarni tahrirlay olasiz!")
@@ -130,24 +330,29 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
 
     if (!firstName.trim()) {
       toast.error('Mijoz ismini kiritish majburiy!')
+      scrollToSection('client')
       return
     }
 
     setSaving(true)
     try {
-      const finalChiqim = isSuperAdmin ? rawChiqim : (Number(client.service_cost) || 0)
-      const computedNetProfit = Math.max(0, rawKirim - finalChiqim)
-      const computedManagerCommission = Math.round(computedNetProfit * 0.40)
+      const finalKirim = canEditIncome
+        ? financials.revenue
+        : Number(client.service_price ?? client.amount ?? 0)
+      const finalChiqim = isSuperAdmin
+        ? financials.cost
+        : Number(client.service_cost || 0)
 
-      const alreadyCompleted =
-        client.status === 'completed' ||
-        client.payment_status === 'completed' ||
-        client.workflow_stage === 'completed'
+      const verifiedSummary = computeEditModalFinancials(finalKirim, [
+        { id: 'total', label: 'Total', amount: finalChiqim, kind: 'base' },
+      ])
 
       const safeStatus: ClientStatus = alreadyCompleted
         ? 'completed'
         : status === 'completed'
-        ? (client.status === 'completed' ? 'pending' : client.status)
+        ? client.status === 'completed'
+          ? 'pending'
+          : client.status
         : status
 
       const safePaymentStatus: PaymentStatus = alreadyCompleted
@@ -156,17 +361,28 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
         ? 'pending'
         : paymentStatus
 
+      const financialPayload: Partial<Client> =
+        isSuperAdmin || !alreadyCompleted
+          ? {
+              service_price: verifiedSummary.revenue,
+              amount: verifiedSummary.revenue,
+              service_cost: verifiedSummary.cost,
+              net_profit: verifiedSummary.netProfit,
+              ...(isSuperAdmin
+                ? {
+                    manager_commission_amount: verifiedSummary.managerCommission,
+                    manager_commission_rate: 40,
+                  }
+                : {}),
+            }
+          : {}
+
       const cleanData: Partial<Client> = {
         first_name: firstName.trim(),
         last_name: lastName.trim() || '',
         phone: phone.trim() || null,
         service_type: serviceType.trim() || null,
-        service_price: rawKirim,
-        amount: rawKirim,
-        service_cost: finalChiqim,
-        net_profit: computedNetProfit,
-        manager_commission_amount: computedManagerCommission,
-        manager_commission_rate: 40,
+        ...financialPayload,
         ...(isSuperAdmin
           ? {
               status: safeStatus,
@@ -182,26 +398,37 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
         data: cleanData,
       })
 
-      // Log activity
+      // Persist itemized expense labels locally once Firestore save succeeds
+      if (isSuperAdmin) {
+        saveExpenseBreakdownCache(client.id, expenseItems)
+      }
+
+      // Log activity in Firestore
       try {
         await addDoc(collection(db, 'activity_logs'), {
           user_id: profile?.id || (user as any)?.uid || '',
-          manager_id: (isSuperAdmin ? assignedTo : client.assigned_to) || client.created_by || null,
+          manager_id:
+            (isSuperAdmin ? assignedTo : client.assigned_to) || client.created_by || null,
           action: 'update',
           entity_type: 'client',
           entity_id: client.id,
-          description: `Ariza moliyaviy ma'lumotlari tahrirlandi: ${firstName} ${lastName} (Kirim: ${formatUzbekCurrency(rawKirim)}, Chiqim: ${formatUzbekCurrency(rawChiqim)})`,
+          description: `Ariza moliyaviy ma'lumotlari tahrirlandi: ${firstName.trim()} ${lastName.trim()} (Kirim: ${formatUzbekCurrency(verifiedSummary.revenue)}, Chiqim: ${formatUzbekCurrency(verifiedSummary.cost)})`,
           created_at: new Date().toISOString(),
         })
-      } catch (e) {}
+      } catch {
+        // Non-blocking audit log write
+      }
 
-      toast.success(`Ariza muvaffaqiyatli saqlandi! Kirim: ${formatUzbekCurrency(rawKirim)}, Chiqim: ${formatUzbekCurrency(rawChiqim)}`)
+      toast.success(
+        `Ariza muvaffaqiyatli saqlandi! Kirim: ${formatUzbekCurrency(verifiedSummary.revenue)}, Chiqim: ${formatUzbekCurrency(verifiedSummary.cost)}`
+      )
+
       if (onSaved) {
         onSaved(updated)
       }
       onClose()
     } catch (err: any) {
-      toast.error(err.message || "Arizani saqlashda xatolik ro'y berdi")
+      toast.error(err?.message || "Arizani saqlashda xatolik ro'y berdi")
     } finally {
       setSaving(false)
     }
@@ -210,381 +437,206 @@ export default function EditClientModal({ open, onClose, client, onSaved }: Edit
   const matchedService = servicesList.find((s) => s.name === serviceType)
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Arizani Tahrirlash (Kirim & Chiqim sozlamalari)"
-      size="lg"
-      footer={
-        <div className="flex items-center justify-between w-full">
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn-secondary text-xs"
-            disabled={saving}
-          >
-            Bekor qilish
-          </button>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-application-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6"
+    >
+      {/* Backdrop */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-slate-950/55 backdrop-blur-[3px] transition-opacity"
+        onClick={() => {
+          if (!saving) onClose()
+        }}
+      />
+
+      {/* Modal Container */}
+      <div className="edit-application-modal-root relative flex max-h-[94vh] sm:max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-[22px] border border-indigo-100/90 bg-[#F5F6FC] text-slate-900 shadow-[0_24px_64px_-16px_rgba(30,27,75,0.35)]">
+        {/* STICKY HEADER */}
+        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-indigo-100/80 bg-white px-5 py-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm shadow-indigo-500/25">
+              <SquarePen size={20} strokeWidth={2} />
+            </div>
+            <div className="min-w-0">
+              <h2
+                id="edit-application-modal-title"
+                className="truncate text-base sm:text-lg font-extrabold tracking-tight text-slate-900"
+              >
+                Arizani Tahrirlash
+              </h2>
+              <p className="truncate text-xs sm:text-[13px] text-slate-500">
+                Kirim, chiqim, foyda va ariza ma&apos;lumotlarini yangilash
+              </p>
+            </div>
+          </div>
 
           <button
             type="button"
-            onClick={handleSubmit}
+            disabled={saving}
+            onClick={onClose}
+            aria-label="Modalni yopish"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/90 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <X size={18} />
+          </button>
+        </header>
+
+        {/* PINNED 4-SECTION NAVIGATION BAR */}
+        <nav
+          aria-label="Ariza bo'limlari"
+          className="shrink-0 border-b border-indigo-100/75 bg-[#F5F6FC] px-4 py-3 sm:px-6"
+        >
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 lg:gap-2.5">
+            {SECTION_TABS.map(({ id, step, label, fullLabel, Icon }) => {
+              const isActive = activeSection === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  title={fullLabel}
+                  aria-current={isActive ? 'step' : undefined}
+                  onClick={() => scrollToSection(id)}
+                  className={clsx(
+                    'flex min-h-[42px] items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs sm:text-[13px] font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
+                    isActive
+                      ? 'border-transparent bg-gradient-to-r from-[#5B47E0] to-[#6D28D9] text-white shadow-sm shadow-indigo-500/25'
+                      : 'border-slate-200/90 bg-white text-slate-700 shadow-2xs hover:border-indigo-300 hover:text-indigo-700'
+                  )}
+                >
+                  <Icon
+                    size={15}
+                    className={clsx(
+                      'shrink-0',
+                      isActive ? 'text-white' : 'text-slate-500'
+                    )}
+                  />
+                  <span className="truncate">
+                    {step}. {label}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </nav>
+
+        {/* SCROLLABLE FORM CONTENT */}
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleBodyScroll}
+          className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5"
+        >
+          <form
+            id="edit-application-form"
+            onSubmit={handleSubmit}
+            className="space-y-5"
+          >
+            {/* Permission warning if user cannot manage this record */}
+            {!canManage && (
+              <div
+                role="alert"
+                className="flex items-center gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs sm:text-sm font-medium text-rose-700"
+              >
+                <AlertCircle size={17} className="shrink-0 text-rose-600" />
+                <span>
+                  Siz faqat o&apos;zingiz kiritgan yoki sizga biriktirilgan arizalarni
+                  tahrirlay olasiz.
+                </span>
+              </div>
+            )}
+
+            {/* Section 1: Client Information */}
+            <ClientInfoSection
+              sectionRef={clientSectionRef}
+              firstName={firstName}
+              lastName={lastName}
+              phone={phone}
+              serviceType={serviceType}
+              servicesList={servicesList}
+              matchedService={matchedService}
+              disabled={!canManage}
+              onFirstNameChange={setFirstName}
+              onLastNameChange={setLastName}
+              onPhoneChange={setPhone}
+              onServiceSelect={handleServiceSelect}
+              onApplyDefaultRates={applyDefaultServiceRates}
+            />
+
+            {/* Section 2: Financial Accounting (Kirim, Chiqim, Profit Distribution) */}
+            <FinancialAccountingSection
+              sectionRef={financialSectionRef}
+              kirimStr={kirimStr}
+              expenseItems={expenseItems}
+              financials={financials}
+              isSuperAdmin={isSuperAdmin}
+              canEditIncome={canEditIncome}
+              canEditExpenses={canEditExpenses}
+              onKirimChange={handleKirimChange}
+              onAddKirimAmount={addKirimAmount}
+              onResetKirim={resetKirim}
+              onExpenseAmountChange={handleExpenseAmountChange}
+              onExpenseLabelChange={handleExpenseLabelChange}
+              onAddExpenseItem={handleAddExpenseItem}
+              onRemoveExpenseItem={handleRemoveExpenseItem}
+              onApplyDutyPreset={handleApplyDutyPreset}
+              onResetAllExpenses={handleResetAllExpenses}
+            />
+
+            {/* Sections 3 & 4: Application Status, Assignment & Additional Notes */}
+            <ApplicationDetailsSection
+              statusSectionRef={statusSectionRef}
+              notesSectionRef={notesSectionRef}
+              client={client}
+              profiles={profiles}
+              isSuperAdmin={isSuperAdmin}
+              canManage={canManage}
+              alreadyCompleted={alreadyCompleted}
+              status={status}
+              paymentStatus={paymentStatus}
+              assignedTo={assignedTo}
+              notes={notes}
+              onStatusChange={setStatus}
+              onPaymentStatusChange={setPaymentStatus}
+              onAssignedToChange={setAssignedTo}
+              onNotesChange={setNotes}
+            />
+          </form>
+        </div>
+
+        {/* STICKY VISUALLY SEPARATED FOOTER */}
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-indigo-100/90 bg-white px-5 py-3.5 sm:px-6 sm:py-4">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200/95 bg-white px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 shadow-2xs transition-all hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <X size={16} />
+            <span>Bekor qilish</span>
+          </button>
+
+          <button
+            type="submit"
+            form="edit-application-form"
             disabled={saving || !canManage}
             className={clsx(
-              "px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 text-white shadow-sm transition-all",
+              'inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2',
               saving || !canManage
-                ? "bg-neutral-400 cursor-not-allowed"
-                : "bg-emerald-600 hover:bg-emerald-700 active:scale-95"
+                ? 'cursor-not-allowed bg-slate-400 shadow-none'
+                : 'bg-emerald-600 shadow-emerald-600/25 hover:bg-emerald-700 active:scale-[0.98]'
             )}
           >
-            {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-            <span>Bazaga Saqlash</span>
-          </button>
-        </div>
-      }
-    >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-        {/* Permission warning if cannot manage */}
-        {!canManage && (
-          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
-            <AlertCircle size={15} className="shrink-0 text-rose-600" />
-            <span>Siz faqat o'zingiz kiritgan yoki sizga biriktirilgan arizalarni tahrirlay olasiz.</span>
-          </div>
-        )}
-
-        {/* Client identity row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="label text-[11px] font-semibold text-neutral-700">Mijoz Ismi *</label>
-            <div className="relative">
-              <input
-                className="input pl-8"
-                placeholder="Ismni kiriting"
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                required
-              />
-              <User size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400" />
-            </div>
-          </div>
-
-          <div>
-            <label className="label text-[11px] font-semibold text-neutral-700">Familiyasi</label>
-            <input
-              className="input"
-              placeholder="Familiyasini kiriting"
-              value={lastName}
-              onChange={(e) => setLastName(e.target.value)}
-            />
-          </div>
-        </div>
-
-        {/* Phone & Service */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="label text-[11px] font-semibold text-neutral-700">Telefon raqami</label>
-            <div className="relative">
-              <input
-                className="input pl-8"
-                placeholder="+998 90 123 45 67"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-              />
-              <Phone size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400" />
-            </div>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="label mb-0 text-[11px] font-semibold text-neutral-700">Xizmat turi</label>
-              {matchedService && (matchedService.kirim > 0 || matchedService.chiqim > 0) && (
-                <button
-                  type="button"
-                  onClick={applyDefaultServiceRates}
-                  className="text-[10px] text-primary-600 hover:text-primary-800 font-semibold flex items-center gap-1 hover:underline"
-                >
-                  <Sparkles size={10} />
-                  <span>Tarifni yuklash</span>
-                </button>
-              )}
-            </div>
-            <select
-              className="input text-xs"
-              value={serviceType}
-              onChange={handleServiceSelect}
-            >
-              <option value="">-- Xizmatni tanlang yoki kiritilganini saqlang --</option>
-              {serviceType && !servicesList.some(s => s.name === serviceType) && (
-                <option value={serviceType}>{serviceType} (Mavjud)</option>
-              )}
-              {servicesList.map((srv) => (
-                <option key={srv.id} value={srv.name}>
-                  {srv.name} {srv.kirim > 0 ? `(${formatUzbekCurrency(srv.kirim)})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* FINANCIAL SECTION: KIRIM & CHIQIM */}
-        <div className="p-4 rounded-xl bg-neutral-50/80 border border-neutral-200/90 space-y-3.5">
-          <div className="flex items-center justify-between">
-            <h4 className="font-bold text-neutral-900 flex items-center gap-1.5 text-xs">
-              <DollarSign size={14} className="text-emerald-600" />
-              <span>Moliyaviy Hisob-Kitob (Kirim va Chiqim)</span>
-            </h4>
-            <span className="text-[11px] text-neutral-500">Menejer ulushi: <strong>40%</strong></span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {/* Kirim input */}
-            <div className="p-3 rounded-lg bg-white border border-emerald-200/90 shadow-2xs space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-[11px] font-bold text-emerald-800 flex items-center gap-1">
-                  <TrendingUp size={13} className="text-emerald-600" />
-                  <span>Kirim (Mijozdan to'lov)</span>
-                </label>
-                <span className="text-[10px] font-mono font-bold text-emerald-600">
-                  {formatUzbekCurrency(rawKirim)}
-                </span>
-              </div>
-
-              <div className="relative">
-                <input
-                  type="text"
-                  className="input font-mono font-bold text-sm text-emerald-700 pr-14"
-                  value={kirimStr}
-                  onChange={handleKirimChange}
-                  placeholder="0"
-                />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 font-medium text-xs">
-                  so'm
-                </span>
-              </div>
-
-              {/* Fast presets */}
-              <div className="flex items-center gap-1.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => addKirimAmount(50000)}
-                  className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-semibold border border-emerald-200"
-                >
-                  +50k
-                </button>
-                <button
-                  type="button"
-                  onClick={() => addKirimAmount(100000)}
-                  className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-semibold border border-emerald-200"
-                >
-                  +100k
-                </button>
-                <button
-                  type="button"
-                  onClick={() => addKirimAmount(500000)}
-                  className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-semibold border border-emerald-200"
-                >
-                  +500k
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setKirimStr('0')}
-                  className="px-2 py-1 rounded bg-neutral-100 hover:bg-neutral-200 text-neutral-600 text-[10px] font-semibold border border-neutral-300 ml-auto"
-                >
-                  0
-                </button>
-              </div>
-            </div>
-
-            {/* Chiqim input */}
-            {/* Chiqim input */}
-            <div className="p-3 rounded-lg bg-white border border-rose-200/90 shadow-2xs space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-[11px] font-bold text-rose-800 flex items-center gap-1">
-                  <TrendingDown size={13} className="text-rose-600" />
-                  <span>Chiqim (Tannarx / Davlat boji)</span>
-                  {!isSuperAdmin ? (
-                    <span className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 font-bold ml-1">
-                      <Lock size={9} /> Qotirilgan
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 font-bold ml-1">
-                      Super Admin
-                    </span>
-                  )}
-                </label>
-                <span className="text-[10px] font-mono font-bold text-rose-600">
-                  {formatUzbekCurrency(rawChiqim)}
-                </span>
-              </div>
-
-              <div className="relative">
-                <input
-                  type="text"
-                  disabled={!isSuperAdmin}
-                  className={clsx(
-                    "input font-mono font-bold text-sm text-rose-700 pr-14 transition-colors",
-                    !isSuperAdmin && "bg-neutral-100 text-neutral-600 cursor-not-allowed select-none opacity-90"
-                  )}
-                  value={chiqimStr}
-                  onChange={handleChiqimChange}
-                  placeholder="0"
-                />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 font-medium text-xs">
-                  so'm
-                </span>
-              </div>
-
-              {/* Chiqim presets / notice */}
-              {isSuperAdmin ? (
-                <div className="flex items-center gap-1.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setChiqimStr('0')}
-                    className="px-2 py-1 rounded bg-neutral-50 hover:bg-neutral-100 text-neutral-700 text-[10px] font-semibold border border-neutral-200"
-                  >
-                    0 so'm (Chiqimsiz)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChiqimStr('11 124')}
-                    className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-semibold border border-rose-200"
-                    title="Sudlanmaganlik davlat boji"
-                  >
-                    11 124
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChiqimStr('7 416')}
-                    className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-semibold border border-rose-200"
-                    title="Narkologiya davlat boji"
-                  >
-                    7 416
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1 text-[10px] text-amber-700 pt-0.5">
-                  <Lock size={10} className="shrink-0 text-amber-600" />
-                  <span>Chiqim summasi faqat Super Admin tomonidan kiritiladi va o'zgartirilmaydigan qilib qotirilgan.</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Real-time Calculation Breakdown Banner */}
-          <div className="p-3 rounded-lg bg-gradient-to-r from-emerald-50 via-teal-50 to-indigo-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold">
-                💰
-              </div>
-              <div>
-                <p className="text-[10px] uppercase font-bold text-emerald-800 tracking-wider">Sof Foyda (Kirim - Chiqim)</p>
-                <p className="text-sm font-black text-emerald-950 font-mono">
-                  {formatUzbekCurrency(netProfit)}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-4 text-xs font-medium">
-              <div className="text-right">
-                <span className="text-[10px] text-amber-800 font-bold block">👔 Menejer Ulushi (40%)</span>
-                <span className="text-xs font-bold text-amber-900 font-mono">
-                  {formatUzbekCurrency(managerCommission)}
-                </span>
-              </div>
-              <div className="h-6 w-px bg-emerald-200" />
-              <div className="text-right">
-                <span className="text-[10px] text-indigo-800 font-bold block">🏢 Firma Ulushi (60%)</span>
-                <span className="text-xs font-bold text-indigo-900 font-mono">
-                  {formatUzbekCurrency(companyShare)}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Statuses & Assignment */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label className="label text-[11px] font-semibold text-neutral-700">Ariza Holati</label>
-            <select
-              className="input text-xs disabled:bg-neutral-100 disabled:text-neutral-600 disabled:cursor-not-allowed"
-              disabled={!isSuperAdmin || client.status === 'completed' || client.payment_status === 'completed'}
-              value={status}
-              onChange={(e) => setStatus(e.target.value as ClientStatus)}
-            >
-              <option value="pending">Kutilmoqda</option>
-              <option value="active">Faol</option>
-              {(client.status === 'completed' || client.payment_status === 'completed') && (
-                <option value="completed">Yakunlandi (Tasdiqlangan)</option>
-              )}
-              <option value="inactive">Nofaol</option>
-            </select>
-            {!isSuperAdmin && (
-              <p className="text-[10px] text-amber-700 mt-1 flex items-center gap-1">
-                <Lock size={10} />
-                <span>Ariza holatini faqat Super Admin o&apos;zgartira oladi</span>
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label className="label text-[11px] font-semibold text-neutral-700">To&apos;lov Holati</label>
-            <select
-              className="input text-xs disabled:bg-neutral-100 disabled:text-neutral-600 disabled:cursor-not-allowed"
-              disabled={!isSuperAdmin || (client.status !== 'completed' && client.payment_status !== 'completed')}
-              value={paymentStatus}
-              onChange={(e) => setPaymentStatus(e.target.value as PaymentStatus)}
-            >
-              <option value="pending">To&apos;lov kutilmoqda</option>
-              {(client.status === 'completed' || client.payment_status === 'completed') && (
-                <option value="paid">To&apos;langan (Tasdiqlangan)</option>
-              )}
-            </select>
-            {client.status !== 'completed' && client.payment_status !== 'completed' && (
-              <p className="text-[10px] text-amber-700 mt-1 flex items-center gap-1">
-                <Lock size={10} />
-                <span>To&apos;lov faqat Super Admin tasdig&apos;i bilan yakunlanadi</span>
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label className="label text-[11px] font-semibold text-neutral-700">Mas'ul Menejer</label>
-            {isSuperAdmin ? (
-              <select
-                className="input text-xs"
-                value={assignedTo}
-                onChange={(e) => setAssignedTo(e.target.value)}
-              >
-                <option value="">Tanlanmagan</option>
-                {profiles.map((p: Profile) => (
-                  <option key={p.id} value={p.id}>
-                    {p.full_name} ({p.role})
-                  </option>
-                ))}
-              </select>
+            {saving ? (
+              <Loader2 size={16} className="animate-spin" />
             ) : (
-              <input
-                disabled
-                className="input text-xs bg-neutral-100 text-neutral-600 cursor-not-allowed"
-                value={client.manager_name || client.creator_name || profiles.find((p: Profile) => p.id === client.assigned_to)?.full_name || 'Menejer'}
-              />
+              <Save size={16} />
             )}
-          </div>
-        </div>
-
-        {/* Notes */}
-        <div>
-          <label className="label text-[11px] font-semibold text-neutral-700">Izohlar / Qo'shimcha ma'lumot</label>
-          <textarea
-            rows={2}
-            className="input text-xs resize-none"
-            placeholder="Ariza bo'yicha qo'shimcha izoh..."
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
-        </div>
-      </form>
-    </Modal>
+            <span>{saving ? 'Saqlanmoqda...' : 'Bazaga Saqlash'}</span>
+          </button>
+        </footer>
+      </div>
+    </div>
   )
 }

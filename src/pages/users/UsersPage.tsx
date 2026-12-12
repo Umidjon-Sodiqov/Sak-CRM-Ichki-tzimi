@@ -34,7 +34,11 @@ import EmployeeRecoveryModal from '../../components/managers/EmployeeRecoveryMod
 import { buildManagersDashboardData } from '../../components/managers/managerTypes'
 import type { Profile, UserRole } from '../../types'
 
-export default function UsersPage() {
+interface UsersPageProps {
+  pageTitle?: string
+}
+
+export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps = {}) {
   const { t } = useI18n()
   const [searchParams, setSearchParams] = useSearchParams()
   const { profile: currentProfile, user: currentUser, sendPasswordResetCode } = useAuth()
@@ -125,8 +129,9 @@ export default function UsersPage() {
     if (queryManagerId) {
       setDrawerManagerId(queryManagerId)
       setDrawerDismissed(false)
-      searchParams.delete('manager')
-      setSearchParams(searchParams, { replace: true })
+      const nextParams = new URLSearchParams(searchParams)
+      nextParams.delete('manager')
+      setSearchParams(nextParams, { replace: true })
       return
     }
 
@@ -459,7 +464,7 @@ export default function UsersPage() {
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-lg font-extrabold text-[#151A35] dark:text-white tracking-tight font-display">
-            Menejerlar
+            {pageTitle}
           </h1>
         </div>
 

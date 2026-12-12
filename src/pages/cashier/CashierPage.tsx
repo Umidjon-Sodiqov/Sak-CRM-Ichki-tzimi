@@ -5,7 +5,7 @@ import {
   DollarSign, CheckCircle2, ArrowDownRight, Search, Sparkles, Printer,
   Wallet, Receipt, Plus, Trash2, Award, Calendar, Lock, Edit3, Building
 } from 'lucide-react'
-import { collection, doc, getDocs, updateDoc, setDoc, onSnapshot, query, orderBy } from 'firebase/firestore'
+import { collection, doc, getDocs, updateDoc, setDoc, onSnapshot, query, orderBy, limit } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
 import { isSuperAdminUser, isSuperAdminOrAdmin } from '../../lib/authAccessControl'
@@ -42,11 +42,15 @@ import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import type { Client, Expense, ManagerPayout, PaymentType } from '../../types'
 
+interface CashierPageProps {
+  pageTitle?: string
+}
+
 export function CashRegisterPage() {
   return <CashierPage />
 }
 
-export default function CashierPage() {
+export default function CashierPage({ pageTitle }: CashierPageProps = {}) {
   const navigate = useNavigate()
   const { user, profile } = useAuth()
   const { data: profiles = [] } = useProfiles()
@@ -150,11 +154,23 @@ export default function CashierPage() {
     refetchOnWindowFocus: false,
   })
 
-  // Realtime subscription for instant updates on clients table
+  const soundEnabledRef = useRef(soundEnabled)
   useEffect(() => {
-    if (!user || !profile || !isPrivilegedFinance) return
+    soundEnabledRef.current = soundEnabled
+  }, [soundEnabled])
+
+  const getManagerRef = useRef(getManager)
+  useEffect(() => {
+    getManagerRef.current = getManager
+  }, [getManager])
+
+  const userUid = (user as any)?.uid || ''
+
+  // Realtime subscription for instant updates on clients table (bounded & stable across re-renders)
+  useEffect(() => {
+    if (!userUid || !isPrivilegedFinance) return
     let isFirst = true
-    const q = query(collection(db, 'clients'), orderBy('created_at', 'desc'))
+    const q = query(collection(db, 'clients'), orderBy('created_at', 'desc'), limit(500))
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
@@ -173,8 +189,8 @@ export default function CashierPage() {
 
             // Only trigger notifications for TODAY'S pending items
             if ((newClient.status === 'pending' || newClient.payment_status === 'pending') && isClientToday(newClient.created_at)) {
-              if (soundEnabled) soundNotifier.playNewOrderSound()
-              const mgrInfo = getManager(newClient)
+              if (soundEnabledRef.current) soundNotifier.playNewOrderSound()
+              const mgrInfo = getManagerRef.current(newClient)
               toast.custom(
                 (t) => (
                   <div
@@ -219,7 +235,7 @@ export default function CashierPage() {
       bc.onmessage = (msg) => {
         if (msg.data?.type === 'NEW_CLIENT') {
           qc.invalidateQueries({ queryKey: ['cashier-clients'] })
-          if (soundEnabled) soundNotifier.playNewOrderSound()
+          if (soundEnabledRef.current) soundNotifier.playNewOrderSound()
         } else if (msg.data?.type === 'PAYMENT_CONFIRMED') {
           qc.invalidateQueries({ queryKey: ['cashier-clients'] })
         }
@@ -230,7 +246,7 @@ export default function CashierPage() {
       unsubscribe()
       if (bc) bc.close()
     }
-  }, [user, qc, soundEnabled, getManager])
+  }, [userUid, isPrivilegedFinance, qc])
 
   // Detect new pending items for sound notification (only today's pending items)
   useEffect(() => {
@@ -563,6 +579,7 @@ export default function CashierPage() {
     <div className="space-y-5">
       {/* Main Purple Gradient Header Banner */}
       <CashRegisterHeader
+        sectionLabel={pageTitle}
         soundPreset={soundPreset}
         onChangeSoundPreset={(newPreset) => {
           setSoundPreset(newPreset)

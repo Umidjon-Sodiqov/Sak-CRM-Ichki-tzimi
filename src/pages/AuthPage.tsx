@@ -16,13 +16,21 @@ const signInSchema = z.object({
 type SignInForm = z.infer<typeof signInSchema>;
 
 function getAuthErrorMessage(message: string) {
-  if (message === "Invalid login credentials" || message.includes("auth/invalid-credential")) {
+  const lower = (message || "").toLowerCase();
+  if (
+    message === "Invalid login credentials" ||
+    lower.includes("auth/invalid-credential") ||
+    lower.includes("auth/wrong-password") ||
+    lower.includes("auth/user-not-found") ||
+    lower.includes("auth/invalid-email") ||
+    lower.includes("firebase")
+  ) {
     return "Login yoki parol noto'g'ri";
   }
   if (message === "Email not confirmed") {
     return "Email tasdiqlanmagan. Iltimos, emailingizdagi tasdiqlash xatini tekshiring.";
   }
-  if (message.toLowerCase().includes("rate limit") || message.toLowerCase().includes("too-many-requests")) {
+  if (lower.includes("rate limit") || lower.includes("too-many-requests")) {
     return "Juda ko'p urinish bo'ldi. Biroz kutib qayta urinib ko'ring.";
   }
   return message;

@@ -23,6 +23,7 @@ export function useDailySettlements() {
   const [localSettlements, setLocalSettlements] = useState<Record<string, DailySettlement>>(getLocalDailySettlements)
   const staffId = profile?.id || (user as any)?.uid || ''
   const isPrivileged = isSuperAdminOrAdmin(profile, user?.email) || profile?.role === 'cashier'
+  const hasSession = Boolean(user && profile)
 
   // Listen to Firestore real-time updates and custom window events
   useEffect(() => {
@@ -33,7 +34,7 @@ export function useDailySettlements() {
 
     window.addEventListener('crm_settlements_changed', handleLocalChange)
 
-    if (!user || !profile) {
+    if (!hasSession) {
       return () => {
         window.removeEventListener('crm_settlements_changed', handleLocalChange)
       }
@@ -87,7 +88,7 @@ export function useDailySettlements() {
         }
       }
     }
-  }, [queryClient, user, profile, staffId, isPrivileged])
+  }, [queryClient, hasSession, staffId, isPrivileged])
 
   const { data: settlements = localSettlements, isLoading, refetch } = useQuery({
     queryKey: ['daily_settlements', staffId, isPrivileged],

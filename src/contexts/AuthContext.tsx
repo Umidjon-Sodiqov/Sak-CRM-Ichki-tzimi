@@ -441,7 +441,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         )
 
         if (!prof || prof.is_active === false || prof.deleted_at || prof.is_deleted) {
-          toast.error("Sizning hisobingiz faol emas, bloklangan yoki Firebase Auth bilan bog'lanmagan.")
+          toast.error("Sizning hisobingiz faol emas yoki bloklangan.")
           await fbSignOut(auth)
           setUser(null)
           setProfile(null)
@@ -493,7 +493,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (code === 'auth/user-disabled') {
         return { error: new Error("Sizning hisobingiz bloklangan.") }
       }
-      return { error: new Error("Login yoki parol noto'g'ri, yoki hisob Firebase Authentication'da faollashtirilmagan.") }
+      return { error: new Error("Login yoki parol noto'g'ri") }
     }
 
     const prof = await fetchProfile(

@@ -1,4 +1,5 @@
-import { NavLink, useNavigate } from 'react-router-dom'
+import React, { useMemo, useState, useCallback } from 'react'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   Home, Users, Archive, FileText, Settings, UserCog,
   ShieldCheck, ScrollText, X, ChevronLeft, ChevronRight, BarChart2,
@@ -10,9 +11,13 @@ import { useCompany } from '../../contexts/CompanyContext'
 import { useClients } from '../../hooks/useClients'
 import { computeManagerCommissions } from '../../lib/commission'
 import { formatUzbekCurrency } from '../../lib/services'
-import { isSuperAdminUser } from '../../lib/authAccessControl'
+import {
+  getVisibleSidebarItems,
+  resolveRoutePermissions,
+  type CrmRouteKey,
+} from '../../lib/routesConfig'
+import { prefetchRoute } from '../../lib/lazyWithRetry'
 import ManagerProfileModal from '../modals/ManagerProfileModal'
-import { useMemo, useState } from 'react'
 import { isSafeToday } from '../../lib/dateUtils'
 import clsx from 'clsx'
 
@@ -23,12 +28,37 @@ interface SidebarProps {
   onToggleCollapse?: () => void
 }
 
-export default function Sidebar({ open, mobileOpen, onCloseMobile, onToggleCollapse }: SidebarProps) {
+const ROUTE_ICONS: Record<CrmRouteKey, React.ElementType> = {
+  dashboard: Home,
+  cashier: CreditCard,
+  clients: Users,
+  client_detail: Users,
+  managers: Briefcase,
+  archive: Archive,
+  reports: BarChart2,
+  payments: Wallet,
+  documents: FileText,
+  flights: Plane,
+  drive: FileText,
+  notifications: FileText,
+  users: UserCog,
+  security: ShieldCheck,
+  audit_logs: ScrollText,
+  settings: Settings,
+}
+
+const Sidebar = React.memo(function Sidebar({
+  open,
+  mobileOpen,
+  onCloseMobile,
+  onToggleCollapse,
+}: SidebarProps) {
   const { t } = useI18n()
   const { profile, user, signOut } = useAuth()
   const { company } = useCompany()
   const { data: allClients = [] } = useClients({ status: 'all' })
   const navigate = useNavigate()
+  const location = useLocation()
   const [profileModalOpen, setProfileModalOpen] = useState(false)
 
   const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
@@ -36,10 +66,11 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile, onToggleColla
     return computeManagerCommissions(userId, profile?.full_name || '', allClients)
   }, [userId, profile?.full_name, allClients])
 
-  const isSuperAdmin = isSuperAdminUser(profile, user?.email)
-  const isAdmin = isSuperAdmin || profile?.role === 'admin'
-  const isCashier = profile?.role === 'cashier'
-  const canAccessCashier = isCashier || isSuperAdmin || isAdmin
+  const perms = useMemo(
+    () => resolveRoutePermissions(profile, user?.email),
+    [profile, user?.email]
+  )
+  const { isSuperAdmin } = perms
 
   const pendingCount = useMemo(
     () =>
@@ -51,32 +82,38 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile, onToggleColla
     [allClients]
   )
 
-  const navItems = [
-    { key: 'dashboard', path: '/', icon: Home, end: true, label: 'Bosh sahifa' },
-    ...(canAccessCashier
-      ? [{ key: 'cashier', path: '/cashier', icon: CreditCard, label: 'Kassa Terminali', badgeCount: pendingCount }]
-      : []),
-    { key: 'clients', path: '/clients', icon: Users, label: 'Mijozlar & Arizalar' },
-    ...(!isCashier
-      ? [{ key: 'managers', path: '/managers', icon: Briefcase, label: 'Menejerlar' }]
-      : []),
-    { key: 'archive', path: '/archive', icon: Archive, label: 'Arxiv' },
-    { key: 'reports', path: '/reports', icon: BarChart2, label: 'Hisobotlar' },
-    { key: 'payments', path: '/payments', icon: Wallet, label: "To'lovlar" },
-    { key: 'documents', path: '/documents', icon: FileText, label: 'Hujjatlar' },
-    { key: 'flights', path: '/flights', icon: Plane, label: 'Aviabiletlar' },
-  ]
+  const { mainItems, systemItems } = useMemo(() => getVisibleSidebarItems(perms), [perms])
 
-  const systemNavItems = [
-    ...(isAdmin
-      ? [
-          { key: 'users', path: '/users', icon: UserCog, label: 'Xodimlar & Rollar' },
-          { key: 'security', path: '/security', icon: ShieldCheck, label: 'Xavfsizlik markazi' },
-          { key: 'audit_logs', path: '/audit-logs', icon: ScrollText, label: 'Audit jurnali' },
-        ]
-      : []),
-    { key: 'settings', path: '/settings', icon: Settings, label: t('settings') || 'Sozlamalar' },
-  ]
+  const navItems = useMemo(
+    () =>
+      mainItems.map((item) => ({
+        ...item,
+        icon: ROUTE_ICONS[item.key] || Home,
+        badgeCount: item.key === 'cashier' ? pendingCount : undefined,
+      })),
+    [mainItems, pendingCount]
+  )
+
+  const systemNavItems = useMemo(
+    () =>
+      systemItems.map((item) => ({
+        ...item,
+        icon: ROUTE_ICONS[item.key] || Settings,
+        label: item.key === 'settings' ? t('settings') || item.label : item.label,
+      })),
+    [systemItems, t]
+  )
+
+  const handleNavClick = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>, targetPath: string) => {
+      onCloseMobile()
+      // Avoid redundant history entries on rapid double-clicks of the already active route
+      if (location.pathname === targetPath && !location.search) {
+        e.preventDefault()
+      }
+    },
+    [location.pathname, location.search, onCloseMobile]
+  )
 
   const roleLabel = isSuperAdmin
     ? 'Super Admin'
@@ -155,13 +192,16 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile, onToggleColla
       )}
 
       {/* Navigation Links */}
-      <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
+      <nav aria-label="Asosiy navigatsiya" className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
         {navItems.map((item) => (
           <NavLink
             key={item.path}
             to={item.path}
             end={item.end}
-            onClick={onCloseMobile}
+            data-nav-key={item.key}
+            onMouseEnter={() => prefetchRoute(item.path)}
+            onFocus={() => prefetchRoute(item.path)}
+            onClick={(e) => handleNavClick(e, item.path)}
             title={isCollapsed ? item.label : undefined}
             className={({ isActive }) =>
               clsx(
@@ -201,7 +241,11 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile, onToggleColla
           <NavLink
             key={item.path}
             to={item.path}
-            onClick={onCloseMobile}
+            end={item.end}
+            data-nav-key={item.key}
+            onMouseEnter={() => prefetchRoute(item.path)}
+            onFocus={() => prefetchRoute(item.path)}
+            onClick={(e) => handleNavClick(e, item.path)}
             title={isCollapsed ? item.label : undefined}
             className={({ isActive }) =>
               clsx(
@@ -356,12 +400,16 @@ export default function Sidebar({ open, mobileOpen, onCloseMobile, onToggleColla
         {renderSidebarContent(false)}
       </aside>
 
-      {/* Manager Profile & 40% Commissions Modal */}
-      <ManagerProfileModal
-        open={profileModalOpen}
-        onClose={() => setProfileModalOpen(false)}
-        targetProfileId={userId}
-      />
+      {/* Manager Profile & 40% Commissions Modal — mounted only when opened to avoid background Firestore reads */}
+      {profileModalOpen && (
+        <ManagerProfileModal
+          open={profileModalOpen}
+          onClose={() => setProfileModalOpen(false)}
+          targetProfileId={userId}
+        />
+      )}
     </>
   )
-}
+})
+
+export default Sidebar

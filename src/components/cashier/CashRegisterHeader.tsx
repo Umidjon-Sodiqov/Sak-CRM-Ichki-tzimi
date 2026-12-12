@@ -3,6 +3,7 @@ import { SoundPreset } from '../../lib/sound'
 import clsx from 'clsx'
 
 interface CashRegisterHeaderProps {
+  sectionLabel?: string
   soundPreset: SoundPreset
   onChangeSoundPreset: (preset: SoundPreset) => void
   soundEnabled: boolean
@@ -20,6 +21,7 @@ const SOUND_OPTIONS: { value: SoundPreset; label: string }[] = [
 ]
 
 export default function CashRegisterHeader({
+  sectionLabel,
   soundPreset,
   onChangeSoundPreset,
   soundEnabled,
@@ -44,7 +46,7 @@ export default function CashRegisterHeader({
         <div className="space-y-2 max-w-2xl">
           <div className="flex items-center flex-wrap gap-2 text-xs">
             <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-white/20 backdrop-blur-sm font-semibold text-white border border-white/15">
-              Kassa &amp; Moliyaviy Markaz
+              {sectionLabel || 'Kassa & Moliyaviy Markaz'}
             </span>
             <span className="text-white/80 font-medium flex items-center gap-1.5">
               <span aria-hidden="true" className="text-[10px]">▶</span>

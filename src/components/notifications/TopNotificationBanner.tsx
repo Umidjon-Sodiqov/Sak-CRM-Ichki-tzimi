@@ -1,19 +1,24 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Bell, Volume2 } from 'lucide-react'
-import { collection, query, orderBy, limit, onSnapshot } from 'firebase/firestore'
+import { collection, query, orderBy, limit, where, onSnapshot } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { useAuth } from '../../contexts/AuthContext'
+import { isSuperAdminOrAdmin } from '../../lib/authAccessControl'
 import type { Notification } from '../../types'
 import { soundNotifier } from '../../lib/sound'
 import { ToastCloseButton } from './GlobalToaster'
 
 export default function TopPushNotificationBanner() {
-  const { user } = useAuth()
+  const { user, profile } = useAuth()
   const [activeNotification, setActiveNotification] = useState<Notification | null>(null)
   const [permissionPrompt, setPermissionPrompt] = useState(false)
-  const [dismissedNotificationIds, setDismissedNotificationIds] = useState<Set<string>>(() => new Set())
+  const dismissedNotificationIdsRef = useRef<Set<string>>(new Set())
   const [isDismissed, setIsDismissed] = useState(false)
   const [isLeaving, setIsLeaving] = useState(false)
+
+  const authUid = (user as any)?.uid || ''
+  const staffId = profile?.id || authUid
+  const isAdmin = isSuperAdminOrAdmin(profile, user?.email)
 
   // Check Web Push Notification permission on mount
   useEffect(() => {
@@ -27,16 +32,14 @@ export default function TopPushNotificationBanner() {
     }
   }, [])
 
-  // Real-time listener for incoming push notifications at the top
+  // Real-time listener for incoming push notifications at the top (role-scoped, never churns on dismiss)
   useEffect(() => {
-    if (!user) return
+    if (!authUid || !staffId) return
 
     let isInitial = true
-    const q = query(
-      collection(db, 'notifications'),
-      orderBy('created_at', 'desc'),
-      limit(3)
-    )
+    const q = isAdmin
+      ? query(collection(db, 'notifications'), orderBy('created_at', 'desc'), limit(3))
+      : query(collection(db, 'notifications'), where('user_id', '==', staffId), limit(10))
 
     const unsubscribe = onSnapshot(
       q,
@@ -49,7 +52,7 @@ export default function TopPushNotificationBanner() {
         snapshot.docChanges().forEach((change) => {
           if (change.type === 'added') {
             const data = { id: change.doc.id, ...change.doc.data() } as Notification
-            if (!dismissedNotificationIds.has(data.id)) {
+            if (!dismissedNotificationIdsRef.current.has(data.id)) {
               setActiveNotification(data)
               setIsDismissed(false)
               soundNotifier.playNotificationSound()
@@ -61,7 +64,7 @@ export default function TopPushNotificationBanner() {
                     body: data.body,
                     icon: '/favicon.ico',
                   })
-                } catch (e) {}
+                } catch {}
               }
             }
           }
@@ -73,7 +76,7 @@ export default function TopPushNotificationBanner() {
     )
 
     return () => unsubscribe()
-  }, [user, dismissedNotificationIds])
+  }, [authUid, staffId, isAdmin])
 
   // Handle explicit dismissal via 'X' button (does NOT delete persistent Firestore notifications)
   const handleDismiss = () => {
@@ -83,7 +86,7 @@ export default function TopPushNotificationBanner() {
       setIsDismissed(true)
       setIsLeaving(false)
       if (closingId) {
-        setDismissedNotificationIds((prev) => new Set(prev).add(closingId))
+        dismissedNotificationIdsRef.current.add(closingId)
         setActiveNotification(null)
       }
       if (permissionPrompt) {
