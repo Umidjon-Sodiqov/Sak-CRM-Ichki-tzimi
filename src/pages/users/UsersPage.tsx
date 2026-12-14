@@ -65,6 +65,8 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
   const [linkTarget, setLinkTarget] = useState<Profile | null>(null)
   const [linkEmail, setLinkEmail] = useState('')
   const [linkPassword, setLinkPassword] = useState('')
+  const [linkManualUid, setLinkManualUid] = useState('')
+  const [deactivateDuplicates, setDeactivateDuplicates] = useState(false)
   const [showLinkPassword, setShowLinkPassword] = useState(false)
 
   const [createOpen, setCreateOpen] = useState(false)
@@ -250,15 +252,26 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
 
   const openLinkAuthModal = (p: Profile) => {
     if (!isSuperAdmin) {
-      toast.error("Faqat Super Admin xodimni Firebase Auth ga ulay oladi")
+      toast.error("Faqat Super Admin xodimni bazaga ulay oladi")
       return
     }
     const rawEmail = (p.email || '').trim().toLowerCase()
     // Never fabricate an email address; require Super Admin to enter a real verified email if missing/invalid
     const prefillEmail = isValidAuthEmail(rawEmail) ? rawEmail : ''
+    const hasDuplicate =
+      Boolean(prefillEmail) &&
+      profiles.some(
+        (other) =>
+          other.id !== p.id &&
+          !other.is_deleted &&
+          !other.deleted_at &&
+          (other.email || '').trim().toLowerCase() === prefillEmail
+      )
     setLinkTarget(p)
     setLinkEmail(prefillEmail)
-    setLinkPassword(generateStrongPassword())
+    setLinkPassword('')
+    setLinkManualUid('')
+    setDeactivateDuplicates(hasDuplicate)
     setShowLinkPassword(false)
   }
 
@@ -266,12 +279,13 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
     if (!linkTarget) return
     const cleanEmail = linkEmail.trim().toLowerCase()
     const cleanPass = linkPassword.trim()
+    const cleanUid = linkManualUid.trim()
     if (!isValidAuthEmail(cleanEmail)) {
-      toast.error("Email formati noto'g'ri (masalan: abduali@crm.uz ko'rinishida kiriting)")
+      toast.error("Email formati noto'g'ri (masalan: umidjon@crm.uz ko'rinishida kiriting)")
       return
     }
-    if (cleanPass.length < 6) {
-      toast.error("Vaqtinchalik parol kamida 6 ta belgidan iborat bo'lishi kerak")
+    if (!cleanUid && cleanPass.length < 6) {
+      toast.error("Parol kamida 6 ta belgidan iborat bo'lishi kerak (yoki mavjud UID kiriting)")
       return
     }
     try {
@@ -279,21 +293,25 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
         targetProfile: linkTarget,
         email: cleanEmail,
         tempPassword: cleanPass,
+        existingAuthUid: cleanUid || undefined,
+        deactivateDuplicates,
       })
-      setCreatedCredentials({
-        email: cleanEmail,
-        pass: cleanPass,
-        name: linkTarget.full_name,
-        role: linkTarget.role,
-        mode: 'linked',
-      })
-      toast.success(`${linkTarget.full_name} Firebase Authentication bilan muvaffaqiyatli bog'landi!`, {
+      if (cleanPass) {
+        setCreatedCredentials({
+          email: cleanEmail,
+          pass: cleanPass,
+          name: linkTarget.full_name,
+          role: linkTarget.role,
+          mode: 'linked',
+        })
+      }
+      toast.success(`${linkTarget.full_name} (${cleanEmail}) bazaga muvaffaqiyatli ulandi!`, {
         duration: 5000,
       })
       setLinkTarget(null)
       refetch()
     } catch (err: any) {
-      toast.error(err?.message || "Profilni Firebase Auth ga ulashda xatolik")
+      toast.error(err?.message || "Profilni bazaga ulashda xatolik")
     }
   }
 
@@ -698,11 +716,11 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
         </div>
       </Modal>
 
-      {/* Link Legacy Profile 1-by-1 to Firebase Auth Modal */}
+      {/* Link Legacy Profile 1-by-1 to Auth & Database Modal */}
       <Modal
         open={!!linkTarget}
         onClose={() => setLinkTarget(null)}
-        title={`Firebase Auth ga ulash: ${linkTarget?.full_name}`}
+        title={`Hisobni bazaga ulash: ${linkTarget?.full_name}`}
         size="md"
         footer={
           <>
@@ -719,7 +737,7 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
               ) : (
                 <Link2 size={14} />
               )}
-              <span>Firebase Auth ga ulash</span>
+              <span>Bazaga ulash</span>
             </button>
           </>
         }
@@ -727,7 +745,8 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
         <div className="space-y-4">
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 leading-relaxed">
             Mavjud profil ID (<strong>{linkTarget?.id.slice(0, 12)}...</strong>) va barcha eski mijozlar,
-            arizalar hamda 40% ulushlar to‘liq saqlanib qoladi.
+            arizalar hamda 40% ulushlar to‘liq saqlanib qoladi. Agar email tizimda allaqachon ro‘yxatdan
+            o‘tgan bo‘lsa, uning amaldagi parolini kiriting — hisob avtomatik ulanadi.
           </div>
 
           {linkTarget?.email && !isValidAuthEmail(linkTarget.email) && (
@@ -737,19 +756,44 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
             </div>
           )}
 
+          {linkTarget &&
+            isValidAuthEmail(linkEmail) &&
+            profiles.some(
+              (other) =>
+                other.id !== linkTarget.id &&
+                !other.is_deleted &&
+                !other.deleted_at &&
+                (other.email || '').trim().toLowerCase() === linkEmail.trim().toLowerCase()
+            ) && (
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deactivateDuplicates}
+                  onChange={(e) => setDeactivateDuplicates(e.target.checked)}
+                  className="mt-0.5 rounded text-amber-600"
+                />
+                <span>
+                  Ushbu email (<strong>{linkEmail.trim().toLowerCase()}</strong>) bilan dublikat profil
+                  topildi. Dublikat yozuvni nofaol qilib, ushbu asosiy profilni bazaga ulash.
+                </span>
+              </label>
+            )}
+
           <div>
             <label className="label font-bold text-neutral-800">Kirish Emaili *</label>
             <input
               className="input font-mono"
               value={linkEmail}
               onChange={(e) => setLinkEmail(e.target.value)}
-              placeholder="masalan: abduali@crm.uz"
+              placeholder="masalan: umidjon@crm.uz"
             />
           </div>
 
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="label font-bold text-neutral-800 mb-0">Vaqtinchalik parol (min 6 belgi) *</label>
+              <label className="label font-bold text-neutral-800 mb-0">
+                Parol (mavjud yoki yangi, min 6 belgi)
+              </label>
               <button
                 type="button"
                 onClick={() => setLinkPassword(generateStrongPassword())}
@@ -765,7 +809,7 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
                 type={showLinkPassword ? 'text' : 'password'}
                 value={linkPassword}
                 onChange={(e) => setLinkPassword(e.target.value)}
-                placeholder="Vaqtinchalik parol kiriting"
+                placeholder="Mavjud hisob paroli yoki yangi parol"
               />
               <button
                 type="button"
@@ -776,8 +820,21 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
               </button>
             </div>
             <p className="text-[11px] text-neutral-500 mt-1">
-              Ushbu parol faqat Firebase Auth hisobini yaratish uchun ishlatiladi va bazada ochiq holda saqlanmaydi.
+              Hisob yangi bo‘lsa shu parol bilan ochiladi; allaqachon mavjud bo‘lsa parol tekshirilib,
+              bazaga avtomatik ulanadi. Parol bazada ochiq holda saqlanmaydi.
             </p>
+          </div>
+
+          <div>
+            <label className="label font-bold text-neutral-800">
+              Yoki mavjud Auth UID (ixtiyoriy — parolsiz ulash uchun)
+            </label>
+            <input
+              className="input font-mono text-xs"
+              value={linkManualUid}
+              onChange={(e) => setLinkManualUid(e.target.value)}
+              placeholder="Bo'sh qoldiring (parol kiritilgan bo'lsa avtomatik aniqlanadi)"
+            />
           </div>
         </div>
       </Modal>
@@ -1004,6 +1061,7 @@ export default function UsersPage({ pageTitle = 'Menejerlar' }: UsersPageProps =
           clients={allClients}
           actorProfileId={currentUserId || ''}
           onEditProfile={(profile) => openEdit(profile)}
+          onLinkProfile={(profile) => openLinkAuthModal(profile)}
           onMigrationSuccess={() => {
             void refetch()
           }}

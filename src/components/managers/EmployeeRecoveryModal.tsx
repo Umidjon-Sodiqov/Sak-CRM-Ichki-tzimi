@@ -21,6 +21,7 @@ import {
   type RestoreEmployeeInPlaceResult,
 } from '../../lib/employeeRecovery'
 import { isValidMigrationEmail } from '../../lib/managerMigration'
+import { provisionFirebaseAuthUser } from '../../hooks/useProfiles'
 import type { UserRole } from '../../types'
 
 interface EmployeeRecoveryModalProps {
@@ -83,6 +84,7 @@ interface CandidateDraft {
   phone: string
   role: UserRole
   authUid: string
+  authPassword: string
 }
 
 export default function EmployeeRecoveryModal({
@@ -119,6 +121,7 @@ export default function EmployeeRecoveryModal({
             ? c.currentRole
             : 'manager') as UserRole,
           authUid: c.detectedAuthUid || '',
+          authPassword: '',
         }
       }
       setDrafts(initialDrafts)
@@ -161,6 +164,7 @@ export default function EmployeeRecoveryModal({
         phone: prev[profileId]?.phone ?? '',
         role: prev[profileId]?.role ?? 'manager',
         authUid: prev[profileId]?.authUid ?? '',
+        authPassword: prev[profileId]?.authPassword ?? '',
         ...patch,
       },
     }))
@@ -184,20 +188,36 @@ export default function EmployeeRecoveryModal({
 
     setRestoringId(candidate.profileId)
     try {
+      let resolvedAuthUid = draft.authUid.trim() || null
+      if (!resolvedAuthUid && draft.authPassword.trim().length > 0) {
+        if (draft.authPassword.trim().length < 6) {
+          toast.error("Parol kamida 6 ta belgidan iborat bo'lishi kerak.")
+          setRestoringId(null)
+          return
+        }
+        const provisioned = await provisionFirebaseAuthUser(draft.email, draft.authPassword.trim())
+        if (!provisioned.uid) {
+          toast.error(provisioned.error || "Hisob paroli tasdiqlanmadi yoki UID olinmadi.")
+          setRestoringId(null)
+          return
+        }
+        resolvedAuthUid = provisioned.uid
+      }
+
       const result = await restoreEmployeeInPlace({
         candidate,
         confirmedEmail: draft.email,
         confirmedFullName: draft.fullName,
         confirmedPhone: draft.phone || null,
         confirmedRole: draft.role,
-        confirmedAuthUid: draft.authUid.trim() || null,
+        confirmedAuthUid: resolvedAuthUid,
         actorProfileId,
         backupDownloaded: true,
       })
       setRestoreResults((prev) => ({ ...prev, [candidate.profileId]: result }))
       if (result.restored) {
         toast.success(
-          `${result.fullName} (${result.email}) asl profileId (${result.profileId}) bilan tiklandi!`,
+          `${result.fullName} (${result.email}) asl profileId (${result.profileId}) bilan tiklandi va ulandi!`,
           { duration: 5000 }
         )
         onRestored()
@@ -269,6 +289,28 @@ export default function EmployeeRecoveryModal({
           </button>
         </div>
 
+        {/* Quick lookup buttons */}
+        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+          <span className="text-neutral-500 font-semibold">Tezkor qidiruv:</span>
+          {[
+            { label: 'umidjon@crm.uz', value: 'umidjon@crm.uz' },
+            { label: 'rayxona@crm.uz', value: 'rayxona@crm.uz' },
+            { label: 'Barcha yashirilganlar', value: '' },
+          ].map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => {
+                setSearchQuery(preset.value)
+                void runInvestigation(preset.value)
+              }}
+              className="px-2.5 py-1 rounded-lg bg-neutral-100 hover:bg-indigo-50 hover:text-indigo-700 border border-neutral-200 font-semibold text-neutral-700 transition-colors"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
         {/* Info Banner */}
         <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 space-y-1">
           <p className="font-bold flex items-center gap-1.5">
@@ -336,6 +378,7 @@ export default function EmployeeRecoveryModal({
                   phone: c.suggestedPhone,
                   role: 'manager' as UserRole,
                   authUid: c.detectedAuthUid || '',
+                  authPassword: '',
                 }
                 const restoredInfo = restoreResults[c.profileId]
                 const isRestoring = restoringId === c.profileId
@@ -514,16 +557,33 @@ export default function EmployeeRecoveryModal({
                           </div>
                           <div>
                             <label className="block text-[11px] font-bold text-neutral-700 mb-1">
-                              Mavjud Firebase Auth UID
+                              Mavjud Auth UID (ixtiyoriy)
                             </label>
                             <input
                               className="input text-xs font-mono"
                               value={draft.authUid}
                               onChange={(e) => updateDraft(c.profileId, { authUid: e.target.value })}
-                              placeholder="Firebase Console UID"
+                              placeholder="UID yoki pastda parol"
                             />
                           </div>
                         </div>
+
+                        {!draft.authUid.trim() && (
+                          <div>
+                            <label className="block text-[11px] font-bold text-neutral-700 mb-1">
+                              Yoki hisob paroli orqali avtomatik ulash (min 6 belgi)
+                            </label>
+                            <input
+                              type="password"
+                              className="input text-xs font-mono max-w-sm"
+                              value={draft.authPassword}
+                              onChange={(e) =>
+                                updateDraft(c.profileId, { authPassword: e.target.value })
+                              }
+                              placeholder="Mavjud hisob paroli yoki yangi parol"
+                            />
+                          </div>
+                        )}
 
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="text-[11px] text-neutral-500">

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  Link2,
   Loader2,
   Mail,
   Pencil,
@@ -36,6 +37,7 @@ interface StaffMigrationPanelProps {
   clients: Client[]
   actorProfileId: string
   onEditProfile: (profile: Profile) => void
+  onLinkProfile?: (profile: Profile) => void
   onMigrationSuccess: () => void
 }
 
@@ -114,6 +116,7 @@ export default function StaffMigrationPanel({
   clients,
   actorProfileId,
   onEditProfile,
+  onLinkProfile,
   onMigrationSuccess,
 }: StaffMigrationPanelProps) {
   const [loading, setLoading] = useState(false)
@@ -674,6 +677,19 @@ export default function StaffMigrationPanel({
                         outcome?.status === 'NEWLY_REGISTERED_AND_LINKED' ||
                         outcome?.status === 'REUSED_AND_LINKED' ? (
                         <span className="text-[11px] font-semibold text-emerald-700">Tayyor ✓</span>
+                      ) : matchedProfile && onLinkProfile ? (
+                        <button
+                          type="button"
+                          disabled={running}
+                          onClick={() => {
+                            onClose()
+                            onLinkProfile(matchedProfile)
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-800 text-[11px] font-bold inline-flex items-center gap-1"
+                        >
+                          <Link2 size={11} />
+                          <span>Bazaga ulash</span>
+                        </button>
                       ) : (
                         <span className="text-[11px] text-neutral-400">—</span>
                       )}

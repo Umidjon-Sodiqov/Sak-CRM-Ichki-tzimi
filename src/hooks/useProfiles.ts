@@ -5,6 +5,7 @@ import {
   createUserWithEmailAndPassword,
   inMemoryPersistence,
   initializeAuth,
+  signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth'
 import {
@@ -61,12 +62,12 @@ export function formatFirebaseAuthError(code?: string): string {
   }
 }
 
-// Create a Firebase Authentication user via an isolated secondary Firebase App with inMemoryPersistence
-// so the active Super Admin primary Firebase session is NEVER replaced or interrupted.
+// Create or verify an existing Firebase Authentication user via an isolated secondary Firebase App
+// with inMemoryPersistence so the active Super Admin primary Firebase session is NEVER replaced or interrupted.
 export async function provisionFirebaseAuthUser(
   email: string,
   password: string
-): Promise<{ uid: string | null; error?: string; code?: string }> {
+): Promise<{ uid: string | null; reusedExisting?: boolean; error?: string; code?: string }> {
   const cleanEmail = email.trim().toLowerCase()
   const cleanPass = password.trim()
 
@@ -98,12 +99,40 @@ export async function provisionFirebaseAuthUser(
       return {
         uid: null,
         code: 'FIREBASE_SIGNUP_FAILED',
-        error: "Firebase Authentication UID qaytmadi.",
+        error: "Hisob UID si qaytmadi.",
       }
     }
-    return { uid }
+    return { uid, reusedExisting: false }
   } catch (err: any) {
     const code = typeof err?.code === 'string' ? err.code : 'FIREBASE_SIGNUP_FAILED'
+    if (code === 'auth/email-already-in-use') {
+      try {
+        const existingCred = await signInWithEmailAndPassword(secondaryAuth, cleanEmail, cleanPass)
+        const existingUid = existingCred.user?.uid || null
+        if (existingUid) {
+          return { uid: existingUid, reusedExisting: true }
+        }
+      } catch (signInErr: any) {
+        const signInCode = typeof signInErr?.code === 'string' ? signInErr.code : code
+        if (
+          signInCode === 'auth/invalid-credential' ||
+          signInCode === 'auth/wrong-password' ||
+          signInCode === 'auth/invalid-login-credentials'
+        ) {
+          return {
+            uid: null,
+            code: signInCode,
+            error:
+              "Ushbu email tizimda allaqachon mavjud, ammo kiritilgan parol mos kelmadi. Mavjud hisobning amaldagi parolini kiriting (yoki UID orqali ulang).",
+          }
+        }
+        return {
+          uid: null,
+          code: signInCode,
+          error: formatFirebaseAuthError(signInCode),
+        }
+      }
+    }
     return {
       uid: null,
       code,
@@ -560,6 +589,17 @@ export function useCreateProfile() {
         uid: verifiedRoleSnap.id,
       }
 
+      // 4b. Clear any stale ban / deleted_registry entries for this email/UID so login succeeds immediately
+      try {
+        await unbanUserInCloud({
+          id: authUserId,
+          email: normalizedEmail,
+          fullName,
+          phone: cleanPhone,
+          clearCollateralPrefixEntries: true,
+        })
+      } catch {}
+
       // 5. Audit log (best-effort; never blocks an already-verified creation)
       try {
         await addDoc(collection(db, 'activity_logs'), {
@@ -602,11 +642,20 @@ export function useLinkLegacyProfileToAuth() {
     mutationFn: async (params: {
       targetProfile: Profile
       email: string
-      tempPassword: string
+      tempPassword?: string
+      existingAuthUid?: string
+      deactivateDuplicates?: boolean
     }) => {
-      const { targetProfile, email, tempPassword } = params
+      const {
+        targetProfile,
+        email,
+        tempPassword = '',
+        existingAuthUid = '',
+        deactivateDuplicates = false,
+      } = params
       const cleanEmail = email.trim().toLowerCase()
       const cleanPass = tempPassword.trim()
+      const cleanManualUid = existingAuthUid.trim()
 
       if (targetProfile.is_deleted || targetProfile.deleted_at || targetProfile.is_active === false) {
         throw new Error("Faqat faol holatdagi (o'chirilmagan va bloklanmagan) xodimni ulash mumkin.")
@@ -614,8 +663,11 @@ export function useLinkLegacyProfileToAuth() {
       if (!isValidAuthEmail(cleanEmail)) {
         throw new Error("Email noto'g'ri formatda. Masalan: ism@crm.uz ko'rinishida kiriting.")
       }
-      if (cleanPass.length < 6) {
-        throw new Error("Vaqtinchalik parol kamida 6 ta belgidan iborat bo'lishi kerak.")
+      if (!cleanManualUid && cleanPass.length < 6) {
+        throw new Error("Parol kamida 6 ta belgidan iborat bo'lishi kerak (yoki mavjud UID kiriting).")
+      }
+      if (cleanManualUid && !/^[a-zA-Z0-9_.-]{4,128}$/.test(cleanManualUid)) {
+        throw new Error("UID formati noto'g'ri.")
       }
 
       const [existingRolesByProfile, existingRolesByEmail, allProfilesSnap] = await Promise.all([
@@ -628,8 +680,21 @@ export function useLinkLegacyProfileToAuth() {
         const r = d.data() as any
         return r.is_active === true && r.is_deleted !== true
       })
-      if (activeExisting) {
-        throw new Error("Ushbu profil allaqachon Firebase Authentication bilan bog'langan.")
+      if (activeExisting && (!cleanManualUid || activeExisting.id === cleanManualUid)) {
+        // Ensure profile is active & not blocked in auth_bans/deleted_registry even if role doc already exists
+        await unbanUserInCloud({
+          id: targetProfile.id,
+          email: cleanEmail,
+          fullName: targetProfile.full_name,
+          phone: targetProfile.phone,
+          clearCollateralPrefixEntries: true,
+        })
+        return {
+          uid: activeExisting.id,
+          profileId: targetProfile.id,
+          email: cleanEmail,
+          reusedExisting: true,
+        }
       }
 
       const conflictingEmailRole = existingRolesByEmail.docs.find((d) => {
@@ -640,28 +705,70 @@ export function useLinkLegacyProfileToAuth() {
         throw new Error("Ushbu email boshqa profil bilan user_roles da bog'langan. Qo'lda tekshiring.")
       }
 
-      const duplicateProfile = allProfilesSnap.docs.find((d) => {
+      const duplicateProfiles = allProfilesSnap.docs.filter((d) => {
         if (d.id === targetProfile.id) return false
         const p = d.data() as any
         if (p.is_deleted === true || Boolean(p.deleted_at)) return false
         return String(p.email || '').trim().toLowerCase() === cleanEmail
       })
-      if (duplicateProfile) {
+      if (duplicateProfiles.length > 0 && !deactivateDuplicates) {
         throw new Error(
-          `Ushbu email (${cleanEmail}) boshqa faol profil (${duplicateProfile.id}) bilan takrorlangan. Avval dublikatni hal qiling.`
+          `Ushbu email (${cleanEmail}) boshqa faol profil (${duplicateProfiles[0].id}) bilan takrorlangan. Dublikatni nofaol qilish bandini belgilab qayta urinib ko'ring.`
         )
       }
 
-      const provisioned = await provisionFirebaseAuthUser(cleanEmail, cleanPass)
-      if (!provisioned.uid) {
-        throw new Error(provisioned.error || "Firebase Auth foydalanuvchisi yaratilmadi.")
+      let resolvedUid = cleanManualUid
+      let reusedExisting = Boolean(cleanManualUid)
+
+      if (cleanManualUid) {
+        const manualRoleSnap = await getDoc(doc(db, 'user_roles', cleanManualUid))
+        if (manualRoleSnap.exists()) {
+          const rData = manualRoleSnap.data() as Record<string, unknown>
+          const linkedPid = String(rData.profile_id || '').trim()
+          const linkedEmail = String(rData.email || '').trim().toLowerCase()
+          if (
+            linkedPid &&
+            linkedPid !== targetProfile.id &&
+            rData.is_active === true &&
+            rData.is_deleted !== true &&
+            linkedEmail &&
+            linkedEmail !== cleanEmail
+          ) {
+            throw new Error(
+              `Ushbu UID (${cleanManualUid}) allaqachon boshqa faol xodim (${linkedEmail}) bilan bog'langan.`
+            )
+          }
+        }
+      } else {
+        const provisioned = await provisionFirebaseAuthUser(cleanEmail, cleanPass)
+        if (!provisioned.uid) {
+          throw new Error(provisioned.error || "Hisob yaratilmadi yoki tasdiqlanmadi.")
+        }
+        resolvedUid = provisioned.uid
+        reusedExisting = Boolean(provisioned.reusedExisting)
       }
 
       const nowIso = new Date().toISOString()
 
-      // Link new Firebase Auth UID to exact legacy profile_id without altering historical records
+      // Soft-deactivate duplicate unlinked profiles with the same email WITHOUT banning the shared email
+      if (duplicateProfiles.length > 0 && deactivateDuplicates) {
+        for (const dupDoc of duplicateProfiles) {
+          await setDoc(
+            doc(db, 'profiles', dupDoc.id),
+            {
+              is_active: false,
+              is_deleted: true,
+              deleted_at: nowIso,
+              updated_at: nowIso,
+            },
+            { merge: true }
+          )
+        }
+      }
+
+      // Link Auth UID to exact legacy profile_id without altering historical records
       await syncUserRoleDoc({
-        uid: provisioned.uid,
+        uid: resolvedUid,
         profileId: targetProfile.id,
         email: cleanEmail,
         role: targetProfile.role,
@@ -669,11 +776,39 @@ export function useLinkLegacyProfileToAuth() {
         isDeleted: false,
       })
 
-      if ((targetProfile.email || '').trim().toLowerCase() !== cleanEmail) {
-        await updateDoc(doc(db, 'profiles', targetProfile.id), {
+      await setDoc(
+        doc(db, 'profiles', targetProfile.id),
+        {
           email: cleanEmail,
+          is_active: true,
+          is_deleted: false,
+          deleted_at: null,
+          blocked_at: null,
           updated_at: nowIso,
-        })
+        },
+        { merge: true }
+      )
+
+      // Remove any stale bans or deleted_registry entries blocking this email/profile from signing in
+      await unbanUserInCloud({
+        id: targetProfile.id,
+        email: cleanEmail,
+        fullName: targetProfile.full_name,
+        phone: targetProfile.phone,
+        clearCollateralPrefixEntries: true,
+      })
+
+      // Verify server-side persistence before reporting success
+      const [verifiedProfileSnap, verifiedRoleSnap] = await Promise.all([
+        getDocFromServer(doc(db, 'profiles', targetProfile.id)).catch(() =>
+          getDoc(doc(db, 'profiles', targetProfile.id))
+        ),
+        getDocFromServer(doc(db, 'user_roles', resolvedUid)).catch(() =>
+          getDoc(doc(db, 'user_roles', resolvedUid))
+        ),
+      ])
+      if (!verifiedProfileSnap.exists() || !verifiedRoleSnap.exists()) {
+        throw new Error("Bog'lanish bazada tasdiqlanmadi. Sahifani yangilab qayta urinib ko'ring.")
       }
 
       try {
@@ -683,15 +818,16 @@ export function useLinkLegacyProfileToAuth() {
           action: 'migrate_auth',
           entity_type: 'user',
           entity_id: targetProfile.id,
-          description: `Super Admin ${targetProfile.full_name} (${cleanEmail}) profilini Firebase Auth bilan bog'ladi (profile_id saqlandi)`,
+          description: `Super Admin ${targetProfile.full_name} (${cleanEmail}) profilini bazaga uladi (profile_id saqlandi)`,
           created_at: nowIso,
         })
       } catch {}
 
       return {
-        uid: provisioned.uid,
+        uid: resolvedUid,
         profileId: targetProfile.id,
         email: cleanEmail,
+        reusedExisting,
       }
     },
     onSuccess: () => {
@@ -717,6 +853,21 @@ export function useDeleteProfile() {
           targetEmail = d.email
           targetName = d.full_name || d.fullName
           targetPhone = d.phone
+        }
+
+        // Prevent deleting a duplicate profile from banning a shared email that still belongs to another active profile
+        if (targetEmail) {
+          const normalizedEmail = targetEmail.trim().toLowerCase()
+          const allProfilesSnap = await getDocs(collection(db, 'profiles'))
+          const hasOtherActiveWithSameEmail = allProfilesSnap.docs.some((otherDoc) => {
+            if (otherDoc.id === id) return false
+            const p = otherDoc.data() as Record<string, unknown>
+            if (p.is_deleted === true || Boolean(p.deleted_at)) return false
+            return String(p.email || '').trim().toLowerCase() === normalizedEmail
+          })
+          if (hasOtherActiveWithSameEmail) {
+            targetEmail = undefined
+          }
         }
       } catch {}
 
