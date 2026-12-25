@@ -148,7 +148,7 @@ describe('Winter UI Components Rendering', () => {
     expect(html).toContain('muborak!')
     expect(html).toContain('SAK PRIME TRAVEL jamoasi bilan yangi marralar sari!')
     expect(html).toContain('/assets/winter/hero/winter-landscape.webp')
-    expect(html).toContain('/assets/winter/hero/snowy-cabin.png')
+    expect(html).not.toContain('/assets/winter/hero/snowy-cabin.png')
     expect(html).toContain('/assets/winter/decorations/christmas-gifts.png')
   })
 

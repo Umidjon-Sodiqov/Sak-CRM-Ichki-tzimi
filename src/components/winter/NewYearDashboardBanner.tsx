@@ -19,7 +19,6 @@ export default function NewYearDashboardBanner({
   overrideNowMs,
 }: NewYearDashboardBannerProps) {
   const [landscapeFailed, setLandscapeFailed] = useState(false)
-  const [cabinFailed, setCabinFailed] = useState(false)
   const [giftsFailed, setGiftsFailed] = useState(false)
   const [treeFailed, setTreeFailed] = useState(false)
 
@@ -40,38 +39,16 @@ export default function NewYearDashboardBanner({
         />
       )}
 
-      {/* Layer 2: Snowy Illuminated Cabin Foreground Enhancement (Left) */}
-      {!cabinFailed && (
+      {/* Layer 2: Subtle Decorative Snowy Pine Tree Accent (Right Edge) */}
+      {!treeFailed && (
         <img
-          src="/assets/winter/hero/snowy-cabin.png"
+          src="/assets/winter/trees/pine-right.png"
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"
-          onError={() => setCabinFailed(true)}
-          className="pointer-events-none select-none hidden md:block absolute left-0 bottom-0 h-[108%] w-auto max-w-[300px] xl:max-w-[345px] object-contain object-left-bottom opacity-95"
+          onError={() => setTreeFailed(true)}
+          className="pointer-events-none select-none hidden sm:block absolute -right-4 -bottom-4 h-[116%] w-auto object-contain opacity-90 drop-shadow-[0_6px_22px_rgba(6,13,38,0.65)]"
         />
-      )}
-
-      {/* Layer 3: Subtle Decorative Snowy Pine Tree Accents Framing Corners */}
-      {!treeFailed && (
-        <>
-          <img
-            src="/assets/winter/trees/pine-left.png"
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            onError={() => setTreeFailed(true)}
-            className="pointer-events-none select-none hidden lg:block absolute -left-5 -bottom-4 h-[112%] w-auto object-contain opacity-85 drop-shadow-[0_6px_18px_rgba(6,13,38,0.6)]"
-          />
-          <img
-            src="/assets/winter/trees/pine-right.png"
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            onError={() => setTreeFailed(true)}
-            className="pointer-events-none select-none hidden sm:block absolute -right-4 -bottom-4 h-[116%] w-auto object-contain opacity-90 drop-shadow-[0_6px_22px_rgba(6,13,38,0.65)]"
-          />
-        </>
       )}
 
       {/* Measured contrast scrim across center band so heading & countdown read at >9:1 contrast */}
