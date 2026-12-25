@@ -11,6 +11,7 @@ import {
   where,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
+import { assertSystemTimeValidForWrite } from '../lib/systemTimeValidation'
 import { toSafeTimeMs } from '../lib/dateUtils'
 import { useAuth } from '../contexts/AuthContext'
 import { isSuperAdminOrAdmin } from '../lib/authAccessControl'
@@ -120,7 +121,7 @@ export function useCreateFlightTicket() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (ticketData: Omit<FlightTicket, 'id' | 'created_at' | 'updated_at'>) => {
-      const nowIso = new Date().toISOString()
+      const { serverIso: nowIso } = await assertSystemTimeValidForWrite('createFlightTicket')
       const dataToSave = {
         ...ticketData,
         created_at: nowIso,
@@ -157,7 +158,7 @@ export function useUpdateFlightTicket() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<FlightTicket> }) => {
-      const nowIso = new Date().toISOString()
+      const { serverIso: nowIso } = await assertSystemTimeValidForWrite('updateFlightTicket')
       const updateData = {
         ...data,
         updated_at: nowIso,
@@ -187,6 +188,7 @@ export function useDeleteFlightTicket() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (id: string) => {
+      await assertSystemTimeValidForWrite('deleteFlightTicket')
       try {
         if (!id.startsWith('client_ticket_')) {
           await deleteDoc(doc(db, 'flight_tickets', id))

@@ -43,6 +43,8 @@ import QuickActions from '../components/dashboard/QuickActions'
 import LatestTransactions from '../components/dashboard/LatestTransactions'
 import MonthlyHistoryModal from '../components/modals/MonthlyHistoryModal'
 import ManagerProfileModal from '../components/modals/ManagerProfileModal'
+import { useWinterSeason } from '../components/winter/WinterSeasonController'
+import WinterHomeDashboard from '../components/winter/WinterHomeDashboard'
 import { sanitizeCsvCell, type DashboardPeriod } from '../components/dashboard/dashboardUtils'
 import type { Client } from '../types'
 
@@ -97,6 +99,7 @@ export default function Dashboard() {
   const isAdmin = isSuperAdmin || profile?.role === 'admin'
   const isCashier = profile?.role === 'cashier'
   const canAccessCashier = isCashier || isAdmin
+  const { isWinterActive } = useWinterSeason()
 
   const [period, setPeriod] = useState<DashboardPeriod>('month')
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -305,6 +308,36 @@ export default function Dashboard() {
           <span>Qayta yuklash</span>
         </button>
       </div>
+    )
+  }
+
+  if (isWinterActive) {
+    return (
+      <>
+        <WinterHomeDashboard
+          clients={clients}
+          payments={payments}
+          expenses={expenses}
+          profiles={profiles}
+          settlements={settlements}
+          isLoading={isCoreLoading}
+          isProfilesLoading={profilesLoading}
+          onOpenMonthlyHistory={() => setMonthlyHistoryOpen(true)}
+          onSelectManager={(id) => setSelectedManagerId(id)}
+        />
+
+        {/* Preserved Modals */}
+        <MonthlyHistoryModal
+          open={monthlyHistoryOpen}
+          onClose={() => setMonthlyHistoryOpen(false)}
+        />
+
+        <ManagerProfileModal
+          open={Boolean(selectedManagerId)}
+          onClose={() => setSelectedManagerId(null)}
+          managerId={selectedManagerId || undefined}
+        />
+      </>
     )
   }
 

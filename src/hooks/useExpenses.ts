@@ -15,6 +15,7 @@ import { db } from '../lib/firebase'
 import type { Expense, ExpenseCategory } from '../types'
 import toast from 'react-hot-toast'
 import { soundNotifier } from '../lib/sound'
+import { assertSystemTimeValidForWrite } from '../lib/systemTimeValidation'
 
 const LOCAL_STORAGE_KEY = 'crm_local_expenses'
 
@@ -133,7 +134,7 @@ export function useExpenses() {
   // Add Expense Mutation (Automatically locks in system when entered)
   const addExpenseMutation = useMutation({
     mutationFn: async (data: Omit<Expense, 'id' | 'created_at'>) => {
-      const nowIso = new Date().toISOString()
+      const { serverIso: nowIso } = await assertSystemTimeValidForWrite('addExpense')
       const receiptNumber = data.receipt_number || `CKO-${Date.now().toString().slice(-6)}`
       
       // Auto-lock: any expense entered by super admin (or entered into system) is permanently frozen
@@ -180,6 +181,7 @@ export function useExpenses() {
   // Delete Expense Mutation (Protected: only Super Admin can delete locked expenses)
   const deleteExpenseMutation = useMutation({
     mutationFn: async (id: string) => {
+      await assertSystemTimeValidForWrite('deleteExpense')
       const target = getLocalExpenses().find((e) => e.id === id) || expenses.find((e) => e.id === id)
       if (target?.is_locked && !isSuperAdmin) {
         throw new Error("Ushbu chiqim Super Admin tomonidan tizimda qotirilgan (muhrlangan). Uni faqat Super Admin o'chira oladi!")
@@ -213,7 +215,7 @@ export function useExpenses() {
         throw new Error("Ushbu chiqim Super Admin tomonidan tizimda qotirilgan. Uni faqat Super Admin o'zgartira oladi!")
       }
 
-      const nowIso = new Date().toISOString()
+      const { serverIso: nowIso } = await assertSystemTimeValidForWrite('updateExpense')
       const payload: Expense = {
         ...data,
         updated_at: nowIso,

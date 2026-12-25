@@ -12,6 +12,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { isSuperAdminOrAdmin } from '../lib/authAccessControl'
 import toast from 'react-hot-toast'
 import { soundNotifier } from '../lib/sound'
+import { assertSystemTimeValidForWrite } from '../lib/systemTimeValidation'
 
 let activeListenersCount = 0
 let sharedUnsubscribe: (() => void) | null = null
@@ -100,7 +101,10 @@ export function useDailySettlements() {
   })
 
   const markSettlementMutation = useMutation({
-    mutationFn: setDailySettlementStatus,
+    mutationFn: async (params: Parameters<typeof setDailySettlementStatus>[0]) => {
+      await assertSystemTimeValidForWrite('setDailySettlementStatus')
+      return setDailySettlementStatus(params)
+    },
     onSuccess: (settlement) => {
       queryClient.invalidateQueries({ queryKey: ['daily_settlements'] })
       queryClient.invalidateQueries({ queryKey: ['clients'] })

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 150" width="220" height="150">
+  <defs>
+    <linearGradient id="branchPine" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#275E5B"/>
+      <stop offset="100%" stop-color="#0E2B36"/>
+    </linearGradient>
+    <linearGradient id="branchSnow" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#CFE0FA"/>
+    </linearGradient>
+    <filter id="bulbGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Soft snow mound bottom left -->
+  <path d="M0,122 Q58,108 118,128 Q166,142 212,150 L0,150 Z" fill="url(#branchSnow)"/>
+
+  <!-- Snow-dusted pine tree branches emerging from lower-left corner -->
+  <g>
+    <polygon points="48,18 6,96 92,96" fill="url(#branchPine)"/>
+    <polygon points="48,54 -8,144 108,144" fill="url(#branchPine)"/>
+    <path d="M48,18 L28,56 Q38,51 48,58 Q58,51 68,56 Z" fill="#FFFFFF" opacity="0.94"/>
+    <path d="M18,86 Q34,78 48,88 Q64,78 78,86 Q64,97 48,94 Q32,98 18,86 Z" fill="#EDF4FF" opacity="0.9"/>
+
+    <!-- Extending branch rightward -->
+    <path d="M58,118 Q106,96 152,118 Q128,136 86,142 Z" fill="url(#branchPine)"/>
+    <path d="M72,114 Q104,102 136,115 Q118,124 94,122 Z" fill="#FFFFFF" opacity="0.88"/>
+  </g>
+
+  <!-- Tiny warm golden lights & holly berries -->
+  <g filter="url(#bulbGlow)">
+    <circle cx="48" cy="68" r="3.4" fill="#FFE082"/>
+    <circle cx="76" cy="108" r="3.2" fill="#FFD54F"/>
+    <circle cx="116" cy="116" r="3" fill="#FFF1A8"/>
+  </g>
+  <circle cx="34" cy="104" r="3.6" fill="#EF4444"/>
+  <circle cx="41" cy="109" r="3.2" fill="#DC2626"/>
+</svg>

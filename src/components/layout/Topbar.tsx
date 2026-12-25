@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
 import {
   Menu, PanelLeft, Search, Bell, Globe, LogOut, User, ChevronDown,
-  Sparkles, Zap, Sun, Moon, ArrowRight, CheckCheck, CheckCircle2, Clock, FileCheck
+  Sparkles, Zap, Sun, Moon, ArrowRight, CheckCheck, CheckCircle2, Clock, FileCheck, Snowflake
 } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import { useI18n } from '../../i18n'
@@ -23,6 +23,7 @@ import ManagerProfileModal from '../modals/ManagerProfileModal'
 import SmartOptimizerModal from '../modals/SmartOptimizerModal'
 import { ToastCloseButton } from '../notifications/GlobalToaster'
 import { useSmartOptimizer } from '../../hooks/useSmartOptimizer'
+import { useWinterSeason } from '../winter/WinterSeasonController'
 import { useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 
@@ -41,6 +42,7 @@ const Topbar = React.memo(function Topbar({ onMenuClick }: TopbarProps) {
   const { data: profiles = [] } = useProfiles()
   const { report } = useSmartOptimizer()
   const { isDark, toggleTheme } = useWorkspaceTheme()
+  const { isWinterActive } = useWinterSeason()
   const navigate = useNavigate()
 
   const [userMenuOpen, setUserMenuOpen] = useState(false)
@@ -112,9 +114,11 @@ const Topbar = React.memo(function Topbar({ onMenuClick }: TopbarProps) {
     <>
       <header
         className={clsx(
-          'h-16 flex items-center px-4 sm:px-6 gap-3 flex-shrink-0 z-20 transition-colors border-b',
+          'relative h-16 flex items-center px-4 sm:px-6 gap-2.5 sm:gap-3 flex-shrink-0 z-20 transition-colors border-b',
           isDark
             ? 'bg-[#0B1120] border-slate-800 text-slate-100'
+            : isWinterActive
+            ? 'bg-white/95 backdrop-blur-md border-[#DCE6F7] text-[#151A35]'
             : 'bg-white border-[#E7EAF3] text-[#151A35]'
         )}
       >
@@ -152,12 +156,21 @@ const Topbar = React.memo(function Topbar({ onMenuClick }: TopbarProps) {
               onChange={(e) => setGlobalQuery(e.target.value)}
               placeholder="Menejer, mijoz yoki telefon bo'yicha qidirish..."
               className={clsx(
-                'w-full pl-10 pr-4 py-2 text-sm rounded-xl border transition-all',
+                'w-full pl-10 pr-12 py-2 text-sm rounded-xl border transition-all',
                 isDark
                   ? 'bg-slate-900/90 border-slate-700/80 text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#635BFF]/40 focus:border-[#635BFF]'
-                  : 'bg-[#F4F6FC] border-[#E7EAF3] text-[#151A35] placeholder-[#78819B] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#635BFF]/20 focus:border-[#635BFF]'
+                  : 'bg-[#F1F5FD] border-[#DCE5F5] text-[#151A35] placeholder-[#78819B] focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#635BFF]/20 focus:border-[#635BFF]'
               )}
             />
+            <span
+              aria-hidden="true"
+              className={clsx(
+                'pointer-events-none hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold absolute right-2.5 top-1/2 -translate-y-1/2',
+                isDark ? 'bg-slate-800 text-slate-400' : 'bg-white/80 text-[#78819B] border border-[#E2E8F5]'
+              )}
+            >
+              ⌘K
+            </span>
           </div>
 
           {searchFocused && globalQuery.trim().length > 0 && (
@@ -236,6 +249,21 @@ const Topbar = React.memo(function Topbar({ onMenuClick }: TopbarProps) {
 
         {/* Right Controls */}
         <div className="ml-auto flex items-center gap-2 sm:gap-2.5">
+          {/* Compact Festive Winter Badge (Active strictly Dec 25, 2026 - Jan 10, 2027 Asia/Tashkent) */}
+          {isWinterActive && (
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              data-testid="navbar-winter-badge"
+              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full text-[11px] xl:text-[11.5px] font-semibold text-white bg-gradient-to-r from-[#213370] via-[#2C4291] to-[#3A4EA8] border border-blue-300/25 shadow-[0_4px_14px_-4px_rgba(33,51,112,0.55)] hover:brightness-110 transition-all whitespace-nowrap shrink-0"
+              title="Yangi yil bayram mavsumi"
+            >
+              <Snowflake size={13} className="text-sky-200 shrink-0" />
+              <span>Yangi yil kayfiyati</span>
+              <Sparkles size={12} className="text-amber-300 shrink-0" />
+            </button>
+          )}
+
           {/* System Stability Indicator */}
           <button
             type="button"
@@ -572,6 +600,17 @@ const Topbar = React.memo(function Topbar({ onMenuClick }: TopbarProps) {
             )}
           </div>
         </div>
+
+        {/* Subtle frosted evergreen pine accent at very top-right corner during winter season */}
+        {isWinterActive && (
+          <img
+            src="/assets/winter/trees/snowy-branches.png"
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className="pointer-events-none select-none hidden xl:block absolute -top-2 -right-3 w-[84px] h-auto object-contain opacity-75 rotate-12 z-10"
+          />
+        )}
       </header>
 
       {profileModalOpen && (

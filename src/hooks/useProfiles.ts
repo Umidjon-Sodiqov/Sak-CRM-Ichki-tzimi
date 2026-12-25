@@ -31,6 +31,7 @@ import {
   isSuperAdminOrAdmin,
 } from '../lib/authAccessControl'
 import { isValidMigrationEmail } from '../lib/managerMigration'
+import { assertSystemTimeValidForWrite } from '../lib/systemTimeValidation'
 import { filterVisibleProfiles } from '../components/managers/managerTypes'
 import type { Profile, UserRole, UserRoleMapping } from '../types'
 
@@ -388,8 +389,8 @@ export function useUpdateProfile() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<Profile> }) => {
+      const { serverIso: nowIso } = await assertSystemTimeValidForWrite('updateProfile')
       const targetEmail = data.email?.toLowerCase().trim()
-      const nowIso = new Date().toISOString()
       const firestoreData: Record<string, any> = {
         updated_at: nowIso,
       }
@@ -477,6 +478,7 @@ export function useCreateProfile() {
       if (!auth.currentUser) {
         throw new Error("Super Admin Firebase sessiyasi topilmadi. Qayta tizimga kiring.")
       }
+      await assertSystemTimeValidForWrite('createProfile')
 
       const fullName = params.full_name.trim()
       const cleanPassword = params.password.trim()
@@ -656,6 +658,8 @@ export function useLinkLegacyProfileToAuth() {
       const cleanEmail = email.trim().toLowerCase()
       const cleanPass = tempPassword.trim()
       const cleanManualUid = existingAuthUid.trim()
+
+      await assertSystemTimeValidForWrite('linkLegacyProfileToAuth')
 
       if (targetProfile.is_deleted || targetProfile.deleted_at || targetProfile.is_active === false) {
         throw new Error("Faqat faol holatdagi (o'chirilmagan va bloklanmagan) xodimni ulash mumkin.")
@@ -842,6 +846,7 @@ export function useDeleteProfile() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (id: string) => {
+      await assertSystemTimeValidForWrite('deleteProfile')
       let targetEmail: string | undefined
       let targetName: string | undefined
       let targetPhone: string | undefined

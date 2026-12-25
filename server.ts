@@ -701,6 +701,28 @@ async function startServer() {
     })
   })
 
+  // Trusted server-side clock endpoint for global workstation date/time validation
+  app.get('/api/system-time', (_req, res) => {
+    const nowMs = Date.now()
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+    res.setHeader('Pragma', 'no-cache')
+    res.setHeader('Expires', '0')
+    res.json({
+      ok: true,
+      serverTimeMs: nowMs,
+      serverIso: new Date(nowMs).toISOString(),
+      expectedTimeZone: 'Asia/Tashkent',
+      expectedUtcOffsetMinutes: 300,
+    })
+  })
+
+  app.head('/api/system-time', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+    res.setHeader('Pragma', 'no-cache')
+    res.setHeader('Expires', '0')
+    res.status(204).end()
+  })
+
   // Issue verified server session from Firebase Auth ID token
   app.post('/api/auth/firebase-session', async (req: Request, res: Response) => {
     try {

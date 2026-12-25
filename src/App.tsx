@@ -8,6 +8,8 @@ import { I18nProvider } from './i18n'
 import Layout from './components/layout/Layout'
 import AuthPage from './pages/AuthPage'
 import { DevicePendingPage, DeviceBlockedPage } from './pages/security/DeviceStatusPage'
+import SystemTimeGuard from './components/system/SystemTimeGuard'
+import { WinterSeasonController } from './components/winter/WinterSeasonController'
 import { lazyWithRetry, registerRoutePrefetcher } from './lib/lazyWithRetry'
 import {
   APP_TITLE_SUFFIX,
@@ -256,7 +258,11 @@ export default function App() {
         <CompanyProvider>
           <SecurityProvider>
             <ClientAuthProvider>
-              <AppRoutes />
+              <WinterSeasonController>
+                <SystemTimeGuard>
+                  <AppRoutes />
+                </SystemTimeGuard>
+              </WinterSeasonController>
             </ClientAuthProvider>
           </SecurityProvider>
         </CompanyProvider>

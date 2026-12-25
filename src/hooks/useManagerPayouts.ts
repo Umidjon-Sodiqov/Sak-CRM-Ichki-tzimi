@@ -18,6 +18,7 @@ import { toSafeTimeMs } from '../lib/dateUtils'
 import type { ManagerPayout } from '../types'
 import toast from 'react-hot-toast'
 import { soundNotifier } from '../lib/sound'
+import { assertSystemTimeValidForWrite } from '../lib/systemTimeValidation'
 
 const LOCAL_STORAGE_KEY = 'crm_local_manager_payouts'
 
@@ -140,7 +141,7 @@ export function useManagerPayouts() {
         throw new Error("Menejer identifikatori topilmadi")
       }
 
-      const nowIso = new Date().toISOString()
+      const { serverIso: nowIso } = await assertSystemTimeValidForWrite('createManagerPayout')
       const uniqueSuffix = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID().slice(0, 6).toUpperCase()
         : `${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 90)}`
@@ -209,6 +210,7 @@ export function useManagerPayouts() {
       if (!isSuperAdmin) {
         throw new Error("To'lov aktini faqat Super Admin bekor qila oladi")
       }
+      await assertSystemTimeValidForWrite('deleteManagerPayout')
       const updated = getLocalPayouts().filter((p) => p.id !== id)
       saveLocalPayouts(updated)
       try {

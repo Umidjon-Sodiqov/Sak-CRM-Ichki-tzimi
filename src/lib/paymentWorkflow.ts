@@ -17,6 +17,11 @@ import {
   validateStageTransition,
 } from './applicationWorkflow'
 import { calculateClientFinancials } from './commission'
+import {
+  assertSystemTimeValidForWrite,
+  SystemTimeBlockedError,
+  SystemTimeUnavailableError,
+} from './systemTimeValidation'
 import type { ApplicationWorkflowStage, Client, Payment, PaymentType } from '../types'
 
 const PRIMARY_SUPER_ADMIN_EMAIL = 'umidjonsodiqov550@gmail.com'
@@ -342,6 +347,12 @@ export function mapFirestoreWorkflowError(
   operation = 'firestore_workflow',
   docId?: string
 ): ApiWorkflowError {
+  if (err instanceof SystemTimeBlockedError) {
+    return new ApiWorkflowError(err.message, 423, err.code, 'WORKFLOW_ERROR')
+  }
+  if (err instanceof SystemTimeUnavailableError) {
+    return new ApiWorkflowError(err.message, 503, err.code, 'NETWORK_FAILURE')
+  }
   if (err instanceof ApiWorkflowError) {
     let category: WorkflowErrorCategory = err.category
     if (category === 'WORKFLOW_ERROR') {
@@ -472,6 +483,7 @@ export async function advanceApplicationStage(
   }
 
   const caller = await resolveVerifiedSuperAdminActor()
+  const { serverIso: trustedServerIso } = await assertSystemTimeValidForWrite('advanceApplicationStage')
 
   try {
     return await runTransaction(db, async (tx) => {
@@ -519,7 +531,7 @@ export async function advanceApplicationStage(
       const trustedManager = await resolveTrustedManagerInTransaction(tx, data)
       const recipientManagerId = trustedManager.managerId
 
-      const nowIso = new Date().toISOString()
+      const nowIso = trustedServerIso
       const appNumber = formatApplicationNumber(cleanId)
 
       const historyEntry = buildStatusHistoryPayload({
@@ -622,11 +634,12 @@ export async function confirmApplicationPaymentBackend(params: {
   }
 
   const caller = await resolveVerifiedSuperAdminActor()
+  const { serverIso: trustedServerIso } = await assertSystemTimeValidForWrite('confirmApplicationPayment')
 
   try {
     return await runTransaction(db, async (tx) => {
       // === READ PHASE (ALL tx.get calls occur strictly before any write) ===
-      const nowIso = new Date().toISOString()
+      const nowIso = trustedServerIso
       const todayStr = nowIso.slice(0, 10)
 
       const clientsRef = doc(db, 'clients', clientId)

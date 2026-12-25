@@ -3,7 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   Home, Users, Archive, FileText, Settings, UserCog,
   ShieldCheck, ScrollText, X, ChevronLeft, ChevronRight, BarChart2,
-  CreditCard, Plane, Wallet, Briefcase, LogOut, Crown, ChevronDown
+  CreditCard, Plane, Wallet, Briefcase, LogOut, Crown, ChevronDown, Send
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useAuth } from '../../contexts/AuthContext'
@@ -19,6 +19,7 @@ import {
 import { prefetchRoute } from '../../lib/lazyWithRetry'
 import ManagerProfileModal from '../modals/ManagerProfileModal'
 import { isSafeToday } from '../../lib/dateUtils'
+import { useWinterSeason } from '../winter/WinterSeasonController'
 import clsx from 'clsx'
 
 interface SidebarProps {
@@ -60,6 +61,7 @@ const Sidebar = React.memo(function Sidebar({
   const navigate = useNavigate()
   const location = useLocation()
   const [profileModalOpen, setProfileModalOpen] = useState(false)
+  const { isWinterActive } = useWinterSeason()
 
   const userId = profile?.id || (user as any)?.uid || (user as any)?.id || ''
   const myStats = useMemo(() => {
@@ -132,11 +134,60 @@ const Sidebar = React.memo(function Sidebar({
   }, [myStats.todayCommission, myStats.totalCommission])
 
   const renderSidebarContent = (isCollapsed: boolean) => (
-    <div className="flex flex-col h-full bg-[#10152D] text-slate-200 select-none">
+    <div className="relative flex flex-col h-full bg-[#0E152E] text-slate-200 select-none overflow-hidden">
+      {/* Real winter-night texture + snowy pine edge accents (strictly pointer-events-none) */}
+      {isWinterActive && (
+        <>
+          <img
+            src="/assets/winter/backgrounds/winter-night.webp"
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover opacity-45 z-0"
+          />
+          {/* Top-left snow frost rim & subtle frosted branch peek above logo */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 260 22"
+            preserveAspectRatio="none"
+            className="pointer-events-none select-none absolute top-0 left-0 w-full h-[14px] z-20"
+          >
+            <path
+              d="M0,0 L260,0 L260,10 Q235,16 210,9 Q182,4 156,11 Q125,17 96,8 Q65,3 38,11 Q18,16 0,8 Z"
+              fill="#F1F6FF"
+              opacity="0.92"
+            />
+            <path
+              d="M0,0 L260,0 L260,5.5 Q220,11 180,5 Q138,12 94,5.5 Q48,11 0,5 Z"
+              fill="#FFFFFF"
+            />
+          </svg>
+          {!isCollapsed && (
+            <img
+              src="/assets/winter/trees/snowy-branches.png"
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="pointer-events-none select-none absolute -top-2 -left-3 w-[82px] h-auto object-contain opacity-75 z-20 -rotate-12"
+            />
+          )}
+          {/* Subtle snow-dusted pine branch tucked behind lower-left sidebar edge */}
+          {!isCollapsed && (
+            <img
+              src="/assets/winter/trees/snowy-branches.png"
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="pointer-events-none select-none absolute -bottom-3 -left-4 w-[138px] h-auto object-contain opacity-65 z-0"
+            />
+          )}
+        </>
+      )}
+
       {/* Brand Header */}
       <div
         className={clsx(
-          'flex items-center h-16 transition-all duration-200 shrink-0',
+          'relative z-10 flex items-center h-16 transition-all duration-200 shrink-0',
           isCollapsed ? 'justify-center px-2' : 'justify-between px-4'
         )}
       >
@@ -146,11 +197,22 @@ const Sidebar = React.memo(function Sidebar({
             navigate('/')
             onCloseMobile()
           }}
-          className={clsx('flex items-center gap-3 min-w-0 text-left group', isCollapsed && 'justify-center')}
+          className={clsx('flex items-center gap-2.5 min-w-0 text-left group', isCollapsed && 'justify-center')}
           title={company.company_name || 'SAK PRIME TRAVEL'}
         >
-          <div className="w-8 h-8 rounded-lg bg-white/[0.08] border border-white/[0.1] flex items-center justify-center text-white shrink-0 group-hover:bg-[#635BFF] transition-colors">
-            <Home size={16} strokeWidth={1.85} />
+          <div
+            className={clsx(
+              'w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0 transition-colors',
+              isWinterActive
+                ? 'bg-gradient-to-br from-[#6D5BFF] to-[#8B5CF6] shadow-[0_6px_16px_-4px_rgba(109,91,255,0.8)]'
+                : 'rounded-lg bg-white/[0.08] border border-white/[0.1] group-hover:bg-[#635BFF]'
+            )}
+          >
+            {isWinterActive ? (
+              <Send size={14} strokeWidth={2.1} className="-ml-0.5 mt-0.5" />
+            ) : (
+              <Home size={16} strokeWidth={1.85} />
+            )}
           </div>
           {!isCollapsed && (
             <div className="min-w-0">
@@ -375,8 +437,8 @@ const Sidebar = React.memo(function Sidebar({
       {/* Desktop Fixed Dark Navy Sidebar */}
       <aside
         className={clsx(
-          'hidden lg:flex flex-col shrink-0 transition-all duration-200 ease-out bg-[#10152D] z-20',
-          open ? 'w-[248px]' : 'w-[74px]'
+          'hidden lg:flex flex-col shrink-0 transition-all duration-200 ease-out bg-[#0E152E] z-20',
+          open ? 'w-[230px]' : 'w-[74px]'
         )}
       >
         {renderSidebarContent(!open)}

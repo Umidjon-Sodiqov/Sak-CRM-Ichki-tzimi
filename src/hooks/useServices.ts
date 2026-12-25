@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { collection, getDocs, getDocsFromServer, doc, setDoc, deleteDoc } from 'firebase/firestore'
 import { db, sanitizeForFirestore } from '../lib/firebase'
+import { assertSystemTimeValidForWrite } from '../lib/systemTimeValidation'
 import {
   SERVICES_LIST,
   ServiceDefinition,
@@ -190,7 +191,7 @@ export function useCreateService() {
       }
 
       const targetNorm = normalizeServiceName(cleanName)
-      const now = new Date().toISOString()
+      const { serverIso: now } = await assertSystemTimeValidForWrite('createService')
 
       // Check if a service with the exact same normalized name already exists in Firestore
       // (including previously soft-deleted docs) so we cleanly reactivate/update it instead of creating conflicts
@@ -283,7 +284,7 @@ export function useDeleteService() {
       const name = typeof target === 'string' ? target : target.name
       const targetNorm = normalizeServiceName(name)
       const isBuiltIn = BUILTIN_IDS.has(id.toLowerCase()) || BUILTIN_NAMES.has(targetNorm)
-      const now = new Date().toISOString()
+      const { serverIso: now } = await assertSystemTimeValidForWrite('deleteService')
 
       // 1. Delete from local storage / register in deleted list
       deleteServiceFromStorage(id)
@@ -347,7 +348,7 @@ export function useUpdateService() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (updatedService: ServiceDefinition) => {
-      const now = new Date().toISOString()
+      const { serverIso: now } = await assertSystemTimeValidForWrite('updateService')
       const cleanService: ServiceDefinition = sanitizeForFirestore({
         ...updatedService,
         name: updatedService.name.trim(),

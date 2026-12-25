@@ -12,6 +12,7 @@ import { db } from '../lib/firebase'
 import { toSafeTimeMs, safeFormatDate } from '../lib/dateUtils'
 import { useAuth } from '../contexts/AuthContext'
 import { isSuperAdminOrAdmin, isSuperAdminUser } from '../lib/authAccessControl'
+import { assertSystemTimeValidForWrite } from '../lib/systemTimeValidation'
 import type { Payment, RevenueStats } from '../types'
 import {
   startOfDay,
@@ -99,7 +100,7 @@ export function useCreatePayment() {
 
   return useMutation({
     mutationFn: async (data: Partial<Payment>) => {
-      const now = new Date().toISOString()
+      const { serverIso: now } = await assertSystemTimeValidForWrite('createPayment')
       const paymentData = {
         client_id: data.client_id || null,
         created_by: data.created_by || staffId,
@@ -145,7 +146,7 @@ export function useDeletePayment() {
       if (!isSuperAdminUser(profile, user?.email)) {
         throw new Error("To'lov yozuvini faqat Super Admin o'chira oladi")
       }
-      const now = new Date().toISOString()
+      const { serverIso: now } = await assertSystemTimeValidForWrite('deletePayment')
       await updateDoc(doc(db, 'payments', id), {
         deleted_at: now,
         updated_at: now,

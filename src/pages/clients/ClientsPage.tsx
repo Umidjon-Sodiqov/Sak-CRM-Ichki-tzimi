@@ -22,7 +22,6 @@ import {
   useClients,
   useCreateClient,
   useDeleteClient,
-  useArchiveClient,
   useClearAllClients,
   usePartitionStats,
   useRunPartitionSweep,
@@ -38,11 +37,15 @@ import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import ClientsPageHero from '../../components/clients/ClientsPageHero'
 import ClientsKpiCards from '../../components/clients/ClientsKpiCards'
 import ClientsPartitionPanel from '../../components/clients/ClientsPartitionPanel'
-import ClientsFilterToolbar, {
-  type ClientsScopeFilter,
-  type ClientsSortBy,
+import type {
+  ClientsScopeFilter,
+  ClientsSortBy,
 } from '../../components/clients/ClientsFilterToolbar'
-import ClientsDataView from '../../components/clients/ClientsDataView'
+import WinterApplicationsTable, {
+  resolveApplicationStatusMeta,
+} from '../../components/clients/WinterApplicationsTable'
+import { useWinterSeason } from '../../components/winter/WinterSeasonController'
+import { isLoginWinterSeasonActive } from '../../lib/winterSeason'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -96,16 +99,18 @@ export default function ClientsPage() {
   const qc = useQueryClient()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  const winterSeason = useWinterSeason()
+  const showWinterDecorations =
+    winterSeason.isWinterActive || isLoginWinterSeasonActive(new Date(winterSeason.nowMs))
+
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [scopeFilter, setScopeFilter] = useState<ClientsScopeFilter>('today')
   const [dateFilter, setDateFilter] = useState('')
   const [sortBy, setSortBy] = useState<ClientsSortBy>('newest')
   const [selectedBlock, setSelectedBlock] = useState<PartitionBlockName>('all')
-  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table')
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
 
   const [searchParams, setSearchParams] = useSearchParams()
   const [addOpen, setAddOpen] = useState(false)
@@ -123,9 +128,6 @@ export default function ClientsPage() {
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [selectedManagerId, setSelectedManagerId] = useState<string | undefined>(undefined)
   const [deleteTarget, setDeleteTarget] = useState<Client | null>(null)
-  const [archiveTarget, setArchiveTarget] = useState<Client | null>(null)
-  const [bulkAction, setBulkAction] = useState<'archive' | 'delete' | null>(null)
-  const [bulkProcessing, setBulkProcessing] = useState(false)
   const [clearAllOpen, setClearAllOpen] = useState(false)
   const [editingClient, setEditingClient] = useState<Client | null>(null)
   const [monthlyHistoryOpen, setMonthlyHistoryOpen] = useState(false)
@@ -178,7 +180,6 @@ export default function ClientsPage() {
   const createServiceMutation = useCreateService()
   const createClient = useCreateClient()
   const deleteClient = useDeleteClient()
-  const archiveClientMutation = useArchiveClient()
   const clearAllClients = useClearAllClients()
   const { currentMonth: monthlyCurrent } = useMonthlyFinancials()
 
@@ -239,10 +240,14 @@ export default function ClientsPage() {
       if (statusFilter !== 'all') {
         if (statusFilter === 'pending') {
           if (!(c.status === 'pending' || c.payment_status === 'pending')) return false
-        } else if (statusFilter === 'completed') {
-          if (!(c.status === 'completed' || c.status === 'active' || c.payment_status === 'paid' || c.payment_status === 'completed')) {
-            return false
-          }
+        } else if (
+          statusFilter === 'created' ||
+          statusFilter === 'review' ||
+          statusFilter === 'awaiting_payment' ||
+          statusFilter === 'completed' ||
+          statusFilter === 'cancelled'
+        ) {
+          if (resolveApplicationStatusMeta(c).key !== statusFilter) return false
         } else if (c.status !== statusFilter) {
           return false
         }
@@ -286,10 +291,9 @@ export default function ClientsPage() {
     })
   }, [rawClients, selectedBlock, statusFilter, dateFilter, scopeFilter, search, sortBy])
 
-  // Reset pagination & selection when filters change
+  // Reset pagination when filters change
   useEffect(() => {
     setCurrentPage(1)
-    setSelectedIds([])
   }, [scopeFilter, statusFilter, search, selectedBlock, dateFilter, sortBy, pageSize])
 
   const totalItems = clients.length
@@ -679,17 +683,7 @@ export default function ClientsPage() {
     }
   }
 
-  const onConfirmArchive = async () => {
-    if (!archiveTarget) return
-    try {
-      await archiveClientMutation.mutateAsync({ id: archiveTarget.id, is_archived: true })
-      setArchiveTarget(null)
-    } catch (err: any) {
-      toast.error(err.message || "Arxivga o'tkazishda xatolik")
-    }
-  }
-
-  // Export CSV (selected or filtered list)
+  // Export CSV (filtered applications list)
   const exportToCsv = (rows: Client[]) => {
     if (!rows.length) {
       toast.error("Eksport qilish uchun ma'lumot yo'q")
@@ -714,7 +708,7 @@ export default function ClientsPage() {
         c.creator_name ||
         profiles?.find((p) => p.id === c.assigned_to || p.id === c.created_by)?.full_name ||
         'Menejer'
-      const statusLabel = c.status === 'pending' || c.payment_status === 'pending' ? 'Kutilmoqda' : 'Bajarildi'
+      const statusLabel = resolveApplicationStatusMeta(c).label
       const safeDate = toSafeDate(c.created_at) ? format(toSafeDate(c.created_at)!, 'dd.MM.yyyy HH:mm') : ''
       return [
         `"${`${c.first_name || ''} ${c.last_name || ''}`.trim().replace(/"/g, '""')}"`,
@@ -743,58 +737,8 @@ export default function ClientsPage() {
     toast.success(`${rows.length} ta ariza Excel (CSV) formatida yuklab olindi`)
   }
 
-  const handleToggleSelect = (id: string) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
-  }
-
-  const handleToggleSelectAll = () => {
-    const pageIds = paginatedClients.map((c) => c.id)
-    const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id))
-    if (allSelected) {
-      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)))
-    } else {
-      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])))
-    }
-  }
-
-  const handleConfirmBulkAction = async () => {
-    if (!bulkAction || !selectedIds.length) return
-    const selectedClients = clients.filter((c) => selectedIds.includes(c.id))
-    const manageable = selectedClients.filter((c) => canUserManageClient(profile, c, user?.email))
-    if (!manageable.length) {
-      toast.error("Tanlangan arizalarni o'zgartirish uchun ruxsatingiz yo'q")
-      setBulkAction(null)
-      return
-    }
-
-    setBulkProcessing(true)
-    try {
-      let successCount = 0
-      for (const c of manageable) {
-        if (bulkAction === 'archive') {
-          await archiveClientMutation.mutateAsync({ id: c.id, is_archived: true })
-          successCount++
-        } else if (bulkAction === 'delete') {
-          await deleteClient.mutateAsync(c.id)
-          successCount++
-        }
-      }
-      toast.success(
-        bulkAction === 'archive'
-          ? `${successCount} ta ariza arxivga o'tkazildi`
-          : `${successCount} ta ariza o'chirildi`
-      )
-      setSelectedIds([])
-      setBulkAction(null)
-    } catch (err: any) {
-      toast.error(err?.message || 'Amalni bajarishda xatolik')
-    } finally {
-      setBulkProcessing(false)
-    }
-  }
-
   return (
-    <div className="max-w-[1440px] mx-auto space-y-5 pb-8">
+    <div className="w-full space-y-5 pb-8">
       {/* 1. Gradient Hero Page Header */}
       <ClientsPageHero
         todayCommission={myStats.todayCommission}
@@ -843,15 +787,21 @@ export default function ClientsPage() {
         onOptimizeBlocks={() => runSweepMutation.mutate()}
       />
 
-      {/* 4. Filter & Control Toolbar */}
-      <ClientsFilterToolbar
+      {/* 4. Winter Applications Header, Full-Width 11-Column Table & Pagination */}
+      <WinterApplicationsTable
+        clients={clients}
+        paginatedClients={paginatedClients}
+        isLoading={isLoading}
+        isFetching={isFetching}
+        error={error}
+        onRetry={() => refetch()}
+        search={search}
+        onSearchChange={setSearch}
         scopeFilter={scopeFilter}
         onScopeChange={(scope) => {
           setDateFilter('')
           setScopeFilter(scope)
         }}
-        search={search}
-        onSearchChange={setSearch}
         statusFilter={statusFilter}
         onStatusFilterChange={setStatusFilter}
         dateFilter={dateFilter}
@@ -861,36 +811,12 @@ export default function ClientsPage() {
         }}
         sortBy={sortBy}
         onSortByChange={setSortBy}
-        viewMode={viewMode}
-        onViewModeChange={setViewMode}
-        isFetching={isFetching}
-        onRefresh={() => refetch()}
         onExportCsv={() => exportToCsv(clients)}
-        canExport={clients.length > 0}
-      />
-
-      {/* 5. Applications Table / Card Grid + Pagination */}
-      <ClientsDataView
-        clients={clients}
-        paginatedClients={paginatedClients}
-        isLoading={isLoading}
-        error={error}
-        onRetry={() => refetch()}
-        viewMode={viewMode}
-        search={search}
-        scopeFilter={scopeFilter}
         userId={userId}
         userEmail={user?.email}
         profile={profile}
         profiles={profiles}
         isSuperAdminOrAdmin={isSuperAdminOrAdmin}
-        selectedIds={selectedIds}
-        onToggleSelect={handleToggleSelect}
-        onToggleSelectAll={handleToggleSelectAll}
-        onClearSelection={() => setSelectedIds([])}
-        onBulkExportCsv={() => exportToCsv(clients.filter((c) => selectedIds.includes(c.id)))}
-        onBulkArchive={() => setBulkAction('archive')}
-        onBulkDelete={() => setBulkAction('delete')}
         onNavigateClient={(clientId) => navigate(`/clients/${clientId}`)}
         onNavigateArchive={() => navigate('/archive')}
         onOpenNewClient={handleOpenNewClient}
@@ -899,7 +825,6 @@ export default function ClientsPage() {
           setProfileModalOpen(true)
         }}
         onEditClient={(c) => setEditingClient(c)}
-        onArchiveClient={(c) => setArchiveTarget(c)}
         onDeleteClient={(c) => setDeleteTarget(c)}
         currentPage={currentPage}
         totalPages={totalPages}
@@ -910,6 +835,7 @@ export default function ClientsPage() {
           setPageSize(size)
           setCurrentPage(1)
         }}
+        showWinterDecorations={showWinterDecorations}
       />
 
       {/* Manager Profile & 40% Commissions Modal */}
@@ -1385,33 +1311,6 @@ export default function ClientsPage() {
         onConfirm={onDelete}
         loading={deleteClient.isPending}
         message={`"${deleteTarget?.first_name} ${deleteTarget?.last_name || ''}" arizasini o'chirmoqchimisiz?`}
-      />
-
-      {/* Archive confirm dialog */}
-      <ConfirmDialog
-        open={!!archiveTarget}
-        onClose={() => setArchiveTarget(null)}
-        onConfirm={onConfirmArchive}
-        loading={archiveClientMutation.isPending}
-        title="Arxivga o'tkazish"
-        message={`"${archiveTarget?.first_name} ${archiveTarget?.last_name || ''}" arizasini arxiv blokiga o'tkazmoqchimisiz?`}
-        confirmLabel="Arxivga o'tkazish"
-      />
-
-      {/* Bulk action confirm dialog */}
-      <ConfirmDialog
-        open={!!bulkAction}
-        onClose={() => setBulkAction(null)}
-        onConfirm={handleConfirmBulkAction}
-        loading={bulkProcessing}
-        title={bulkAction === 'archive' ? "Tanlangan arizalarni arxivga o'tkazish" : "Tanlangan arizalarni o'chirish"}
-        message={
-          bulkAction === 'archive'
-            ? `Tanlangan ${selectedIds.length} ta arizani arxiv blokiga o'tkazmoqchimisiz?`
-            : `Tanlangan ${selectedIds.length} ta arizani o'chirmoqchimisiz?`
-        }
-        confirmLabel={bulkAction === 'archive' ? "Arxivga o'tkazish" : "O'chirish"}
-        variant={bulkAction === 'delete' ? 'danger' : undefined}
       />
 
       {/* Clear all clients confirm dialog */}

@@ -18,6 +18,7 @@ import { toSafeTimeMs } from '../lib/dateUtils'
 import { useAuth } from '../contexts/AuthContext'
 import { isSuperAdminOrAdmin, isSuperAdminUser } from '../lib/authAccessControl'
 import { buildStatusHistoryPayload, formatApplicationNumber } from '../lib/applicationWorkflow'
+import { assertSystemTimeValidForWrite } from '../lib/systemTimeValidation'
 import toast from 'react-hot-toast'
 
 export function useClients(filters?: {
@@ -476,7 +477,7 @@ export function useCreateClient() {
 
   return useMutation({
     mutationFn: async (data: Partial<Client>) => {
-      const now = new Date().toISOString()
+      const { serverIso: now } = await assertSystemTimeValidForWrite('createClient')
       const isSuperAdmin = isSuperAdminUser(profile, user?.email)
       const requestedStatus = !isSuperAdmin
         ? 'pending'
@@ -607,7 +608,7 @@ export function useUpdateClient() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<Client> }) => {
-      const now = new Date().toISOString()
+      const { serverIso: now } = await assertSystemTimeValidForWrite('updateClient')
 
       // Read current record from local stores to have baseline for calculations
       const allLocal = [
@@ -760,7 +761,7 @@ export function useDeleteClient() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (id: string) => {
-      const now = new Date().toISOString()
+      const { serverIso: now } = await assertSystemTimeValidForWrite('deleteClient')
       try {
         await updateDoc(doc(db, 'clients', id), {
           deleted_at: now,
@@ -832,6 +833,7 @@ export function useCreateClientNote() {
 
   return useMutation({
     mutationFn: async (data: Partial<ClientNote> | { clientId: string; content: string; manager_id?: string | null }) => {
+      const { serverIso: now } = await assertSystemTimeValidForWrite('createClientNote')
       const clientId = ('clientId' in data ? data.clientId : data.client_id) || ''
       const content = data.content || ''
       const resolvedAuthorId = ('author_id' in data && data.author_id ? data.author_id : currentStaffId) || ''
@@ -845,8 +847,8 @@ export function useCreateClientNote() {
         content: content,
         note_type: ('note_type' in data ? data.note_type : 'general') || 'general',
         deleted_at: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: now,
+        updated_at: now,
       }
       try {
         await addDoc(collection(db, 'client_notes'), newNote)
@@ -933,7 +935,7 @@ export function useArchiveClient() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async ({ id, is_archived = true }: { id: string; is_archived?: boolean }) => {
-      const now = new Date().toISOString()
+      const { serverIso: now } = await assertSystemTimeValidForWrite('archiveClient')
 
       try {
         if (is_archived) {
@@ -1020,7 +1022,7 @@ export function useArchiveDayClients() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (clientIds: string[]) => {
-      const now = new Date().toISOString()
+      const { serverIso: now } = await assertSystemTimeValidForWrite('archiveDayClients')
 
       try {
         const promises = clientIds.map(async (id) => {

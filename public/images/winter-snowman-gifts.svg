@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 280" width="260" height="280">
+  <defs>
+    <radialGradient id="snowballGrad" cx="38%" cy="32%" r="65%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="68%" stop-color="#EEF4FF"/>
+      <stop offset="100%" stop-color="#C8DAF5"/>
+    </radialGradient>
+    <linearGradient id="redKnit" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F04352"/>
+      <stop offset="55%" stop-color="#D72638"/>
+      <stop offset="100%" stop-color="#9A1424"/>
+    </linearGradient>
+    <linearGradient id="scarfGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E52B3B"/>
+      <stop offset="100%" stop-color="#9E1322"/>
+    </linearGradient>
+    <linearGradient id="pineBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#276369"/>
+      <stop offset="100%" stop-color="#123142"/>
+    </linearGradient>
+    <linearGradient id="snowGround" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCE8FA"/>
+    </linearGradient>
+    <linearGradient id="giftBoxRed" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EF4444"/>
+      <stop offset="100%" stop-color="#991B1B"/>
+    </linearGradient>
+    <linearGradient id="giftBoxCream" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF7E6"/>
+      <stop offset="100%" stop-color="#E6C999"/>
+    </linearGradient>
+    <linearGradient id="ribbonGold" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+    <filter id="dropShadow" x="-20%" y="-15%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#1E3A6D" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+
+  <!-- Snow-laden pine tree behind snowman on right -->
+  <g transform="translate(152, 8)">
+    <polygon points="58,6 10,82 106,82" fill="url(#pineBg)"/>
+    <polygon points="58,48 -2,138 118,138" fill="url(#pineBg)"/>
+    <polygon points="58,98 -12,202 128,202" fill="url(#pineBg)"/>
+    <!-- Heavy white snow caps on pine -->
+    <path d="M58,6 L34,44 Q46,38 58,45 Q70,38 82,44 Z" fill="#FFFFFF" opacity="0.94"/>
+    <path d="M22,74 Q42,66 58,76 Q76,66 94,74 Q78,86 58,83 Q38,87 22,74 Z" fill="#F0F6FF" opacity="0.9"/>
+    <path d="M8,130 Q34,119 58,132 Q84,120 108,130 Q88,144 58,140 Q28,144 8,130 Z" fill="#F0F6FF" opacity="0.88"/>
+    <path d="M-2,188 Q28,176 58,190 Q88,177 118,188 Q94,202 58,198 Q22,202 -2,188 Z" fill="#E8F1FF" opacity="0.85"/>
+  </g>
+
+  <!-- Soft snow hill base -->
+  <path d="M12,262 Q84,230 164,238 Q220,242 256,226 L256,280 L12,280 Z" fill="url(#snowGround)"/>
+
+  <!-- Snowman Body & Head -->
+  <g filter="url(#dropShadow)">
+    <!-- Twig arms -->
+    <path d="M82,166 L44,142 M54,148 L48,134 M58,151 L41,154" stroke="#6B3D1F" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M168,166 L204,144 M192,151 L200,136 M189,153 L206,156" stroke="#6B3D1F" stroke-width="4.2" stroke-linecap="round"/>
+
+    <!-- Bottom snowball -->
+    <ellipse cx="126" cy="212" rx="54" ry="44" fill="url(#snowballGrad)"/>
+    <!-- Middle snowball -->
+    <ellipse cx="126" cy="158" rx="40" ry="34" fill="url(#snowballGrad)"/>
+    <!-- Head snowball -->
+    <circle cx="126" cy="108" r="29" fill="url(#snowballGrad)"/>
+
+    <!-- Coal buttons -->
+    <circle cx="126" cy="156" r="4.2" fill="#1F2937"/>
+    <circle cx="126" cy="172" r="4.4" fill="#1F2937"/>
+    <circle cx="126" cy="196" r="4.6" fill="#1F2937"/>
+
+    <!-- Rosy cheeks -->
+    <ellipse cx="109" cy="113" rx="5.5" ry="3.4" fill="#FCA5A5" opacity="0.72"/>
+    <ellipse cx="143" cy="113" rx="5.5" ry="3.4" fill="#FCA5A5" opacity="0.72"/>
+
+    <!-- Eyes -->
+    <circle cx="116" cy="103" r="3.2" fill="#111827"/>
+    <circle cx="115" cy="102" r="1.1" fill="#FFFFFF"/>
+    <circle cx="136" cy="103" r="3.2" fill="#111827"/>
+    <circle cx="135" cy="102" r="1.1" fill="#FFFFFF"/>
+
+    <!-- Carrot nose -->
+    <polygon points="125,107 126,115 148,113" fill="#F97316"/>
+    <polygon points="125,107 126,111 148,113" fill="#FB923C"/>
+
+    <!-- Friendly coal smile -->
+    <path d="M114,119 Q126,127 138,119" fill="none" stroke="#1F2937" stroke-width="2.6" stroke-linecap="round"/>
+
+    <!-- Cozy Red Ribbed Scarf -->
+    <path d="M97,130 Q126,144 155,130 L152,144 Q126,156 100,144 Z" fill="url(#scarfGrad)"/>
+    <!-- Hanging scarf tail -->
+    <path d="M137,138 L156,142 L166,184 L145,186 Z" fill="url(#redKnit)"/>
+    <line x1="149" y1="184" x2="147" y2="192" stroke="#B91C1C" stroke-width="2.2" stroke-linecap="round"/>
+    <line x1="155" y1="184" x2="154" y2="192" stroke="#B91C1C" stroke-width="2.2" stroke-linecap="round"/>
+    <line x1="161" y1="184" x2="162" y2="192" stroke="#B91C1C" stroke-width="2.2" stroke-linecap="round"/>
+
+    <!-- Red & White Striped Knit Beanie Hat -->
+    <path d="M96,92 C98,63 154,63 156,92 Z" fill="url(#redKnit)"/>
+    <!-- White knit stripe -->
+    <path d="M99,83 Q126,75 153,83 L151,77 Q126,69 101,77 Z" fill="#FFFFFF" opacity="0.9"/>
+    <!-- Fluffy white cuff -->
+    <rect x="92" y="85" width="68" height="14" rx="7" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+    <!-- Fluffy white pom-pom -->
+    <circle cx="126" cy="60" r="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+  </g>
+
+  <!-- Wrapped Gifts Nestled in Front of Snowman -->
+  <g transform="translate(136, 214)" filter="url(#dropShadow)">
+    <!-- Large Red Gift -->
+    <rect x="34" y="8" width="54" height="44" rx="5" fill="url(#giftBoxRed)"/>
+    <rect x="31" y="2" width="60" height="11" rx="3" fill="#F43F5E"/>
+    <rect x="56" y="2" width="10" height="50" fill="url(#ribbonGold)"/>
+    <rect x="34" y="26" width="54" height="8" fill="url(#ribbonGold)"/>
+    <path d="M61,3 C49,-8 41,-2 51,3 Z" fill="#FBBF24"/>
+    <path d="M61,3 C73,-8 81,-2 71,3 Z" fill="#F59E0B"/>
+    <circle cx="61" cy="2" r="3.5" fill="#FEF08A"/>
+
+    <!-- Cream Gift on Left -->
+    <g transform="translate(0, 22)">
+      <rect x="0" y="6" width="42" height="30" rx="4" fill="url(#giftBoxCream)"/>
+      <rect x="-2" y="2" width="46" height="8" rx="2.5" fill="#FFFDF7"/>
+      <rect x="17" y="2" width="8" height="34" fill="#DC2626"/>
+      <rect x="0" y="17" width="42" height="6" fill="#DC2626"/>
+      <path d="M21,2 C13,-6 7,-2 14,2 Z" fill="#EF4444"/>
+      <path d="M21,2 C29,-6 35,-2 28,2 Z" fill="#B91C1C"/>
+    </g>
+  </g>
+</svg>
